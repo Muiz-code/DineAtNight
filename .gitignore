@@ -45,3 +45,6 @@ firebase.json
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# backups written by scripts/shrink-site-images.mjs (image links before/after)
+/scripts/backups/
