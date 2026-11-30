@@ -158,6 +158,11 @@ lib/
   session.ts          Admin session cookie + ADMIN_EMAILS parsing
   rateLimit.ts        Firestore rate limiter                                    [server]
   resend.ts           All email templates + sending                             [server]
+  broadcastEmail.ts   Layout of admin-written emails (newsletter / vendors)       [server]
+  emailHtml.ts        Sanitize rich text, inline email styles, plain-text part    [server]
+  emailAttachments.ts Attachment limits + checks (shared by page and route)
+  broadcastAttachments.ts  Storage path → Resend attachment (download URL)        [server]
+  emailUploads.ts     Upload email pictures/attachments to Storage                [browser]
   adminLog.ts         Admin activity log + admin display names
   cache.ts            localStorage display cache
   constants.ts        Rate limits, TTLs, quantity bounds
@@ -289,6 +294,34 @@ when adding templates.
 | Newsletter subscribe | Welcome email with one-click unsubscribe |
 | Admin newsletter | Batched (50/request), per-recipient unsubscribe link |
 
+**Admin-written emails** (Email List page → `/api/admin/newsletter`):
+
+- The body is HTML from a Tiptap editor (`app/admin/_components/RichTextEditor.tsx`).
+  The server sanitizes it with `sanitize-html` (`lib/emailHtml.ts`: allowlisted
+  tags, links only http(s)/mailto, images only https — no base64), inlines the
+  styles, and builds the plain-text part from it. The route returns the sanitized
+  HTML + text and the page stores those in `newsletters` (`bodyHtml`, `body` =
+  plain text, `attachments`). Old docs have only a plain-text `body`; the route
+  still accepts `body` alone, so "Resend to new" works for them.
+- Pictures and attachments are uploaded from the browser to Storage
+  (`newsletters/images/`, public; `newsletters/attachments/`, admin-only) —
+  never through the route (Vercel's 4.5 MB body limit). The route gets storage
+  paths, checks each file's real size with the Admin SDK (`getStorageFileInfo`
+  in `lib/firebase-admin.ts`, bucket from `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`)
+  and hands Resend the tokened download URL (`attachments: [{ filename, path }]`);
+  Resend fetches it. **Needs the `/newsletters` rules in `storage.rules` deployed.**
+- Limits (`lib/emailAttachments.ts`): 5 files, 10 MB per file and in total
+  (≈13.5 MB once encoded, under Gmail's 25 MB / Resend's 40 MB). Pictures are
+  shrunk to 1200px JPEG/PNG (`shrinkImage(…, { forEmail: true })`; Outlook can't
+  show WebP).
+- Resend's batch endpoint can't carry attachments, so those sends go one email
+  at a time, 600 ms apart, and the page sends 25 recipients per request
+  (`MAX_RECIPIENTS_WITH_ATTACHMENTS`; route `maxDuration` 60 s). Without
+  attachments it's 500 per request, batched 50 at a time.
+- `/api/admin/newsletter/preview` renders without sending; `test: true` on the
+  send route sends one "[TEST]" copy. Test Emails has a "Newsletter — message to
+  the email list" sample.
+
 Unsubscribe links carry `HMAC(email)`; `/api/unsubscribe` supports GET (link
 click) and POST (RFC 8058 one-click, required by Gmail/Yahoo bulk-sender rules).
 
@@ -314,7 +347,8 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | Route | Method | Auth | Purpose |
 |---|---|---|---|
 | `/api/admin/session` | POST / DELETE | Firebase ID token | Admin login (claim + cookie) / logout |
-| `/api/admin/newsletter` | POST | Admin cookie | Send newsletter |
+| `/api/admin/newsletter` | POST | Admin cookie | Send newsletter / vendor email (rich text, attachments) |
+| `/api/admin/newsletter/preview` | POST | Admin cookie | Render that email without sending |
 | `/api/emails/vendor-status` | POST | Admin cookie | Vendor status email |
 | `/api/emails/order-status` | POST | Admin cookie | Merch delivery email (recipient read from the order) |
 | `/api/emails/vendor-applied` | POST | Rate-limited | Application emails |

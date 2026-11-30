@@ -7,6 +7,10 @@
  * Longest side capped (default 1600px), saved as WebP. Used by ImageUpload and
  * MultiImageUpload (vendor form, admin vendors/events/shop).
  *
+ * `forEmail`: pictures in admin-written emails (lib/emailUploads.ts). Saved as
+ * JPEG (PNG when it may be transparent) because Outlook for Windows can't show
+ * WebP, and WebP/AVIF originals are always converted even if not smaller.
+ *
  * Returns null when the original should be uploaded as it is: GIF (may be
  * animated), SVG, a photo the browser can't read (HEIC in Chrome), or when
  * shrinking wouldn't make it smaller.
@@ -31,10 +35,10 @@ export function fitScale(width: number, height: number, maxSide: number): number
  */
 export async function encodeCanvas(
   canvas: HTMLCanvasElement,
-  { quality = QUALITY, mayHaveAlpha = false }: { quality?: number; mayHaveAlpha?: boolean } = {},
+  { quality = QUALITY, mayHaveAlpha = false, webp = true }: { quality?: number; mayHaveAlpha?: boolean; webp?: boolean } = {},
 ): Promise<ShrunkImage | null> {
   const toBlob = (type: string) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, quality));
-  let blob = await toBlob("image/webp");
+  let blob = webp ? await toBlob("image/webp") : null;
   if (!blob || blob.type !== "image/webp") blob = await toBlob(mayHaveAlpha ? "image/png" : "image/jpeg");
   if (!blob) return null;
   const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
@@ -43,7 +47,11 @@ export async function encodeCanvas(
 
 export async function shrinkImage(
   file: Blob,
-  { maxSide = UPLOAD_MAX_SIDE, quality = QUALITY }: { maxSide?: number; quality?: number } = {},
+  {
+    maxSide = UPLOAD_MAX_SIDE,
+    quality = QUALITY,
+    forEmail = false,
+  }: { maxSide?: number; quality?: number; forEmail?: boolean } = {},
 ): Promise<ShrunkImage | null> {
   if (!file.type.startsWith("image/") || /gif|svg/.test(file.type)) return null;
   let bitmap: ImageBitmap;
@@ -61,9 +69,11 @@ export async function shrinkImage(
     if (!ctx) return null;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const out = await encodeCanvas(canvas, { quality, mayHaveAlpha: /png|webp/.test(file.type) });
+    const out = await encodeCanvas(canvas, { quality, mayHaveAlpha: /png|webp|avif/.test(file.type), webp: !forEmail });
+    // Emails can only use the original as it is if it's already a JPEG or PNG
+    const originalUsable = !forEmail || /jpe?g|png/.test(file.type);
     // Nothing gained (already small, same size): keep the original
-    if (!out || (scale === 1 && out.blob.size >= file.size)) return null;
+    if (!out || (scale === 1 && out.blob.size >= file.size && originalUsable)) return null;
     return out;
   } catch {
     return null;

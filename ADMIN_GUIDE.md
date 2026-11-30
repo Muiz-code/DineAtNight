@@ -576,7 +576,7 @@ This section manages all contacts — newsletter subscribers and ticket buyers �
 ### Emailing Approved Vendors
 
 1. Open the **Approved Vendors** tab
-2. Click **Email Vendors** (top right) and write a subject and message — same form as a newsletter
+2. Click **Email Vendors** (top right) and write a subject and message — same form as a newsletter, so you can format it, add pictures and attach files (e.g. a vendor pack PDF)
 3. Click **Send to X vendors →**
 
 Vendor emails go only to approved vendors — never to newsletter subscribers or ticket buyers, and vendors aren't included when you send from the other tabs. They don't carry an unsubscribe link; instead the footer says the email was sent because they're an approved vendor. In **Sent** they show a **Vendors** badge, and **Resend** sends them only to vendors approved since the original send. To add or remove vendors from this list, approve or decline them on the **Vendors** page. **Export** on this tab downloads email, brand, owner and phone.
@@ -608,22 +608,48 @@ Click **Clear All** (appears when on the Newsletter or All tab) → confirm in t
 
 1. Click **Send Newsletter** (top right, always visible regardless of tab)
 2. Fill in the compose form:
-   - **Subject** — email subject line
-   - **Message** — plain text body (automatically styled with Dine At Night branding)
-   - **Page Link (optional)** — choose a site page to add a CTA button (Events, Vendors, Gallery, Shop, About, Contact, or a custom URL)
-3. Click **Send to X recipients →**
-4. The email is sent in batches of 50 via Resend
-5. On success, the newsletter is saved to **Sent history**
+   - **Subject** — email subject line (also shown as the big heading in the email)
+   - **Message** — write it in the editor. The toolbar has **bold**, *italic*, a heading and a small heading, bulleted and numbered lists, a quote, links, pictures, and undo/redo
+   - **Attachments (optional)** — documents to attach to the email (see below)
+   - **Page Link (optional)** — choose a site page to add a button (Events, Vendors, Gallery, Shop, About, Contact, or a custom URL)
+3. Click **Preview** to see the email exactly as it will arrive (switch between desktop and phone width)
+4. Optional but recommended: type your address next to **Send test** and click it. You get one copy marked **[TEST]**, with the pictures and attachments, to check in Gmail, Outlook or Apple Mail
+5. Click **Send to X recipients →**
+6. On success, the newsletter is saved to **Sent history**
+
+Every email uses the same Dine At Night layout: logo at the top, your subject as the heading, your message, the button, a "Stay hungry. Stay out late." strip and the footer. You don't need to add any of that yourself.
 
 Each recipient gets a **personalised unsubscribe link** at the bottom of the email. The email also includes a `List-Unsubscribe` header so Gmail shows a one-click unsubscribe button.
+
+#### Links
+
+Select some text and click the **link** button, then type a web address (`dineatnight.com/event` works — `https://` is added for you) or an email address. Click the link again to change it, or use the **remove link** button. Only web and email links are allowed.
+
+#### Pictures in the message
+
+- Click the **picture** button, or paste or drag a picture straight into the message. It's uploaded and placed where your cursor is.
+- JPG, PNG and GIF work best. Phone photos are shrunk automatically (to 1200 pixels on the longest side) so the email loads quickly. HEIC/WebP pictures are converted when the browser can; if not you'll be asked to save the picture as a JPG or PNG.
+- **Click a picture to give it a description.** It's shown when the reader's email app blocks pictures (Outlook does this by default) and read out by screen readers — e.g. "Crowd at the food stalls on opening night".
+- Pictures fill the width of the email (they're never wider than that) and shrink to fit on phones.
+- Pictures are stored on the site and loaded by every recipient's email app, so don't delete them later if the email might still be read.
+
+#### Attachments
+
+- Click **Attach files** and pick up to **5 files, 10 MB in total** (each file up to 10 MB).
+- Allowed: PDF, Word (.doc, .docx), Excel (.xls, .xlsx, .csv), PowerPoint (.ppt, .pptx), text (.txt, .rtf, .odt, .ods) and pictures (.jpg, .png, .gif, .webp). Zip files and programs aren't allowed — email providers block them.
+- Files upload straight away; wait for each to finish (the send button says *Waiting for uploads…* until they have). Click **×** to remove one.
+- Why 10 MB: attachments grow by about a third inside an email, so 10 MB arrives as about 13.5 MB — inside Gmail's 25 MB and most work email limits. For anything bigger, upload it somewhere (e.g. Google Drive) and put a link in the message instead.
+- **Emails with attachments take longer to send** — they go out one at a time (about a minute for every 60 people; the button shows *Sending 25 of 300…*). Keep the page open until it finishes. If it stops part-way, the message says how many got it; open the **Sent** tab and use **Resend** to send to the rest.
+- Attachments are private: only admins can open them on the site. Recipients get their own copy in the email.
 
 ### Sent History
 
 The **Sent** tab shows all newsletters you've sent:
 - Subject, date, recipient count
 - "+X new" badge if new contacts have joined since it was sent
-- **Expand** a sent item to see the full message, link, and recipient list
-- **Resend to New Users** — sends the same newsletter only to contacts who weren't in the original send
+- A paperclip and number if it had attachments
+- **Expand** a sent item to see the message text, link, attachments (click one to open it), recipient list, and **Preview email** to see it as it was sent
+- **Resend to New Users** — sends the same newsletter, with the same pictures and attachments, only to contacts who weren't in the original send (or who didn't get it because the send stopped part-way). Newsletters sent before the editor existed still resend as they were, in the current layout
 - **Delete** — removes the sent record (does not unsend the email)
 
 ---
@@ -686,6 +712,8 @@ The **Sent** tab shows all newsletters you've sent:
 | Action | Why to Avoid |
 |---|---|
 | Sending newsletters without a subject or body | Will be rejected by the API |
+| Big attachments to the whole list | Slow to send and to download; use a link to the file instead when it's large |
+| Pictures without a description | Outlook hides pictures until the reader allows them — the description is all they see |
 | Using "Clear All" carelessly | Permanently deletes all subscribers — irreversible |
 | Sending to suppressed emails | The system filters these out automatically; no action needed |
 
@@ -769,6 +797,13 @@ The `SESSION_SECRET` env var may be missing in Vercel. Add it and redeploy.
 - Ensure the sending domain is verified in the Resend dashboard
 - The `List-Unsubscribe` header is added automatically — this helps over time
 - New domains take 2–4 weeks to build inbox reputation
+
+### A picture or attachment "couldn't be uploaded"
+- Try again; check your internet connection
+- If it keeps happening, the storage rules for the `newsletters` folder may not be deployed yet — contact the site developer
+
+### "… is no longer available. Remove it and attach it again."
+The attached file was deleted from storage after it was added (or after the original send, for **Resend**). Remove it, attach it again, and send.
 
 ### Vendor email not received after status change
 - Vendor should check spam/junk folder

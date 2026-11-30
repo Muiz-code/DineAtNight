@@ -3,15 +3,20 @@
 import { useEffect, useState } from "react";
 import {
   collection, getDocs, orderBy, query, where,
-  doc, deleteDoc, writeBatch, addDoc, setDoc, serverTimestamp, Timestamp,
+  doc, deleteDoc, writeBatch, addDoc, setDoc, updateDoc, serverTimestamp, Timestamp,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, getAuthClient } from "@/lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Copy, Download, Mail, Ticket, Trash2, Send,
-  X, Link2, ChevronDown, ChevronUp, RotateCcw, Clock, Store,
+  X, Link2, ChevronDown, ChevronUp, RotateCcw, Clock, Store, Paperclip, Eye, FileText,
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import RichTextEditor from "@/app/admin/_components/RichTextEditor";
+import EmailAttachmentPicker from "@/app/admin/_components/EmailAttachmentPicker";
+import EmailPreviewModal, { type BroadcastPreviewInput } from "@/app/admin/_components/EmailPreviewModal";
+import { MAX_RECIPIENTS_WITH_ATTACHMENTS, formatBytes, type EmailAttachment } from "@/lib/emailAttachments";
+import { attachmentDownloadUrl, uploadEmailImage } from "@/lib/emailUploads";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface SubscriberRow { id: string; email: string; subscribedAt?: string; source: "newsletter" }
@@ -25,13 +30,88 @@ type Audience = "subscribers" | "vendors";
 interface SentNewsletter {
   id: string;
   subject: string;
+  /** Plain text. Older sends only have this; newer ones keep the plain-text version of bodyHtml here. */
   body: string;
+  /** Rich text as sent (sanitized by the server). Absent on sends from before the editor. */
+  bodyHtml?: string;
+  attachments: EmailAttachment[];
   linkUrl?: string;
   linkLabel?: string;
   sentAt: Timestamp;
   recipientCount: number;
   recipients: string[];
   audience: Audience;
+}
+
+/** What the page sends to /api/admin/newsletter, apart from the recipients */
+interface SendPayload {
+  subject: string;
+  bodyHtml?: string;
+  body?: string;
+  linkUrl?: string;
+  linkLabel?: string;
+  audience: Audience;
+  attachments: EmailAttachment[];
+}
+
+type SendOutcome = {
+  delivered: string[];
+  failed: number;
+  /** Sanitized body as the server sent it (from the first successful request) */
+  stored: { bodyHtml: string; text: string } | null;
+  /** Plain-language reason the send stopped early, if it did */
+  error: string;
+};
+
+/** Recipients per request: one email at a time with attachments (Resend can't batch them), else batches of 50 */
+const CHUNK_PLAIN = 500;
+
+async function postNewsletter(payload: SendPayload & { emails: string[]; test?: boolean }) {
+  try {
+    const res = await fetch("/api/admin/newsletter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    // A crashed route replies with an HTML error page, not JSON
+    const data = await res.json().catch(() => null);
+    if (!data) {
+      console.error("[subscribers] newsletter route returned no JSON, status", res.status);
+      return { ok: false as const, error: "Something went wrong sending the email. Please try again." };
+    }
+    return data.ok ? data : { ok: false as const, error: (data.error as string) ?? "Failed to send." };
+  } catch {
+    return { ok: false as const, error: "Network error. Try again." };
+  }
+}
+
+/** Sends to everyone in request-sized groups and adds up the results. Stops at the first group that fails. */
+async function sendInChunks(emails: string[], payload: SendPayload, onProgress: (done: number) => void): Promise<SendOutcome> {
+  const size = payload.attachments.length > 0 ? MAX_RECIPIENTS_WITH_ATTACHMENTS : CHUNK_PLAIN;
+  const out: SendOutcome = { delivered: [], failed: 0, stored: null, error: "" };
+  for (let i = 0; i < emails.length; i += size) {
+    onProgress(i);
+    const data = await postNewsletter({ ...payload, emails: emails.slice(i, i + size) });
+    if (!data.ok) {
+      out.error = data.error;
+      break;
+    }
+    out.delivered.push(...(data.recipients as string[]));
+    out.failed += data.failed ?? 0;
+    out.stored ??= { bodyHtml: data.bodyHtml, text: data.text };
+  }
+  onProgress(emails.length);
+  return out;
+}
+
+/** Message for the result banner */
+function outcomeMessage(o: SendOutcome, total: number, verb: "Sent" | "Resent", who: string): string {
+  const n = o.delivered.length;
+  const sentPart = `${verb} to ${n} ${who}${n !== 1 ? "s" : ""}`;
+  if (!o.error && o.failed === 0) return `${sentPart}.`;
+  if (n === 0) return o.error || "Failed to send.";
+  const missed = total - n;
+  return `${sentPart}; ${missed} didn't get it${o.error ? ` (${o.error})` : ""}. Use Resend on the Sent tab to try them again.`;
 }
 
 // ── Site pages the admin can link to ─────────────────────────────────────────
@@ -67,21 +147,40 @@ export default function SubscribersPage() {
   // compose
   const [compose, setCompose]     = useState(false);
   const [subject, setSubject]     = useState("");
-  const [body, setBody]           = useState("");
+  const [bodyHtml, setBodyHtml]   = useState(""); // "" when the editor is empty
+  const [editorKey, setEditorKey] = useState(0);  // bump to clear the editor
+  const [attachments, setAttachments] = useState<EmailAttachment[]>([]);
+  const [imageUploading, setImageUploading]   = useState(false);
+  const [attachUploading, setAttachUploading] = useState(false);
   const [linkChoice, setLinkChoice] = useState(""); // path or "__custom__" or ""
   const [customUrl, setCustomUrl] = useState("");
   const [sending, setSending]     = useState(false);
+  const [progress, setProgress]   = useState(0);
   const [sendResult, setSendResult] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  // test send (one "[TEST]" copy) and preview
+  const [testTo, setTestTo]         = useState("");
+  const [testing, setTesting]       = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [preview, setPreview]       = useState<{ email: BroadcastPreviewInput; attachments: EmailAttachment[] } | null>(null);
 
   // resend
   const [resendItem, setResendItem] = useState<SentNewsletter | null>(null);
   const [resending, setResending]   = useState(false);
+  const [resendProgress, setResendProgress] = useState(0);
   const [resendResult, setResendResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // sent history expand
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [attachmentError, setAttachmentError] = useState("");
 
   useEffect(() => { fetchData(); }, []);
+
+  // Test sends default to the signed-in admin
+  useEffect(() => {
+    const email = getAuthClient()?.currentUser?.email;
+    if (email) setTestTo((prev) => prev || email);
+  }, [compose]);
 
   const fetchData = async () => {
     setLoading(true);
@@ -136,7 +235,19 @@ export default function SubscribersPage() {
       const sentList: SentNewsletter[] = [];
       sentSnap?.forEach((d) => {
         const data = d.data();
-        sentList.push({ id: d.id, subject: data.subject, body: data.body, linkUrl: data.linkUrl, linkLabel: data.linkLabel, sentAt: data.sentAt, recipientCount: data.recipientCount ?? 0, recipients: data.recipients ?? [], audience: data.audience === "vendors" ? "vendors" : "subscribers" });
+        sentList.push({
+          id: d.id,
+          subject: data.subject,
+          body: data.body ?? "",
+          bodyHtml: typeof data.bodyHtml === "string" && data.bodyHtml ? data.bodyHtml : undefined,
+          attachments: Array.isArray(data.attachments) ? data.attachments : [],
+          linkUrl: data.linkUrl,
+          linkLabel: data.linkLabel,
+          sentAt: data.sentAt,
+          recipientCount: data.recipientCount ?? 0,
+          recipients: data.recipients ?? [],
+          audience: data.audience === "vendors" ? "vendors" : "subscribers",
+        });
       });
 
       setRows([...subs, ...ticketEmails]);
@@ -231,61 +342,86 @@ export default function SubscribersPage() {
     } finally { setDeletingSent(null); }
   };
 
-  const doSend = async (emails: string[], sub: string, msg: string, lUrl: string, lLabel: string, audience: Audience) => {
-    const res = await fetch("/api/admin/newsletter", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ emails, subject: sub, body: msg, linkUrl: lUrl || undefined, linkLabel: lLabel || undefined, audience }),
-    });
-    return res.json();
-  };
+  const hasBody     = bodyHtml !== "";
+  const uploadsBusy = imageUploading || attachUploading;
+  const canSend     = !!subject.trim() && hasBody && !uploadsBusy;
+
+  const composePayload = (): SendPayload => ({
+    subject: subject.trim(),
+    bodyHtml,
+    linkUrl: resolvedLink || undefined,
+    linkLabel: resolvedLabel || undefined,
+    audience: composeAudience,
+    attachments,
+  });
+
+  /** A Sent item as it was sent. Old items are plain text (`body`); the route handles both. */
+  const itemPayload = (item: SentNewsletter): SendPayload => ({
+    subject: item.subject,
+    ...(item.bodyHtml ? { bodyHtml: item.bodyHtml } : { body: item.body }),
+    linkUrl: item.linkUrl || undefined,
+    linkLabel: item.linkLabel || undefined,
+    audience: item.audience,
+    attachments: item.attachments,
+  });
 
   const handleSend = async () => {
-    if (!subject.trim() || !body.trim()) return;
+    if (!canSend) return;
     if (uniqueEmails.length === 0) {
       setSendResult({ ok: false, msg: isVendorTab ? "There are no approved vendors to email yet." : "There's no one to send to yet." });
       return;
     }
     setSending(true);
     setSendResult(null);
-    try {
-      const data = await doSend(uniqueEmails, subject.trim(), body.trim(), resolvedLink, resolvedLabel, composeAudience);
-      if (data.ok) {
-        // Save to Firestore sent history
-        const docRef = await addDoc(collection(db, "newsletters"), {
-          subject: subject.trim(),
-          body: body.trim(),
-          ...(resolvedLink ? { linkUrl: resolvedLink, linkLabel: resolvedLabel } : {}),
-          sentAt: serverTimestamp(),
-          recipientCount: data.sent,
-          recipients: data.recipients ?? uniqueEmails,
-          audience: composeAudience,
-        });
-        setSent((prev) => [{
-          id: docRef.id,
-          subject: subject.trim(),
-          body: body.trim(),
-          linkUrl: resolvedLink || undefined,
-          linkLabel: resolvedLabel || undefined,
-          sentAt: Timestamp.now(),
-          recipientCount: data.sent,
-          recipients: data.recipients ?? uniqueEmails,
-          audience: composeAudience,
-        }, ...prev]);
-        setSendResult({ ok: true, msg: `Sent to ${data.sent} recipient${data.sent !== 1 ? "s" : ""}.` });
-        setSubject(""); setBody(""); setLinkChoice(""); setCustomUrl("");
-      } else {
-        setSendResult({ ok: false, msg: data.error ?? "Failed to send." });
+    setProgress(0);
+    const payload = composePayload();
+    const outcome = await sendInChunks(uniqueEmails, payload, setProgress);
+    let msg = outcomeMessage(outcome, uniqueEmails.length, "Sent", isVendorTab ? "vendor" : "recipient");
+
+    if (outcome.delivered.length > 0 && outcome.stored) {
+      // Save to Firestore sent history — the sanitized body the server sent, plus its plain text for display
+      const record = {
+        subject: payload.subject,
+        body: outcome.stored.text,
+        bodyHtml: outcome.stored.bodyHtml,
+        attachments: payload.attachments,
+        ...(resolvedLink ? { linkUrl: resolvedLink, linkLabel: resolvedLabel } : {}),
+        recipientCount: outcome.delivered.length,
+        recipients: outcome.delivered,
+        audience: composeAudience,
+      };
+      try {
+        const docRef = await addDoc(collection(db, "newsletters"), { ...record, sentAt: serverTimestamp() });
+        setSent((prev) => [{ id: docRef.id, ...record, sentAt: Timestamp.now() }, ...prev]);
+      } catch (err) {
+        console.error("[subscribers] couldn't save sent newsletter to history:", err);
+        msg += " It couldn't be saved to the Sent tab, so Resend won't be available for it.";
       }
-    } catch {
-      setSendResult({ ok: false, msg: "Network error. Try again." });
-    } finally { setSending(false); }
+      setSubject(""); setBodyHtml(""); setEditorKey((k) => k + 1); setAttachments([]);
+      setLinkChoice(""); setCustomUrl(""); setTestResult(null);
+    }
+    setSendResult({ ok: outcome.delivered.length > 0 && !outcome.error && outcome.failed === 0, msg });
+    setSending(false);
+  };
+
+  const handleTestSend = async () => {
+    const to = testTo.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      setTestResult({ ok: false, msg: "Enter the email address to send the test to." });
+      return;
+    }
+    setTesting(true);
+    setTestResult(null);
+    const data = await postNewsletter({ ...composePayload(), emails: [to], test: true });
+    setTestResult(data.ok ? { ok: true, msg: `Test sent to ${to}.` } : { ok: false, msg: data.error });
+    setTesting(false);
   };
 
   const handleResend = async () => {
     if (!resendItem) return;
     setResending(true);
     setResendResult(null);
+    setResendProgress(0);
     // Only send to emails NOT in the original recipients (same audience as the original)
     const newEmails = newRecipientsFor(resendItem);
     if (newEmails.length === 0) {
@@ -293,19 +429,40 @@ export default function SubscribersPage() {
       setResending(false);
       return;
     }
-    try {
-      const data = await doSend(newEmails, resendItem.subject, resendItem.body, resendItem.linkUrl ?? "", resendItem.linkLabel ?? "", resendItem.audience);
-      if (data.ok) {
-        // Update saved recipients list
-        const updated = [...resendItem.recipients, ...newEmails];
-        setSent((prev) => prev.map((n) => n.id === resendItem.id ? { ...n, recipients: updated, recipientCount: updated.length } : n));
-        setResendResult({ ok: true, msg: `Resent to ${data.sent} new recipient${data.sent !== 1 ? "s" : ""}.` });
-      } else {
-        setResendResult({ ok: false, msg: data.error ?? "Failed to resend." });
+    const outcome = await sendInChunks(newEmails, itemPayload(resendItem), setResendProgress);
+    if (outcome.delivered.length > 0) {
+      // Update saved recipients list, so the same people aren't sent it again next time
+      const updated = [...resendItem.recipients, ...outcome.delivered];
+      try {
+        await updateDoc(doc(db, "newsletters", resendItem.id), { recipients: updated, recipientCount: updated.length });
+      } catch (err) {
+        console.error("[subscribers] couldn't update sent newsletter recipients:", err);
       }
-    } catch {
-      setResendResult({ ok: false, msg: "Network error. Try again." });
-    } finally { setResending(false); }
+      setSent((prev) => prev.map((n) => n.id === resendItem.id ? { ...n, recipients: updated, recipientCount: updated.length } : n));
+      setResendItem((prev) => prev && { ...prev, recipients: updated, recipientCount: updated.length });
+    }
+    setResendResult({
+      ok: outcome.delivered.length > 0 && !outcome.error && outcome.failed === 0,
+      msg: outcomeMessage(outcome, newEmails.length, "Resent", `new ${resendItem.audience === "vendors" ? "vendor" : "recipient"}`),
+    });
+    setResending(false);
+  };
+
+  const openAttachment = async (a: EmailAttachment) => {
+    setAttachmentError("");
+    // Open the tab during the click (popup blockers), then point it at the file
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const url = await attachmentDownloadUrl(a.path);
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = url;
+      }
+    } catch (err) {
+      tab?.close();
+      console.error("[subscribers] couldn't open attachment:", err);
+      setAttachmentError(`"${a.filename}" couldn't be opened. It may have been deleted.`);
+    }
   };
 
   const openResend = (item: SentNewsletter) => {
@@ -356,9 +513,9 @@ export default function SubscribersPage() {
       <AnimatePresence>
         {compose && (
           <motion.div className="fixed inset-0 z-[300] flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setCompose(false)} />
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={sending ? undefined : () => setCompose(false)} />
             <motion.div
-              className="relative w-full max-w-lg bg-[#050505] border border-[#FFFF00]/25 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto scrollbar-hide"
+              className="relative w-full max-w-2xl bg-[#050505] border border-[#FFFF00]/25 rounded-2xl p-6 space-y-4 max-h-[92vh] overflow-y-auto scrollbar-hide"
               style={{ boxShadow: "0 0 60px rgba(255,255,0,0.1)" }}
               initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }}
             >
@@ -371,7 +528,7 @@ export default function SubscribersPage() {
                       : `Sending to ${uniqueEmails.length} recipient${uniqueEmails.length !== 1 ? "s" : ""} (${tab === "sent" ? "all" : tab})`}
                   </p>
                 </div>
-                <button onClick={() => setCompose(false)} className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all">
+                <button onClick={() => setCompose(false)} disabled={sending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -385,8 +542,25 @@ export default function SubscribersPage() {
               {/* Body */}
               <div>
                 <label className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">Message *</label>
-                <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={6} placeholder={isVendorTab ? "Write your message to vendors here..." : "Write your newsletter message here..."} className={`${inputCls} resize-none`} />
-                <p className="text-gray-700 text-xs mt-1">Plain text — styled with Dine At Night branding automatically.</p>
+                <RichTextEditor
+                  key={editorKey}
+                  initialHtml={bodyHtml}
+                  onChange={setBodyHtml}
+                  uploadImage={uploadEmailImage}
+                  onUploadingChange={setImageUploading}
+                  placeholder={isVendorTab ? "Write your message to vendors here…" : "Write your newsletter message here…"}
+                />
+                <p className="text-gray-700 text-xs mt-1">
+                  Headings, lists, quotes, links and pictures (add, paste or drop them in) — styled with Dine At Night branding automatically. Click a picture to give it a description.
+                </p>
+              </div>
+
+              {/* Attachments */}
+              <div>
+                <label className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
+                  <Paperclip className="w-3 h-3" /> Attachments (optional)
+                </label>
+                <EmailAttachmentPicker value={attachments} onChange={setAttachments} onUploadingChange={setAttachUploading} disabled={sending} />
               </div>
 
               {/* Link picker */}
@@ -420,24 +594,70 @@ export default function SubscribersPage() {
                 )}
               </div>
 
+              {/* Preview + test */}
+              <div className="rounded-xl border border-white/8 bg-white/2 p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreview({ email: composePayload(), attachments })}
+                    disabled={!hasBody && !subject.trim()}
+                    className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all disabled:opacity-30"
+                  >
+                    <Eye className="w-3.5 h-3.5" />Preview
+                  </button>
+                  <input
+                    type="email"
+                    value={testTo}
+                    onChange={(e) => setTestTo(e.target.value)}
+                    placeholder="you@example.com"
+                    aria-label="Send a test to"
+                    className="flex-1 min-w-40 px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-xs focus:outline-none focus:border-[#FFFF00] placeholder:text-gray-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleTestSend}
+                    disabled={testing || sending || !canSend}
+                    className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all disabled:opacity-30"
+                  >
+                    {testing ? <span className="w-3.5 h-3.5 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    Send test
+                  </button>
+                </div>
+                <p className="text-gray-700 text-xs">
+                  {testResult
+                    ? <span style={{ color: testResult.ok ? "#00FF41" : "#FF3333" }}>{testResult.msg}</span>
+                    : "A test sends one copy, marked [TEST], with the attachments — check it in Gmail, Outlook or Apple Mail before sending to everyone."}
+                </p>
+              </div>
+
               {sendResult && (
-                <p className="text-sm text-center font-medium py-2 rounded-lg" style={{ color: sendResult.ok ? "#00FF41" : "#FF3333", background: sendResult.ok ? "rgba(0,255,65,0.06)" : "rgba(255,51,51,0.06)" }}>
+                <p className="text-sm text-center font-medium py-2 px-3 rounded-lg" style={{ color: sendResult.ok ? "#00FF41" : "#FF3333", background: sendResult.ok ? "rgba(0,255,65,0.06)" : "rgba(255,51,51,0.06)" }}>
                   {sendResult.msg}
                 </p>
               )}
 
               <button
                 onClick={handleSend}
-                disabled={sending || !subject.trim() || !body.trim() || uniqueEmails.length === 0}
+                disabled={sending || !canSend || uniqueEmails.length === 0}
                 className="w-full py-3 rounded-full font-bold uppercase tracking-widest text-sm transition-all"
-                style={{ background: sending || !subject.trim() || !body.trim() ? "transparent" : "#FFFF00", color: sending || !subject.trim() || !body.trim() ? "#FFFF00" : "#000", border: "2px solid #FFFF00", opacity: !subject.trim() || !body.trim() ? 0.4 : 1 }}
+                style={{ background: sending || !canSend ? "transparent" : "#FFFF00", color: sending || !canSend ? "#FFFF00" : "#000", border: "2px solid #FFFF00", opacity: !canSend ? 0.4 : 1 }}
               >
                 {sending ? (
                   <span className="flex items-center justify-center gap-2">
-                    <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />Sending…
+                    <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+                    {attachments.length > 0 || uniqueEmails.length > CHUNK_PLAIN
+                      ? `Sending ${Math.min(progress, uniqueEmails.length)} of ${uniqueEmails.length}…`
+                      : "Sending…"}
                   </span>
-                ) : `Send to ${uniqueEmails.length} ${isVendorTab ? "vendor" : "recipient"}${uniqueEmails.length !== 1 ? "s" : ""} →`}
+                ) : uploadsBusy
+                  ? "Waiting for uploads…"
+                  : `Send to ${uniqueEmails.length} ${isVendorTab ? "vendor" : "recipient"}${uniqueEmails.length !== 1 ? "s" : ""} →`}
               </button>
+              {sending && attachments.length > 0 && (
+                <p className="text-gray-600 text-xs text-center">
+                  Emails with attachments go one at a time (about {Math.max(1, Math.ceil(uniqueEmails.length / 60))} min for this list). Keep this page open until it finishes.
+                </p>
+              )}
             </motion.div>
           </motion.div>
         )}
@@ -447,7 +667,7 @@ export default function SubscribersPage() {
       <AnimatePresence>
         {resendItem && (
           <motion.div className="fixed inset-0 z-[300] flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => { setResendItem(null); setResendResult(null); }} />
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={resending ? undefined : () => { setResendItem(null); setResendResult(null); }} />
             <motion.div
               className="relative w-full max-w-md bg-[#050505] border border-[#FFFF00]/25 rounded-2xl p-6 space-y-4"
               style={{ boxShadow: "0 0 60px rgba(255,255,0,0.1)" }}
@@ -455,7 +675,7 @@ export default function SubscribersPage() {
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>Resend to New Users</h2>
-                <button onClick={() => { setResendItem(null); setResendResult(null); }} className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all">
+                <button onClick={() => { setResendItem(null); setResendResult(null); }} disabled={resending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -468,6 +688,19 @@ export default function SubscribersPage() {
                     <Link2 className="w-3 h-3" />{resendItem.linkLabel} → {resendItem.linkUrl}
                   </p>
                 )}
+                {resendItem.attachments.length > 0 && (
+                  <p className="text-gray-500 text-xs flex items-center gap-1">
+                    <Paperclip className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{resendItem.attachments.map((a) => a.filename).join(", ")}</span>
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPreview({ email: itemPayload(resendItem), attachments: resendItem.attachments })}
+                  className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-gray-400 hover:text-[#FFFF00] transition-colors"
+                >
+                  <Eye className="w-3 h-3" />Preview email
+                </button>
               </div>
 
               {(() => {
@@ -494,13 +727,21 @@ export default function SubscribersPage() {
               >
                 {resending ? (
                   <span className="flex items-center justify-center gap-2">
-                    <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />Sending…
+                    <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+                    {resendItem.attachments.length > 0
+                      ? `Sending ${Math.min(resendProgress, newRecipientsFor(resendItem).length)} of ${newRecipientsFor(resendItem).length}…`
+                      : "Sending…"}
                   </span>
                 ) : resendItem.audience === "vendors" ? "Resend to New Vendors →" : "Resend to New Users →"}
               </button>
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+
+      {/* ── Email preview (compose, resend and Sent items) ── */}
+      <AnimatePresence>
+        {preview && <EmailPreviewModal email={preview.email} attachments={preview.attachments} onClose={() => setPreview(null)} />}
       </AnimatePresence>
 
       {/* ── Tabs ── */}
@@ -609,6 +850,11 @@ export default function SubscribersPage() {
                             Vendors
                           </span>
                         )}
+                        {item.attachments.length > 0 && (
+                          <span className="text-gray-600 text-xs flex items-center gap-1" title={item.attachments.map((a) => a.filename).join(", ")}>
+                            <Paperclip className="w-3 h-3" />{item.attachments.length}
+                          </span>
+                        )}
                         {newCount > 0 && (
                           <span className="text-[9px] uppercase tracking-widest font-bold px-2 py-0.5 rounded-full" style={{ color: "#00FF41", background: "rgba(0,255,65,0.1)" }}>
                             +{newCount} new
@@ -655,6 +901,32 @@ export default function SubscribersPage() {
                               <span className="text-gray-700">→ {item.linkUrl}</span>
                             </div>
                           )}
+                          {item.attachments.length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-[10px] uppercase tracking-widest text-gray-600">Attachments ({item.attachments.length})</p>
+                              <div className="flex flex-wrap gap-2">
+                                {item.attachments.map((a) => (
+                                  <button
+                                    key={a.path}
+                                    type="button"
+                                    onClick={() => openAttachment(a)}
+                                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 text-[11px] text-gray-300 hover:text-[#FFFF00] transition-colors"
+                                  >
+                                    <FileText className="w-3 h-3 text-[#FFFF00]" />{a.filename}
+                                    <span className="text-gray-600">{formatBytes(a.size)}</span>
+                                  </button>
+                                ))}
+                              </div>
+                              {attachmentError && <p className="text-[#FF3333] text-xs">{attachmentError}</p>}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setPreview({ email: itemPayload(item), attachments: item.attachments })}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
+                          >
+                            <Eye className="w-3 h-3" />Preview email
+                          </button>
                           <div className="pt-1">
                             <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-2">Recipients ({item.recipientCount})</p>
                             <p className="text-gray-700 text-xs leading-relaxed break-all">

@@ -64,6 +64,8 @@ Two internal strings are allowed because nobody reads them on screen:
 | "Vendors couldn't load right now…" (homepage) | `[GET /api/vendors]` | Usually `FIREBASE_SERVICE_ACCOUNT` missing/invalid. |
 | "Couldn't load the dashboard / events…" (admin) | browser console | Firestore rules or the admin's `admin` claim — sign out and back in to refresh it. |
 | "This email still has text to fill in: […]" (vendor email) | — | Intended: the Email Templates draft still has `[bracketed]` gaps. Fill them in. |
+| "The attachments couldn't be checked right now…" (Email List) | `[newsletter]` | The server couldn't look the file up in Storage: `FIREBASE_SERVICE_ACCOUNT` or `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` missing or for another project. |
+| "…couldn't be uploaded" for a picture or attachment (Email List) | browser console `[RichTextEditor]` / `[EmailAttachmentPicker]` | `storage/unauthorized`: the `/newsletters` rules in `storage.rules` aren't deployed, or the admin claim is stale (sign out and in). |
 
 ## Environment setup gotchas
 

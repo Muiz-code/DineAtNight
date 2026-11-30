@@ -20,6 +20,21 @@ import { isTestEmailTemplate, type TestEmailTemplate } from "@/lib/testEmailTemp
 
 type Template = TestEmailTemplate;
 
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL ?? "https://dineatnight.com").replace(/\/$/, "");
+
+/** What the rich text editor on the Email List page produces, so the sample shows every style */
+const SAMPLE_NEWSLETTER_HTML = [
+  "<p>Hi there,</p>",
+  "<p>This is a sample of the newsletter you write on the <strong>Email List</strong> page. It shows each style the editor offers, so you can check how they look in your inbox.</p>",
+  `<img src="${APP_URL}/og-image.png" alt="Dine At Night at night" width="1919" />`,
+  "<h2>What's on</h2>",
+  "<ul><li><p>Over 40 food vendors</p></li><li><p>Live music from 7pm</p></li><li><p>Late-night desserts</p></li></ul>",
+  "<h3>Getting there</h3>",
+  "<ol><li><p>Gates open at 5pm</p></li><li><p>Bring your ticket QR code</p></li></ol>",
+  "<blockquote><p>The best night out in Lagos.</p></blockquote>",
+  `<p>Questions? Email <a href="mailto:contact@dineatnight.com">contact@dineatnight.com</a> or see the <a href="${APP_URL}/event">event page</a>.</p>`,
+].join("");
+
 const SAMPLE = {
   ownerName: "Test Vendor",
   brandName: "Sample Suya Spot",
@@ -190,7 +205,7 @@ async function sendTemplate(template: Template, to: string, guestEmails: string[
         subject: "[TEST] Vendor setup times for the next event",
         body:
           "Hi vendors,\n\nThis is a sample of the message you send to every approved vendor from the Email List page.\n\nSetup opens at 4pm — please arrive with your stall ready to trade by 6pm.\n\nSee you there!",
-        linkUrl: `${(process.env.NEXT_PUBLIC_APP_URL ?? "https://dineatnight.com").replace(/\/$/, "")}/vendors`,
+        linkUrl: `${APP_URL}/vendors`,
         linkLabel: "Vendors",
       });
     case "ticket-confirmation": {
@@ -218,6 +233,16 @@ async function sendTemplate(template: Template, to: string, guestEmails: string[
       });
     case "newsletter-welcome":
       return sendNewsletterWelcomeEmail(to);
+    case "newsletter-broadcast":
+      // Same layout as "Send Newsletter" on the Email List page (with this address's unsubscribe link)
+      return sendBroadcastEmail({
+        email: to,
+        audience: "subscribers",
+        subject: "[TEST] Dine At Night — the next edition is here",
+        bodyHtml: SAMPLE_NEWSLETTER_HTML,
+        linkUrl: `${APP_URL}/event`,
+        linkLabel: "Events",
+      });
     case "order-dispatched":
     case "order-delivered":
     case "order-returned":

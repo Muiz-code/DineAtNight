@@ -695,7 +695,9 @@ export async function sendOrderStatusEmail(data: {
 export async function sendBroadcastEmail(data: {
   email: string;
   subject: string;
-  body: string;
+  /** Rich text (HTML, sanitized by the renderer) — or plain text in `body` */
+  bodyHtml?: string;
+  body?: string;
   linkUrl?: string;
   linkLabel?: string;
   audience: "subscribers" | "vendors";
@@ -703,6 +705,7 @@ export async function sendBroadcastEmail(data: {
   const unsubscribeUrl = data.audience === "vendors" ? null : await generateUnsubscribeUrl(data.email);
   const { html, text } = renderBroadcastEmail({
     subject: data.subject,
+    bodyHtml: data.bodyHtml,
     body: data.body,
     linkUrl: data.linkUrl,
     linkLabel: data.linkLabel,

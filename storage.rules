@@ -7,6 +7,7 @@ rules_version = '2';
 // Folder structure:
 //   /vendors/*      — vendor logo and food images (public application form)
 //   /events/*, /sponsors/*, /gallery/*, /products/*, /testimonials/* — admin only
+//   /newsletters/images/* (public read), /newsletters/attachments/* — admin only
 //
 // Admins are defined only by ADMIN_EMAILS in Vercel (see isAdmin below).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -62,6 +63,21 @@ service firebase.storage {
     match /testimonials/{allPaths=**} {
       allow read: if true;
       allow write: if isAdmin() && (request.resource == null || isImageUnder(5));
+    }
+
+    // Admin-written emails (Email List page, lib/emailUploads.ts).
+    // Pictures in the email body: public, because every recipient's mail app loads them.
+    match /newsletters/images/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() && (request.resource == null || isImageUnder(5));
+    }
+    // Attached documents: admins only. Resend fetches each file with its tokened
+    // download URL (which works regardless of these rules), so the folder itself
+    // can't be listed or read by the public. 10 MB per file (see lib/emailAttachments.ts).
+    match /newsletters/attachments/{allPaths=**} {
+      allow read: if isAdmin();
+      allow write: if isAdmin()
+        && (request.resource == null || request.resource.size <= 10 * 1024 * 1024);
     }
 
     // Deny everything else by default

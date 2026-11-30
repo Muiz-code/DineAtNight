@@ -19,6 +19,7 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { getDownloadURL, getStorage } from "firebase-admin/storage";
 
 const APP_NAME = "admin";
 
@@ -78,6 +79,28 @@ export async function setAdminClaim(uid: string, isAdmin: boolean): Promise<void
   if (isAdmin) claims.admin = true;
   else delete claims.admin;
   await auth.setCustomUserClaims(uid, claims);
+}
+
+/**
+ * Size, type and tokened download URL of a file in Firebase Storage, or null
+ * if it doesn't exist. Read-only. Used to check email attachments the browser
+ * uploaded: the download URL works whatever storage.rules say, which is how
+ * Resend fetches files from the admin-only /newsletters/attachments folder.
+ */
+export async function getStorageFileInfo(
+  path: string,
+): Promise<{ size: number; contentType: string; downloadUrl: string } | null> {
+  const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+  if (!bucketName) throw new Error("NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET is not set");
+  const file = getStorage(getAdminApp()).bucket(bucketName).file(path);
+  const [exists] = await file.exists();
+  if (!exists) return null;
+  const [metadata] = await file.getMetadata();
+  return {
+    size: Number(metadata.size ?? 0),
+    contentType: metadata.contentType ?? "",
+    downloadUrl: await getDownloadURL(file),
+  };
 }
 
 /** Keeps the Firebase display name in step with the name given in ADMIN_EMAILS. */

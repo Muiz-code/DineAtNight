@@ -16,6 +16,7 @@ export const TEST_EMAIL_TEMPLATES = [
   { key: "order-returned", label: "Shop order — returned", group: "Tickets & shop" },
   { key: "contact-confirmation", label: "Contact form — message received", group: "Other" },
   { key: "newsletter-welcome", label: "Newsletter — welcome", group: "Other" },
+  { key: "newsletter-broadcast", label: "Newsletter — message to the email list (headings, list, quote, picture, button)", group: "Other" },
 ] as const;
 
 export type TestEmailTemplate = (typeof TEST_EMAIL_TEMPLATES)[number]["key"];
