@@ -10,8 +10,8 @@ import VendorEmailModal, {
 } from "@/app/admin/_components/VendorEmailModal";
 import VendorExportModal from "@/app/admin/_components/VendorExportModal";
 import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
-import { eventFixGroups } from "@/lib/vendorEvents";
-import { NO_EVENT } from "@/lib/vendorExport";
+import { eventFixGroups, eventVendorSummary, isReturningVendor } from "@/lib/vendorEvents";
+import { NO_EVENT, eventKey, vendorEventGroups, vendorEventKeys } from "@/lib/vendorExport";
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
 import MultiImageUpload from "@/app/_components/MultiImageUpload";
 import {
@@ -210,6 +210,10 @@ export default function AdminVendorsPage() {
   const [packageFilter, setPackageFilter] = useState<"all" | VendorPackage>("all");
   const [visibilityFilter, setVisibilityFilter] =
     useState<VisibilityFilter>("all");
+  // Event the vendor applied for: "all", an event key (see eventKey) or NO_EVENT
+  const [eventFilter, setEventFilter] = useState("all");
+  // Within an event: first-time vendors or returning ones
+  const [returningFilter, setReturningFilter] = useState<"all" | "new" | "returning">("all");
 
   // Bulk publish selection (approved tab)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -260,7 +264,7 @@ export default function AdminVendorsPage() {
   /* ── Filters: registration season + date range ── */
   const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
   const toMs = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
-  const matchesFilters = (v: DanVendor) => {
+  const matchesDates = (v: DanVendor) => {
     const t = (v.submittedAt?.seconds ?? 0) * 1000;
     if (regFilter === "new" && t <= seasonStart) return false;
     if (regFilter === "old" && t > seasonStart) return false;
@@ -268,7 +272,15 @@ export default function AdminVendorsPage() {
     if (toMs !== null && t > toMs) return false;
     return true;
   };
-  const filtersActive = regFilter !== "all" || !!dateFrom || !!dateTo;
+  const matchesFilters = (v: DanVendor) => {
+    if (!matchesDates(v)) return false;
+    if (eventFilter !== "all") {
+      if (!vendorEventKeys(v).includes(eventFilter)) return false;
+      if (returningFilter !== "all" && isReturningVendor(v, eventFilter) !== (returningFilter === "returning")) return false;
+    }
+    return true;
+  };
+  const filtersActive = regFilter !== "all" || !!dateFrom || !!dateTo || eventFilter !== "all";
   const filteredVendors = vendors.filter(matchesFilters);
 
   const byTab = {
@@ -279,6 +291,25 @@ export default function AdminVendorsPage() {
   };
   // Real events (for matching vendors' event names) and vendors whose names don't match one
   const realEvents = allEvents.map((e) => ({ title: e.title, dateMs: (e.date?.seconds ?? 0) * 1000 }));
+  // Event filter choices: real events (newest first), then names that don't match one, then "No event"
+  const eventFilterOptions = (() => {
+    const groups = new Map(vendorEventGroups(vendors, allEvents.map((e) => e.title)).map((g) => [g.key, g]));
+    const real = [...allEvents]
+      .sort((a, b) => (b.date?.seconds ?? 0) - (a.date?.seconds ?? 0))
+      .map((e) => ({ key: eventKey(e.title), label: e.title, count: groups.get(eventKey(e.title))?.count ?? 0 }));
+    const realKeys = new Set(real.map((r) => r.key));
+    const other = [...groups.values()]
+      .filter((g) => !realKeys.has(g.key) && g.key !== NO_EVENT)
+      .map((g) => ({ ...g, label: `${g.label} (doesn't match an event)` }));
+    const none = groups.get(NO_EVENT);
+    return [...real, ...other, ...(none ? [none] : [])];
+  })();
+  const eventFilterLabel = eventFilterOptions
+    .find((o) => o.key === eventFilter)
+    ?.label.replace(" (doesn't match an event)", "");
+  // Counts for the chosen event, within the date filters (not the first-time/returning one)
+  const eventSummary =
+    eventFilter !== "all" ? eventVendorSummary(vendors.filter(matchesDates), eventFilter) : null;
   const eventNamesToFix = allEvents.length
     ? eventFixGroups(vendors, realEvents).filter((g) => g.key !== NO_EVENT).reduce((n, g) => n + g.vendors.length, 0)
     : 0;
@@ -719,8 +750,31 @@ export default function AdminVendorsPage() {
         </div>
       </div>
 
-      {/* ── Filters: registration season + date registered ── */}
+      {/* ── Filters: event + registration season + date registered ── */}
       <div className="flex flex-col lg:flex-row lg:items-end gap-3 px-4 py-3 rounded-xl border border-white/8 bg-white/[0.02]">
+        <div>
+          <label htmlFor="vendor-event-filter" className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">
+            Event
+          </label>
+          <select
+            id="vendor-event-filter"
+            value={eventFilter}
+            onChange={(e) => {
+              setEventFilter(e.target.value);
+              setReturningFilter("all");
+              setSelectedIds([]);
+            }}
+            className={`${inputCls} !py-1.5 !bg-[#0a0a0a] cursor-pointer lg:w-64`}
+            style={eventFilter !== "all" ? { borderColor: "#FFFF00", color: "#FFFF00" } : undefined}
+          >
+            <option value="all">All events</option>
+            {eventFilterOptions.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label} ({o.count})
+              </option>
+            ))}
+          </select>
+        </div>
         <div>
           <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">
             Registrations
@@ -773,6 +827,8 @@ export default function AdminVendorsPage() {
                 setRegFilter("all");
                 setDateFrom("");
                 setDateTo("");
+                setEventFilter("all");
+                setReturningFilter("all");
               }}
               className="px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest border border-white/10 text-gray-400 hover:text-white hover:border-white/25 transition-all"
             >
@@ -786,6 +842,83 @@ export default function AdminVendorsPage() {
             : `"New" = all registrations (no past event yet)`}
         </p>
       </div>
+
+      {/* ── Event summary: how many applied / approved / re-applied for the chosen event ── */}
+      {eventSummary && (
+        <div className="rounded-xl border border-[#FFFF00]/20 bg-[#FFFF00]/[0.03] px-4 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <p className="text-sm font-bold text-white">
+              {eventFilterLabel}
+              <span className="ml-2 text-xs font-normal text-gray-500">
+                {eventSummary.total} vendor{eventSummary.total !== 1 ? "s" : ""} applied
+              </span>
+            </p>
+            <div className="flex gap-1">
+              {(
+                [
+                  ["all", "Everyone"],
+                  ["new", "First-time"],
+                  ["returning", "Returning"],
+                ] as const
+              ).map(([key, label]) => (
+                <FilterChip
+                  key={key}
+                  active={returningFilter === key}
+                  onClick={() => {
+                    setReturningFilter(key);
+                    setSelectedIds([]);
+                  }}
+                  label={label}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                {
+                  tab: "approved",
+                  label: "Approved",
+                  color: "#00FF41",
+                  n: eventSummary.approved,
+                  sub: `${eventSummary.approvedNew} first-time · ${eventSummary.approvedReturning} returning`,
+                },
+                {
+                  tab: "pending",
+                  label: "Pending",
+                  color: "#FFFF00",
+                  n: eventSummary.pending,
+                  sub: eventSummary.pendingReturning
+                    ? `${eventSummary.pendingReturning} of them re-applied`
+                    : "no re-applications",
+                },
+                { tab: "declined", label: "Declined", color: "#FF3333", n: eventSummary.declined, sub: "" },
+              ] as const
+            ).map((c) => (
+              <button
+                key={c.tab}
+                type="button"
+                onClick={() => {
+                  setActiveTab(c.tab);
+                  setSelectedIds([]);
+                }}
+                className="text-left rounded-lg border px-4 py-3 transition-all hover:bg-white/[0.03]"
+                style={{ borderColor: activeTab === c.tab ? c.color : "rgba(255,255,255,0.08)" }}
+              >
+                <span className="block text-[10px] uppercase tracking-widest" style={{ color: c.color }}>
+                  {c.label}
+                </span>
+                <span className="block text-2xl font-bold text-white tabular-nums mt-0.5">{c.n}</span>
+                {c.sub && <span className="block text-[11px] text-gray-500 mt-0.5">{c.sub}</span>}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-gray-600 mt-3">
+            Returning = applied before (re-applied, or also applied for another event). A re-application goes back to
+            Pending until you approve it again.
+          </p>
+        </div>
+      )}
 
       {/* ── Approved tab: site visibility + bulk publish ── */}
       {activeTab === "approved" && byTab.approved.length > 0 && (
@@ -2223,6 +2356,7 @@ export default function AdminVendorsPage() {
           vendors={vendors}
           eventTitles={allEvents.map((e) => e.title)}
           initialStatus={activeTab === "reapplying" ? null : activeTab}
+          initialEvents={eventFilter !== "all" ? [eventFilter] : []}
           onClose={() => setExportOpen(false)}
           onFixEvents={eventNamesToFix > 0 ? () => { setExportOpen(false); setFixEventsOpen(true); } : undefined}
         />

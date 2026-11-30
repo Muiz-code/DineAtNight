@@ -139,3 +139,48 @@ export function fixOutcome(
   }
   return [...counts.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
 }
+
+/**
+ * A vendor who applied before: they re-applied (the apply form merges into
+ * their old record) or they're also tagged with another event.
+ */
+export function isReturningVendor(v: DanVendor, forEventKey: string): boolean {
+  if ((v.reapplyCount ?? 0) > 0) return true;
+  return (v.events ?? []).some((e) => {
+    const k = eventKey(e);
+    return k !== "" && k !== forEventKey;
+  });
+}
+
+export type EventVendorSummary = {
+  total: number;
+  approved: number;
+  approvedNew: number;
+  approvedReturning: number;
+  pending: number;
+  pendingReturning: number;
+  declined: number;
+};
+
+/** Counts for one event (Admin → Vendors, when an event is picked). */
+export function eventVendorSummary(vendors: DanVendor[], forEventKey: string): EventVendorSummary {
+  const s: EventVendorSummary = { total: 0, approved: 0, approvedNew: 0, approvedReturning: 0, pending: 0, pendingReturning: 0, declined: 0 };
+  for (const v of vendors) {
+    const keys = (v.events ?? []).map(eventKey).filter(Boolean);
+    const inEvent = forEventKey === NO_EVENT ? keys.length === 0 : keys.includes(forEventKey);
+    if (!inEvent) continue;
+    s.total++;
+    const returning = isReturningVendor(v, forEventKey);
+    if (v.status === "approved") {
+      s.approved++;
+      if (returning) s.approvedReturning++;
+      else s.approvedNew++;
+    } else if (v.status === "pending") {
+      s.pending++;
+      if (returning) s.pendingReturning++;
+    } else {
+      s.declined++;
+    }
+  }
+  return s;
+}

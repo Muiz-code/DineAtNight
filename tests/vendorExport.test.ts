@@ -166,3 +166,24 @@ describe("matching vendors' event names to real events", () => {
     expect(fixedVendorEvents(both, { brunch: { kind: "keep" } }, events)).toBeNull();
   });
 });
+
+/* ── Per-event counts on the Vendors page ── */
+import { eventVendorSummary } from "@/lib/vendorEvents";
+
+describe("per-event vendor counts", () => {
+  it("splits approved into first-time / returning and counts pending re-applications", () => {
+    const ed3 = "Dine at Night - Edition 3";
+    const ed2 = "Dine At Night - Edition 2";
+    const vs = [
+      v({ status: "approved", events: [ed3] }), // first-time, approved
+      v({ status: "approved", events: [ed2, ed3], reapplyCount: 1 }), // came back, approved again
+      v({ status: "pending", events: [ed2, ed3], reapplyCount: 1 }), // re-applied, waiting
+      v({ status: "pending", events: [ed3] }), // new application
+      v({ status: "declined", events: [ed3] }),
+      v({ status: "approved", events: [ed2] }), // only Edition 2: not counted
+    ];
+    expect(eventVendorSummary(vs, "dineatnightedition3")).toEqual({
+      total: 5, approved: 2, approvedNew: 1, approvedReturning: 1, pending: 2, pendingReturning: 1, declined: 1,
+    });
+  });
+});

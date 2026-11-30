@@ -347,6 +347,16 @@ Click the **trash icon** → confirm. This permanently removes the vendor from t
 
 Use the status tabs at the top (**All / Pending / Approved / Declined**) to narrow down the list.
 
+**By event:** pick an event in the **Event** box. The tabs and list then show only vendors who applied for that event, and a summary appears:
+
+- **Approved**: how many are approved for this event, split into *first-time* and *returning* vendors.
+- **Pending**: how many are waiting, and how many of those are re-applications.
+- **Declined**.
+
+Click a number to jump to that tab. Use **First-time / Returning** to see just one group. *Returning* means the vendor applied before (they re-applied, or also applied for another event). When a vendor re-applies, they go back to **Pending** until you approve them again, so the Approved number only counts vendors approved since they applied for this event.
+
+If the Event box lists names that “don’t match an event”, use **Fix event names** first so every vendor is counted under the right event.
+
 ### Downloading Vendor Contacts
 
 Click **Export** at the top of the Vendors page. Use the filter buttons along the top of the window (you can pick more than one option in each):

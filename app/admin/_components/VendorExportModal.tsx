@@ -152,6 +152,7 @@ export default function VendorExportModal({
   vendors,
   eventTitles,
   initialStatus,
+  initialEvents = [],
   onClose,
   onFixEvents,
 }: {
@@ -159,13 +160,15 @@ export default function VendorExportModal({
   /** Titles of events in the system, used to name hand-typed event groups */
   eventTitles: string[];
   initialStatus: DanVendor["status"] | null;
+  /** Event keys to start with (the Vendors page's event filter) */
+  initialEvents?: string[];
   onClose: () => void;
   /** Opens "Fix event names" when some vendors' events don't match a real event */
   onFixEvents?: () => void;
 }) {
   const [statuses, setStatuses] = useState<DanVendor["status"][]>(initialStatus ? [initialStatus] : []);
   const [categories, setCategories] = useState<string[]>([]);
-  const [events, setEvents] = useState<string[]>([]);
+  const [events, setEvents] = useState<string[]>(initialEvents);
   const [dateBasis, setDateBasis] = useState<VendorDateBasis>("registered");
   const [weeks, setWeeks] = useState<number[]>([]);
   const [columns, setColumns] = useState<VendorExportColumn[]>(DEFAULT_EXPORT_COLUMNS);
