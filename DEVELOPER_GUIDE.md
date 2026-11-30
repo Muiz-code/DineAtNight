@@ -231,7 +231,7 @@ that did the flip (which then sends the confirmation email once and forwards the
 ticket to the check-in system).
 
 The QR code on `/tickets/[reference]` encodes
-`{APP_URL}/admin/confirm?ref={reference}`. Gate check-in (`confirmTicket`) is a
+`{APP_URL}/admin/confirm?ref={reference}`. Gate check-in (`confirmTicketScan` in `lib/scanners.ts`, via `POST /api/scan/confirm`) is a
 transaction (`paid → confirmed`), so a ticket can't be admitted twice.
 
 ### Merch

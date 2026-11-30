@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import * as XLSX from "xlsx";
 import { logAdminAction } from "@/lib/adminLog";
 import ImageUpload from "@/app/_components/ImageUpload";
 import VendorEmailModal, {
@@ -43,6 +44,7 @@ import {
   Pencil,
   Eye,
   EyeOff,
+  Download,
 } from "lucide-react";
 
 const inputCls =
@@ -586,6 +588,33 @@ export default function AdminVendorsPage() {
         )
       : byTab[activeTab];
 
+  /**
+   * Download the vendors in view (current tab + filters) as a spreadsheet.
+   * Read-only: it doesn't approve, publish or email anyone.
+   */
+  const handleExport = () => {
+    const tabLabel = TAB_CONFIG.find((t) => t.key === activeTab)?.label ?? activeTab;
+    const data = currentList.map((v) => ({
+      Brand: v.brandName,
+      Owner: v.ownerName,
+      Email: v.email,
+      Phone: v.phone,
+      Instagram: v.instagram ?? "",
+      Categories: (v.categories ?? (v.category ? [v.category] : [])).join(", "),
+      Status: v.status,
+      "On Site": v.status === "approved" ? (v.published ? "Live" : "Hidden") : "No",
+      Package: v.status === "approved" ? PACKAGE_LABELS[v.package ?? "standard"] : "",
+      Events: (v.events ?? []).join(", "),
+      Registered: v.submittedAt
+        ? new Date(v.submittedAt.seconds * 1000).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
+        : "",
+    }));
+    const ws = XLSX.utils.json_to_sheet(data);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Vendors");
+    XLSX.writeFile(wb, `dan-vendors-${tabLabel.toLowerCase().replace(/[^a-z]+/g, "-")}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
   // Bulk actions only touch selected vendors that are still in view
   const selectedInView = currentList.filter((v) => selectedIds.includes(v.id!));
   const allInViewSelected =
@@ -620,6 +649,15 @@ export default function AdminVendorsPage() {
             re-applying · <span className="text-[#00FF41]">{liveCount} live on site</span>
           </p>
         </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+        <button
+          onClick={handleExport}
+          disabled={currentList.length === 0}
+          title="Download the vendors shown below (this tab and its filters) as a spreadsheet. Nothing is published or emailed."
+          className="flex items-center gap-2 px-4 py-2 sm:py-2.5 rounded-full font-bold text-xs sm:text-sm uppercase tracking-widest border border-white/15 text-gray-300 hover:text-white hover:border-white/30 transition-all disabled:opacity-30"
+        >
+          <Download className="w-4 h-4" /> Export ({currentList.length})
+        </button>
         <button
           onClick={() => {
             setEditTarget(null);
@@ -634,6 +672,7 @@ export default function AdminVendorsPage() {
         >
           <Plus className="w-4 h-4" /> Add Vendor
         </button>
+        </div>
       </div>
 
       {/* ── Tabs — scrollable on mobile ── */}

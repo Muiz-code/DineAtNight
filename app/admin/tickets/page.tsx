@@ -148,8 +148,9 @@ export default function AdminTicketsPage() {
         ? new Date(((buyerOf(t)?.purchasedAt ?? t.purchasedAt) as { seconds: number }).seconds * 1000).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
         : "—",
       "Scanned At": t.confirmedAt
-        ? new Date((t.confirmedAt as { seconds: number }).seconds * 1000).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
+        ? new Date((t.confirmedAt as { seconds: number }).seconds * 1000).toLocaleString("en-NG", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
         : "—",
+      "Scanned By": t.confirmedBy?.name ?? (t.status === "confirmed" ? "—" : ""),
     }));
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
@@ -512,6 +513,14 @@ export default function AdminTicketsPage() {
                                   <td className="px-4 py-3 text-gray-300 text-sm">{t.parentReference ? "Included in order" : fmt(t.amount) + " (order total)"}</td>
                                   <td className="px-4 py-3">
                                     <span className="text-[10px] font-medium" style={{ color: accent }}>{dateStr}</span>
+                                    {ticketTab === "scanned" && t.confirmedBy?.name && (
+                                      <span className="block text-[10px] text-gray-500">by {t.confirmedBy.name}</span>
+                                    )}
+                                    {t.entryOverride && (
+                                      <span className="block text-[10px] text-[#FF9F1C]">
+                                        Admitted {t.entryOverride.reason === "early" ? "early" : "late"} (override) by {t.entryOverride.by}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="px-4 py-3 text-right">
                                     <button

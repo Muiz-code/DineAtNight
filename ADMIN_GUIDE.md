@@ -347,6 +347,17 @@ Click the **trash icon** → confirm. This permanently removes the vendor from t
 
 Use the status tabs at the top (**All / Pending / Approved / Declined**) to narrow down the list.
 
+### Downloading Vendor Contacts
+
+
+Click **Export** at the top of the Vendors page. It downloads the vendors you can see (the tab you are on, plus any filters) as an Excel file with brand, owner, email, phone, Instagram, status, whether they are live on the site, package, events and date registered.
+
+
+Exporting changes nothing: no one is approved, published or emailed. Approving a vendor does not put them on the site either; only **Publish to site** does.
+
+
+Before sharing the file with a sponsor, remember it holds vendors’ personal contact details. Only share it with people who need it.
+
 ---
 
 ## 7. Managing the Gallery

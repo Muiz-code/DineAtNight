@@ -132,6 +132,8 @@ export interface DanTicket {
   orderQuantity?: number;
   reservationExpiresAt?: number;
   coupon?: TicketCoupon; // code used on this order (buyer's ticket) — see lib/coupons.ts
+  // Who admitted it at the gate (set by confirmTicketScan, lib/scanners.ts)
+  confirmedBy?: { id: string; name: string; kind: "staff" | "admin" };
   // Set when gate staff admitted it outside its tier's entry window
   entryOverride?: { reason: "early" | "late"; by: string; at: number };
   paymentReview?: boolean; // payment received, but no admission issued
@@ -240,44 +242,6 @@ export async function getTicketByReference(
   const snap = await getDoc(doc(db, "tickets", reference));
   if (!snap.exists()) return null;
   return toDoc<DanTicket>(snap);
-}
-
-export async function confirmTicket(reference: string): Promise<{
-  ok: boolean;
-  already: boolean;
-  reason?: "not_found" | "unpaid";
-  ticket: DanTicket | null;
-}> {
-  const ticketRef = doc(db, "tickets", reference);
-
-  // Transaction: two scanners on the same ticket cannot both admit it
-  return runTransaction(db, async (tx) => {
-    const snap = await tx.get(ticketRef);
-    if (!snap.exists())
-      return { ok: false, already: false, reason: "not_found" as const, ticket: null };
-
-    const ticket = toDoc<DanTicket>(snap);
-
-    if (ticket.status === "confirmed") {
-      return { ok: false, already: true, ticket };
-    }
-
-    if (ticket.status === "pending") {
-      // Payment not verified — cannot confirm an unpaid ticket
-      return { ok: false, already: false, reason: "unpaid" as const, ticket };
-    }
-
-    tx.update(ticketRef, {
-      status: "confirmed",
-      confirmedAt: serverTimestamp(),
-    });
-
-    return {
-      ok: true,
-      already: false,
-      ticket: { ...ticket, status: "confirmed" as const },
-    };
-  });
 }
 
 export async function getTicketsByEvent(eventId: string): Promise<DanTicket[]> {

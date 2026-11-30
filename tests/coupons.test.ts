@@ -141,7 +141,7 @@ describe("free ticket (order comes to ₦0)", () => {
     });
     const c = get("coupon_codes/DANAAAA22");
     expect(c.redeemed).toBe(1);
-    expect(c.redemptions).toEqual([expect.objectContaining({ reference: ref, email: "ada@example.com", free: true })]);
+    expect(c.redemptions).toEqual([{ reference: ref, name: "Ada Obi", email: "ada@example.com", at: expect.any(Number), free: true }]);
     expect(get("coupon_campaigns/camp").redeemedCount).toBe(1);
     expect(get("events/ev").soldTickets).toBe(1);
   });
@@ -199,7 +199,8 @@ describe("discounted order through Paystack", () => {
     const c = get("coupon_codes/DANAAAA22");
     expect(c.redeemed).toBe(1);
     expect(c.holds).toEqual({});
-    expect(c.redemptions).toEqual([expect.objectContaining({ reference: "PAY1", free: false })]);
+    expect(c.redemptions).toEqual([{ reference: "PAY1", name: "Ada Obi", email: "ada@example.com", at: expect.any(Number), free: false }]);
+    expect(get("coupon_campaigns/camp").redeemedCount).toBe(1);
     expect(get("tickets/PAY1").status).toBe("paid");
     // Paid again (webhook + verify both arrive): redeemed only once
     expect(await markTicketPaid("PAY1", 1_000_000)).toBe(false);

@@ -127,6 +127,7 @@ describe("confirmTicketScan", () => {
     const res = await confirmTicketScan("PAID1", staff);
     expect(res).toMatchObject({ result: "confirmed", ticket: { name: "Ada", quantity: 3 } });
     expect(fake.store.get("tickets/PAID1")).toMatchObject({ status: "confirmed", confirmedBy: staff });
+    expect(fake.updates.find((u) => u.path === "tickets/PAID1")!.data.confirmedAt).toEqual(FieldValue.serverTimestamp());
 
     const stats = fake.updates.find((u) => u.path === "scanners/s1")!.data;
     expect(stats.scanCount).toEqual(FieldValue.increment(1));

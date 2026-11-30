@@ -61,7 +61,7 @@ export default function TicketOrders({ tickets, onResend }: { tickets: DanTicket
             <p className="text-xs text-gray-400 break-all">{t.email}</p>
             <p className="text-xs text-gray-500 break-all mt-1">{t.reference} | {t.quantity} admission{t.quantity===1 ? "" : "s"} | Included in order</p>
           </div>
-          <div className="flex items-center gap-3"><span className={t.status==="confirmed" ? "text-xs text-[#00FF41]" : "text-xs text-[#FFFF00]"}>{t.status === "confirmed" ? "Checked in" : "Awaiting check-in"}</span>
+          <div className="flex items-center gap-3"><span className={t.status==="confirmed" ? "text-xs text-[#00FF41]" : "text-xs text-[#FFFF00]"}>{t.status === "confirmed" ? "Checked in" + (t.confirmedBy?.name ? " by " + t.confirmedBy.name : "") + (t.confirmedAt ? " · " + new Date(t.confirmedAt.seconds*1000).toLocaleString("en-NG", { timeZone: "Africa/Lagos", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit" }) : "") : "Awaiting check-in"}</span>
             <button onClick={() => onResend(t)} className="text-xs text-white border border-white/15 rounded-lg px-3 py-2">Resend ticket</button></div>
         </div>)}
       </div>
