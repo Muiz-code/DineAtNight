@@ -35,6 +35,7 @@ import {
   Trash2,
   Store,
   ChevronRight,
+  ChevronDown,
   Pin,
   PinOff,
   Mail,
@@ -280,6 +281,10 @@ export default function AdminVendorsPage() {
     }
     return true;
   };
+  const filterLabelCls = "block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5";
+  const seasonNote = seasonStart
+    ? `"This season" = registered after ${new Date(seasonStart).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })} (the last event). "Older" = before that.`
+    : `"This season" = every registration (there's no past event yet).`;
   const filtersActive = regFilter !== "all" || !!dateFrom || !!dateTo || eventFilter !== "all";
   const filteredVendors = vendors.filter(matchesFilters);
 
@@ -751,96 +756,117 @@ export default function AdminVendorsPage() {
       </div>
 
       {/* ── Filters: event + registration season + date registered ── */}
-      <div className="flex flex-col lg:flex-row lg:items-end gap-3 px-4 py-3 rounded-xl border border-white/8 bg-white/[0.02]">
-        <div>
-          <label htmlFor="vendor-event-filter" className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">
-            Event
-          </label>
-          <select
-            id="vendor-event-filter"
-            value={eventFilter}
-            onChange={(e) => {
-              setEventFilter(e.target.value);
-              setReturningFilter("all");
-              setSelectedIds([]);
-            }}
-            className={`${inputCls} !py-1.5 !bg-[#0a0a0a] cursor-pointer lg:w-64`}
-            style={eventFilter !== "all" ? { borderColor: "#FFFF00", color: "#FFFF00" } : undefined}
-          >
-            <option value="all">All events</option>
-            {eventFilterOptions.map((o) => (
-              <option key={o.key} value={o.key}>
-                {o.label} ({o.count})
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <p className="text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">
-            Registrations
-          </p>
-          <div className="flex gap-1 flex-wrap">
-            {(
-              [
-                ["all", "All"],
-                ["new", "New (this season)"],
-                ["old", "Older"],
-              ] as [RegFilter, string][]
-            ).map(([key, label]) => (
-              <FilterChip
-                key={key}
-                active={regFilter === key}
-                onClick={() => setRegFilter(key)}
-                label={label}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex gap-3 flex-wrap items-end">
-          <div>
-            <label className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">
-              Registered from
+      <div className="rounded-xl border border-white/8 bg-white/[0.02] p-3 sm:p-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1.2fr)_auto_minmax(300px,1fr)_auto] lg:items-end">
+          {/* Event */}
+          <div className="min-w-0">
+            <label htmlFor="vendor-event-filter" className={filterLabelCls}>
+              Event
             </label>
-            <input
-              type="date"
-              value={dateFrom}
-              max={dateTo || undefined}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className={`${inputCls} !py-1.5 [color-scheme:dark]`}
-            />
+            <div className="relative">
+              <select
+                id="vendor-event-filter"
+                value={eventFilter}
+                onChange={(e) => {
+                  setEventFilter(e.target.value);
+                  setReturningFilter("all");
+                  setSelectedIds([]);
+                }}
+                className="w-full h-10 pl-3.5 pr-9 rounded-lg border bg-[#0a0a0a] text-sm font-medium appearance-none cursor-pointer truncate focus:outline-none focus:border-[#FFFF00] transition-colors"
+                style={
+                  eventFilter !== "all"
+                    ? { borderColor: "rgba(255,255,0,0.5)", color: "#FFFF00", background: "rgba(255,255,0,0.05)" }
+                    : { borderColor: "rgba(255,255,255,0.1)", color: "#fff" }
+                }
+              >
+                <option value="all">All events</option>
+                {eventFilterOptions.map((o) => (
+                  <option key={o.key} value={o.key}>
+                    {o.label} ({o.count})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            </div>
           </div>
+
+          {/* Registrations: segmented */}
           <div>
-            <label className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">
-              To
-            </label>
-            <input
-              type="date"
-              value={dateTo}
-              min={dateFrom || undefined}
-              onChange={(e) => setDateTo(e.target.value)}
-              className={`${inputCls} !py-1.5 [color-scheme:dark]`}
-            />
-          </div>
-          {filtersActive && (
-            <button
-              onClick={() => {
-                setRegFilter("all");
-                setDateFrom("");
-                setDateTo("");
-                setEventFilter("all");
-                setReturningFilter("all");
-              }}
-              className="px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest border border-white/10 text-gray-400 hover:text-white hover:border-white/25 transition-all"
+            <span className={filterLabelCls}>Registered</span>
+            <div
+              className="flex h-10 p-1 rounded-lg border border-white/10 bg-[#0a0a0a]"
+              role="group"
+              aria-label="Registered"
+              title={seasonNote}
             >
-              Clear filters
-            </button>
-          )}
+              {(
+                [
+                  ["all", "All"],
+                  ["new", "This season"],
+                  ["old", "Older"],
+                ] as [RegFilter, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setRegFilter(key)}
+                  aria-pressed={regFilter === key}
+                  className={`flex-1 sm:flex-none px-3.5 rounded-md text-xs font-bold whitespace-nowrap transition-all ${
+                    regFilter === key ? "bg-[#FFFF00] text-black" : "text-gray-400 hover:text-white"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Date range */}
+          <div>
+            <span className={filterLabelCls}>Date registered</span>
+            <div
+              className="flex items-center h-10 rounded-lg border bg-[#0a0a0a] transition-colors focus-within:border-[#FFFF00]"
+              style={{ borderColor: dateFrom || dateTo ? "rgba(255,255,0,0.5)" : "rgba(255,255,255,0.1)" }}
+            >
+              <input
+                type="date"
+                aria-label="Registered from"
+                value={dateFrom}
+                max={dateTo || undefined}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="flex-1 min-w-0 h-full px-3 bg-transparent text-sm text-white focus:outline-none [color-scheme:dark]"
+              />
+              <span className="text-gray-600 text-xs px-1">to</span>
+              <input
+                type="date"
+                aria-label="Registered to"
+                value={dateTo}
+                min={dateFrom || undefined}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="flex-1 min-w-0 h-full px-3 bg-transparent text-sm text-white focus:outline-none [color-scheme:dark]"
+              />
+            </div>
+          </div>
+
+          {/* Clear */}
+          <button
+            type="button"
+            onClick={() => {
+              setRegFilter("all");
+              setDateFrom("");
+              setDateTo("");
+              setEventFilter("all");
+              setReturningFilter("all");
+            }}
+            disabled={!filtersActive}
+            className="h-10 flex items-center justify-center gap-1.5 px-3.5 rounded-lg text-xs font-bold text-gray-400 border border-white/10 hover:text-white hover:border-white/25 transition-all disabled:opacity-0 disabled:pointer-events-none"
+          >
+            <X className="w-3.5 h-3.5" /> Clear
+          </button>
         </div>
-        <p className="text-gray-700 text-[11px] lg:ml-auto lg:text-right">
-          {seasonStart
-            ? `"New" = registered after ${new Date(seasonStart).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })} (last event)`
-            : `"New" = all registrations (no past event yet)`}
-        </p>
+        {regFilter !== "all" && (
+          <p className="text-gray-600 text-[11px] mt-2.5">{seasonNote}</p>
+        )}
       </div>
 
       {/* ── Event summary: how many applied / approved / re-applied for the chosen event ── */}
