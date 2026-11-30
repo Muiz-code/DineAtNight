@@ -349,9 +349,13 @@ Use the status tabs at the top (**All / Pending / Approved / Declined**) to narr
 
 ### Downloading Vendor Contacts
 
+Click **Export** at the top of the Vendors page. In the window that opens:
 
-Click **Export** at the top of the Vendors page. It downloads the vendors you can see (the tab you are on, plus any filters) as an Excel file with brand, owner, email, phone, Instagram, status, whether they are live on the site, package, events and date registered.
-
+1. **Status**: All, Approved, Pending or Declined (you can pick more than one).
+2. **Category**: All, or e.g. Drinks only. A vendor with several categories is included if any of them matches.
+3. **Event**: All, or one or more events. Event names that were typed slightly differently (e.g. "Dine at night" and "Dineatnight") are grouped together. Tick **One sheet per event** to get a separate sheet for each event in the same file.
+4. **Columns in the file**: tick the columns you want. Brand, Owner, Email, Phone, Instagram, Categories, Event, Status and Package are ticked by default; On Site, Registered and Description are optional.
+5. Check the **Preview**, then click **Download**. Columns in the file are sized to fit, with filter arrows on the header row.
 
 Exporting changes nothing: no one is approved, published or emailed. Approving a vendor does not put them on the site either; only **Publish to site** does.
 
