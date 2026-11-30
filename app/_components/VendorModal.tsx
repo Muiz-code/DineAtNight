@@ -30,6 +30,7 @@ import { getCache, setCache } from "@/lib/cache";
 import { useScrollLock } from "@/lib/useScrollLock";
 import ImageUpload from "@/app/_components/ImageUpload";
 import MultiImageUpload from "@/app/_components/MultiImageUpload";
+import { MENU_MAX_SIDE } from "@/lib/shrinkImage";
 import Image from "next/image";
 
 interface VendorModalProps {
@@ -843,6 +844,7 @@ export default function VendorModal({ isOpen, onClose }: VendorModalProps) {
                               value={menuImages}
                               onChange={setMenuImages}
                               folder="vendors/menus"
+                              maxSide={MENU_MAX_SIDE}
                               addLabel="Add menu pictures"
                               hint="Photo or screenshot of your menu"
                               itemLabel="Menu page"

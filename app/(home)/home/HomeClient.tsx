@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
+import { galleryLoader } from "@/lib/galleryImages";
 import Link from "next/link";
 import { Images, heroCarouselImages } from "@/assets/images";
 import {
@@ -472,6 +473,7 @@ function StackedGalleryMobile({ items }: { items: DanGalleryItem[] }) {
           >
             <Image
               src={item.src}
+              loader={galleryLoader(item)}
               alt={item.caption}
               fill
               sizes="88vw"
@@ -511,6 +513,7 @@ function StackedGalleryMobile({ items }: { items: DanGalleryItem[] }) {
         >
           <Image
             src={currentItem.src}
+            loader={galleryLoader(currentItem)}
             alt={currentItem.caption}
             fill
             sizes="88vw"
@@ -1631,6 +1634,7 @@ export default function HomeClient({
                         ) : (
                           <Image
                             src={item.src}
+                            loader={galleryLoader(item)}
                             alt={item.caption}
                             fill
                             sizes="(max-width: 640px) 100vw, 33vw"
@@ -1876,6 +1880,7 @@ export default function HomeClient({
                       <>
                         <Image
                           src={photo.src}
+                          loader={galleryLoader(photo)}
                           alt=""
                           fill
                           sizes="(max-width: 768px) 33vw, 16vw"

@@ -2,6 +2,7 @@
 "use client";
 
 import Image from "next/image";
+import { galleryFullUrl, galleryLoader } from "@/lib/galleryImages";
 import { useState, useRef, useEffect, useMemo, Suspense } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, ChevronLeft, ChevronRight, Camera, Film } from "lucide-react";
@@ -340,6 +341,7 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
                         ) : (
                           <Image
                             src={item.src}
+                            loader={galleryLoader(item)}
                             alt={item.caption ?? ""}
                             width={800}
                             height={1066}
@@ -516,7 +518,7 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
                     ) : (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={lightbox.item.src as string}
+                        src={galleryFullUrl(lightbox.item)}
                         alt={lightbox.item.caption}
                         className="w-full max-h-[80svh] sm:max-h-[82vh] object-contain"
                         draggable={false}

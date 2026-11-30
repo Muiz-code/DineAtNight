@@ -395,7 +395,8 @@ that every possible result is readable, or the whole query is denied.
 | Server rendering (ISR) | `/home`, `/event`, `/vendors`, `/gallery` | `page.tsx` reads data on the server (`lib/publicData.ts`, Admin SDK) with `revalidate = 60`; Vercel caches the HTML. The `*Client.tsx` component starts from that data; `/home` and `/event` keep live event subscriptions for ticket counts. If a server read fails, that section falls back to loading in the browser. Random picks use `seededShuffle()` with a seed chosen on the server (`lib/random.ts`) so the server HTML matches hydration. |
 | Browser display cache | `lib/cache.ts` | localStorage, 10 min TTL. Bump `CACHE_VERSION` in `lib/constants.ts` when a cached shape changes. Never use cached data for prices or auth. |
 | Edge cache | `/api/vendors` | `s-maxage=60, stale-while-revalidate=300` |
-| Images | `next/image` | AVIF/WebP per device; remote hosts allowed in `next.config.ts` |
+| Images | `next/image` + `lib/imageLoader.ts` | **No Vercel Image Optimization** (Hobby allows 5,000 transformations a month; once used up, new images fail to load). A custom loader serves every image as its own file, so files must already be small: keep `assets/` images ≤1600 px and logos as WebP |
+| Gallery photos | `lib/galleryImages.ts` | Pre-made WebP copies (480/960/1920 px) in `gallery/optimized/`, listed on the doc as `optimized`. `galleryLoader(item)` points `next/image` straight at them; a photo without copies falls back to the optimizer. New admin uploads make the copies in the browser; existing photos: `node scripts/optimize-gallery-images.mjs` (dry run) then `--write` |
 
 The shop is still client-rendered (no products yet); it can follow the same
 pattern when it's used. When converting, keep render output free

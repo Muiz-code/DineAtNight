@@ -4,11 +4,13 @@ import { useRef, useState } from "react";
 import Image from "next/image";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage } from "@/lib/firebase";
+import { shrinkImage, UPLOAD_MAX_SIDE } from "@/lib/shrinkImage";
 import { ImagePlus, X, AlertCircle } from "lucide-react";
 
 /**
  * Multi-image uploader (vendor menu pictures, product pictures).
- * Images are shown on the public site exactly as uploaded. Files go to
+ * Images are shrunk in the browser first (longest side `maxSide`, WebP — see
+ * lib/shrinkImage.ts) and then shown on the public site as stored. Files go to
  * Firebase Storage under `folder` with random names (e.g. "vendors/menus").
  */
 
@@ -22,6 +24,8 @@ interface MultiImageUploadProps {
   hint: string; // e.g. "Photo or screenshot of your menu"
   itemLabel: string; // e.g. "Menu page" (alt text / aria labels)
   max?: number;
+  /** Longest side after shrinking (menus use MENU_MAX_SIDE so text stays legible) */
+  maxSide?: number;
 }
 
 export default function MultiImageUpload({
@@ -32,6 +36,7 @@ export default function MultiImageUpload({
   hint,
   itemLabel,
   max = 6,
+  maxSide = UPLOAD_MAX_SIDE,
 }: MultiImageUploadProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0); // files in flight
@@ -41,17 +46,21 @@ export default function MultiImageUpload({
   const latest = useRef(value);
   latest.current = value;
 
-  const uploadOne = (file: File) =>
-    new Promise<string>((resolve, reject) => {
-      const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+  const uploadOne = async (original: File) => {
+    // Shrink first (null = keep the original, e.g. GIF/SVG/HEIC)
+    const shrunk = await shrinkImage(original, { maxSide });
+    const data: Blob = shrunk?.blob ?? original;
+    const ext = shrunk?.ext ?? (original.name.split(".").pop()?.toLowerCase() || "jpg");
+    return new Promise<string>((resolve, reject) => {
       const filename = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-      const task = uploadBytesResumable(ref(storage, `${folder}/${filename}`), file, {
-        contentType: file.type,
+      const task = uploadBytesResumable(ref(storage, `${folder}/${filename}`), data, {
+        contentType: shrunk?.type ?? original.type,
       });
       task.on("state_changed", undefined, reject, async () => {
         resolve(await getDownloadURL(task.snapshot.ref));
       });
     });
+  };
 
   const handleFiles = async (files: FileList | File[]) => {
     setError("");

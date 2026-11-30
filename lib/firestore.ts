@@ -29,6 +29,7 @@ import type { SerializedEvent, SerializedGalleryItem } from "./publicData";
 import { StaticImport } from "next/dist/shared/lib/get-img-props";
 import type { VendorPackage } from "./vendorEmailTemplates";
 import type { TicketCoupon } from "./coupons";
+import type { GalleryVariants } from "./galleryImages";
 
 /**
  * Cast a Firestore document snapshot to a typed model, injecting `id`.
@@ -650,6 +651,8 @@ export interface DanGalleryItem {
   type: "photo" | "video";
   caption: string;
   createdAt?: Timestamp;
+  /** Pre-made WebP sizes (lib/galleryImages.ts) — shown instead of Vercel-optimized images */
+  optimized?: GalleryVariants;
 }
 
 export async function getAllGalleryItems(): Promise<DanGalleryItem[]> {

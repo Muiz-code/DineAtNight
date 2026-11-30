@@ -187,3 +187,42 @@ describe("per-event vendor counts", () => {
     });
   });
 });
+
+/* ── Names that match an event that had already happened; returning by brand/email ── */
+import { returningVendorIds } from "@/lib/vendorEvents";
+
+describe("stale event names and returning vendors", () => {
+  const events = [
+    { title: "Dine at Night", dateMs: Date.parse("2025-12-14T18:00:00Z") },
+    { title: "Dine At Night - Edition 2", dateMs: Date.parse("2026-12-17T18:00:00Z") },
+  ];
+  const reviewed = at("2026-11-01T00:00:00Z");
+  const vs = [
+    // Added by an admin with "Add Vendor" for the 2025 event (approved, no review time): trusted
+    v({ id: "old", brandName: "Topsis", email: "t@x.com", events: ["Dine at Night"], submittedAt: at("2026-03-17T08:00:00Z"), reviewedAt: null }),
+    // Applied in Oct 2026 and typed "Dine at night": meant Edition 2
+    v({ id: "late", brandName: "Bekiri", email: "b@x.com", events: ["Dine at night"], submittedAt: at("2026-10-07T00:00:00Z"), reviewedAt: reviewed }),
+    v({ id: "late2", brandName: "Riot", email: "r@x.com", status: "declined", events: ["Dine at Night"], submittedAt: at("2026-10-24T00:00:00Z"), reviewedAt: reviewed }),
+    // Same brand again, for Edition 2
+    v({ id: "again", brandName: "TOPSIS ", email: "other@x.com", events: ["Dine At Night - Edition 2"], submittedAt: at("2026-10-24T00:00:00Z"), reviewedAt: reviewed }),
+    // Different name, same email as an older record
+    v({ id: "email", brandName: "Topsis Burger Lab", email: "T@x.com ", events: ["Dine At Night - Edition 2"], submittedAt: at("2026-10-25T00:00:00Z"), reviewedAt: reviewed }),
+  ];
+
+  it("flags names whose event had already happened, except admin-added records", () => {
+    const groups = eventFixGroups(vs, events);
+    expect(groups.map((g) => [g.reason, g.vendors.map((x) => x.id), g.suggested])).toEqual([
+      ["after", ["late", "late2"], { kind: "event", title: "Dine At Night - Edition 2" }],
+    ]);
+    const choices = Object.fromEntries(groups.map((g) => [g.key, g.suggested]));
+    expect(vs.map((x) => fixedVendorEvents(x, choices, events))).toEqual([
+      null, ["Dine At Night - Edition 2"], ["Dine At Night - Edition 2"], null, null,
+    ]);
+  });
+
+  it("finds returning vendors by brand name or email across records", () => {
+    expect([...returningVendorIds(vs)].sort()).toEqual(["again", "email"]);
+    const s = eventVendorSummary(vs, "dineatnightedition2", returningVendorIds(vs));
+    expect(s).toMatchObject({ total: 2, approved: 2, approvedReturning: 2, approvedNew: 0 });
+  });
+});

@@ -14,7 +14,8 @@ import {
   CheckCircle2,
   AlertCircle,
 } from "lucide-react";
-import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
+import { ref, uploadBytes, uploadBytesResumable, getDownloadURL } from "firebase/storage";
+import { makeVariants, type GalleryVariants } from "@/lib/galleryImages";
 import { storage } from "@/lib/firebase";
 import { getCache, setCache, clearCache } from "@/lib/cache";
 import { logAdminAction } from "@/lib/adminLog";
@@ -42,7 +43,35 @@ type FileState = {
   progress: number;
   url: string;
   caption: string;
+  /** Pre-made sizes (so the site doesn't use Vercel image optimization for it) */
+  optimized?: GalleryVariants;
 };
+
+/**
+ * Upload the WebP sizes of a photo next to the original. If they can't be
+ * made (e.g. a HEIC photo in Chrome) the photo is still saved and the site
+ * falls back to the normal optimizer for it.
+ */
+async function uploadGalleryVariants(file: File, base: string): Promise<GalleryVariants | undefined> {
+  try {
+    const variants = await makeVariants(file);
+    if (!variants.length) return undefined;
+    const urls = await Promise.all(
+      variants.map(async ({ width, blob, ext }) => {
+        const r = ref(storage, `gallery/optimized/${base}-${width}.${ext}`);
+        await uploadBytes(r, blob, {
+          contentType: blob.type,
+          cacheControl: "public, max-age=31536000, immutable",
+        });
+        return [`w${width}`, await getDownloadURL(r)] as const;
+      }),
+    );
+    return Object.fromEntries(urls) as GalleryVariants;
+  } catch (err) {
+    console.error("[gallery] couldn't make the smaller copies of a photo:", err);
+    return undefined;
+  }
+}
 
 type MediaRow = { type: "photo" | "video"; src: string; caption: string };
 const EMPTY_ROW: MediaRow = { type: "photo", src: "", caption: "" };
@@ -138,7 +167,8 @@ export default function AdminGalleryPage() {
     patchFile(id, { status: "uploading" });
 
     const ext = file.name.split(".").pop() ?? "jpg";
-    const filename = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+    const base = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const filename = `${base}.${ext}`;
     const storageRef = ref(storage, `gallery/${filename}`);
     const task = uploadBytesResumable(storageRef, file);
 
@@ -155,7 +185,8 @@ export default function AdminGalleryPage() {
       },
       async () => {
         const url = await getDownloadURL(task.snapshot.ref);
-        patchFile(id, { status: "done", url, progress: 100 });
+        const optimized = file.type.startsWith("image/") ? await uploadGalleryVariants(file, base) : undefined;
+        patchFile(id, { status: "done", url, progress: 100, ...(optimized ? { optimized } : {}) });
         activeRef.current--;
         drainQueue();
       },
@@ -239,11 +270,13 @@ export default function AdminGalleryPage() {
           type: f.type,
           src: f.url,
           caption: f.caption,
+          optimized: f.optimized,
         })),
         ...validRows.map((r) => ({
           type: r.type,
           src: r.src,
           caption: r.caption,
+          optimized: undefined,
         })),
       ];
       await Promise.all(
@@ -255,6 +288,8 @@ export default function AdminGalleryPage() {
             url: item.src,
             caption: item.caption || "",
             src: item.src,
+            // Firestore rejects undefined fields: only add it when there is one
+            ...(item.optimized ? { optimized: item.optimized } : {}),
           }),
         ),
       );

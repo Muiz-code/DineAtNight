@@ -47,7 +47,11 @@ const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
   images: {
-    formats: ["image/avif", "image/webp"],
+    // No Vercel Image Optimization (free plan: 5,000 transformations a month;
+    // once used up, new images fail to load). Every image is served as its own
+    // file; gallery photos use pre-made sizes. See lib/imageLoader.ts.
+    loader: "custom",
+    loaderFile: "./lib/imageLoader.ts",
     remotePatterns: [
       { protocol: "https", hostname: "images.unsplash.com" },
       { protocol: "https", hostname: "res.cloudinary.com" },

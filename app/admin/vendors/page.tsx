@@ -10,10 +10,11 @@ import VendorEmailModal, {
 } from "@/app/admin/_components/VendorEmailModal";
 import VendorExportModal from "@/app/admin/_components/VendorExportModal";
 import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
-import { eventFixGroups, eventVendorSummary, isReturningVendor } from "@/lib/vendorEvents";
+import { eventFixGroups, eventVendorSummary, isReturningVendor, returningVendorIds } from "@/lib/vendorEvents";
 import { NO_EVENT, eventKey, vendorEventGroups, vendorEventKeys } from "@/lib/vendorExport";
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
 import MultiImageUpload from "@/app/_components/MultiImageUpload";
+import { MENU_MAX_SIDE } from "@/lib/shrinkImage";
 import {
   getAllVendors,
   getAllEvents,
@@ -265,6 +266,10 @@ export default function AdminVendorsPage() {
   /* ── Filters: registration season + date range ── */
   const fromMs = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
   const toMs = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
+  // Records of vendors who applied before (older record with the same brand or email)
+  const returningIds = returningVendorIds(vendors);
+  const isReapplicant = (v: DanVendor) => (v.reapplyCount ?? 0) > 0 || returningIds.has(v.id!);
+
   const matchesDates = (v: DanVendor) => {
     const t = (v.submittedAt?.seconds ?? 0) * 1000;
     if (regFilter === "new" && t <= seasonStart) return false;
@@ -277,7 +282,7 @@ export default function AdminVendorsPage() {
     if (!matchesDates(v)) return false;
     if (eventFilter !== "all") {
       if (!vendorEventKeys(v).includes(eventFilter)) return false;
-      if (returningFilter !== "all" && isReturningVendor(v, eventFilter) !== (returningFilter === "returning")) return false;
+      if (returningFilter !== "all" && isReturningVendor(v, eventFilter, returningIds) !== (returningFilter === "returning")) return false;
     }
     return true;
   };
@@ -292,7 +297,7 @@ export default function AdminVendorsPage() {
     pending: filteredVendors.filter((v) => v.status === "pending"),
     approved: filteredVendors.filter((v) => v.status === "approved"),
     declined: filteredVendors.filter((v) => v.status === "declined"),
-    reapplying: filteredVendors.filter((v) => (v.reapplyCount ?? 0) > 0),
+    reapplying: filteredVendors.filter(isReapplicant),
   };
   // Real events (for matching vendors' event names) and vendors whose names don't match one
   const realEvents = allEvents.map((e) => ({ title: e.title, dateMs: (e.date?.seconds ?? 0) * 1000 }));
@@ -314,7 +319,7 @@ export default function AdminVendorsPage() {
     ?.label.replace(" (doesn't match an event)", "");
   // Counts for the chosen event, within the date filters (not the first-time/returning one)
   const eventSummary =
-    eventFilter !== "all" ? eventVendorSummary(vendors.filter(matchesDates), eventFilter) : null;
+    eventFilter !== "all" ? eventVendorSummary(vendors.filter(matchesDates), eventFilter, returningIds) : null;
   const eventNamesToFix = allEvents.length
     ? eventFixGroups(vendors, realEvents).filter((g) => g.key !== NO_EVENT).reduce((n, g) => n + g.vendors.length, 0)
     : 0;
@@ -1123,8 +1128,11 @@ export default function AdminVendorsPage() {
                     )}
                     {v.status === "approved" && <VisibilityBadge live={!!v.published} />}
                     {v.package === "mini_market" && <PackageBadge />}
-                    {(v.reapplyCount ?? 0) > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full border border-[#FFFF00]/40 text-[#FFFF00] uppercase tracking-widest font-bold">
+                    {isReapplicant(v) && (
+                      <span
+                        title="This vendor applied before (an older record has the same brand name or email)"
+                        className="text-[10px] px-2 py-0.5 rounded-full border border-[#FFFF00]/40 text-[#FFFF00] uppercase tracking-widest font-bold"
+                      >
                         ↩ Re-applicant
                       </span>
                     )}
@@ -2295,6 +2303,7 @@ export default function AdminVendorsPage() {
                     value={form.menuImages}
                     onChange={(urls) => setForm((p) => ({ ...p, menuImages: urls }))}
                     folder="vendors/menus"
+                    maxSide={MENU_MAX_SIDE}
                     addLabel="Add menu pictures"
                     hint="Photo or screenshot of the menu"
                     itemLabel="Menu page"

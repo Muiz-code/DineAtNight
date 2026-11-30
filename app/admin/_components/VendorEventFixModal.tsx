@@ -96,9 +96,9 @@ export default function VendorEventFixModal({
           <div>
             <h2 className="text-base font-bold uppercase tracking-widest text-[#FFFF00]">Fix event names</h2>
             <p className="text-gray-500 text-xs mt-1 leading-relaxed max-w-xl">
-              These vendors have an event name that doesn&apos;t match any of your events, usually because it was typed
-              by hand or the event was renamed. Choose the right event for each. We&apos;ve suggested one from the name or
-              from when the vendors registered.
+              These vendors&apos; event names look wrong: the name doesn&apos;t match any of your events (typed by hand, or
+              the event was renamed), or it matches an event that had already happened when they applied. Choose the
+              right event for each. We&apos;ve suggested one from the name or from when the vendors registered.
             </p>
           </div>
           <button onClick={onClose} disabled={saving} className="text-gray-600 hover:text-white disabled:opacity-30" aria-label="Close">
@@ -127,6 +127,14 @@ export default function VendorEventFixModal({
                           {g.vendors.length} vendor{g.vendors.length !== 1 ? "s" : ""}
                         </span>
                       </p>
+                      {g.reason === "after" && g.matchedEvent && (
+                        <p className="text-[11px] text-[#FF9F1C] mt-0.5">
+                          Matches “{g.matchedEvent.title}” ({fmtDate(g.matchedEvent.dateMs)}), but they applied after it had already happened.
+                        </p>
+                      )}
+                      {g.reason === "unmatched" && (
+                        <p className="text-[11px] text-[#FF9F1C] mt-0.5">Doesn&apos;t match any of your events.</p>
+                      )}
                       {g.spellings.length > 1 && (
                         <p className="text-[11px] text-gray-600 mt-0.5">Also typed as: {g.spellings.slice(1).map((s) => `“${s}”`).join(", ")}</p>
                       )}

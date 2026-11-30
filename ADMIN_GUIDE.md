@@ -353,7 +353,7 @@ Use the status tabs at the top (**All / Pending / Approved / Declined**) to narr
 - **Pending**: how many are waiting, and how many of those are re-applications.
 - **Declined**.
 
-Click a number to jump to that tab. Use **First-time / Returning** to see just one group. *Returning* means the vendor applied before (they re-applied, or also applied for another event). When a vendor re-applies, they go back to **Pending** until you approve them again, so the Approved number only counts vendors approved since they applied for this event.
+Click a number to jump to that tab. Use **First-time / Returning** to see just one group. *Returning* means the vendor applied before: another, older vendor record has the same brand name or the same email (each application is saved as its own record), or they also applied for another event. When a vendor re-applies, they go back to **Pending** until you approve them again, so the Approved number only counts vendors approved since they applied for this event.
 
 If the Event box lists names that “don’t match an event”, use **Fix event names** first so every vendor is counted under the right event.
 
@@ -370,7 +370,7 @@ Click **Export** at the top of the Vendors page. Use the filter buttons along th
 
 ### Fixing Event Names
 
-If an orange **Fix event names** button shows at the top of the Vendors page, some vendors have an event name that doesn’t match any of your events (it was typed by hand, or the event was later renamed). Click it, check the suggested event for each name (or choose **Match each by registration date**, which gives each vendor the first event after they registered), then click **Save**. Only the vendors’ event names change; their status, approval and visibility stay the same.
+If an orange **Fix event names** button shows at the top of the Vendors page, some vendors’ event names look wrong: the name doesn’t match any of your events (it was typed by hand, or the event was later renamed), or it matches an event that had already happened when they applied (e.g. someone applying in October 2026 who typed “Dine at Night”, the name of the December 2025 event). Vendors you added yourself with **Add Vendor** are never flagged. Click it, check the suggested event for each name (or choose **Match each by registration date**, which gives each vendor the first event after they registered), then click **Save**. Only the vendors’ event names change; their status, approval and visibility stay the same.
 
 To avoid this in future, don’t rename an event once vendors have applied for it. When no event is open, the apply form now says “Our next event” instead of asking vendors to type one.
 

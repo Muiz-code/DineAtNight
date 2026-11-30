@@ -5,6 +5,7 @@ import ReactCrop, { type Crop, centerCrop, makeAspectCrop } from "react-image-cr
 import "react-image-crop/dist/ReactCrop.css";
 import { ref, uploadBytesResumable, getDownloadURL } from "firebase/storage";
 import { storage } from "@/lib/firebase";
+import { encodeCanvas, fitScale, shrinkImage, UPLOAD_MAX_SIDE } from "@/lib/shrinkImage";
 import { UploadCloud, X, ImageIcon, Crop as CropIcon } from "lucide-react";
 
 interface ImageUploadProps {
@@ -116,24 +117,30 @@ export default function ImageUpload({
       height: ((crop.height ?? 100) / 100) * img.height * scaleY,
     };
 
-    canvas.width = pixelCrop.width;
-    canvas.height = pixelCrop.height;
+    // Save the cropped area at most UPLOAD_MAX_SIDE px on its longest side, as
+    // WebP: images are shown as stored (see lib/shrinkImage.ts)
+    const scale = fitScale(pixelCrop.width, pixelCrop.height, UPLOAD_MAX_SIDE);
+    canvas.width = Math.max(1, Math.round(pixelCrop.width * scale));
+    canvas.height = Math.max(1, Math.round(pixelCrop.height * scale));
     const ctx = canvas.getContext("2d")!;
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(
       img,
       pixelCrop.x, pixelCrop.y, pixelCrop.width, pixelCrop.height,
-      0, 0, pixelCrop.width, pixelCrop.height,
+      0, 0, canvas.width, canvas.height,
     );
 
-    const ext = pendingFile.name.split(".").pop() ?? "jpg";
-    const mime = pendingFile.type || "image/jpeg";
-
-    canvas.toBlob((blob) => {
-      if (!blob) { setError("Crop failed."); return; }
+    const file = pendingFile;
+    encodeCanvas(canvas, { mayHaveAlpha: /png|webp/.test(file.type) }).then((out) => {
+      if (!out) {
+        console.error("[ImageUpload] couldn't encode the cropped image");
+        setError("Couldn't prepare that image. Please try another one.");
+        return;
+      }
       setCropSrc(null);
       setPendingFile(null);
-      uploadBlob(blob, ext);
-    }, mime, 0.92);
+      uploadBlob(out.blob, out.ext);
+    });
   };
 
   const cancelCrop = () => {
@@ -147,7 +154,8 @@ export default function ImageUpload({
     if (file.size > 10 * 1024 * 1024) { setError("Image must be under 10 MB."); return; }
     setError("");
     const ext = file.name.split(".").pop() ?? "jpg";
-    uploadBlob(file, ext);
+    // Shrink first (null = keep the original, e.g. GIF/SVG/HEIC)
+    shrinkImage(file).then((out) => (out ? uploadBlob(out.blob, out.ext) : uploadBlob(file, ext)));
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {

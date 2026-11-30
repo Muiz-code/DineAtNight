@@ -1,5 +1,6 @@
-import logo from "./images/DanLogo - nobg.png";
-import logoText from "./images/DanLogoText.png";
+// Logos as small WebP: images are served as-is (no Vercel optimization, see lib/imageLoader.ts)
+import logo from "./images/DanLogo.webp";
+import logoText from "./images/DanLogoText.webp";
 import carosel1 from "./images/carosel1.jpeg";
 import carosel2 from "./images/carosel2.jpeg";
 import carosel3 from "./images/carosel3.jpeg";
