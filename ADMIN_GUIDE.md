@@ -349,13 +349,20 @@ Use the status tabs at the top (**All / Pending / Approved / Declined**) to narr
 
 ### Downloading Vendor Contacts
 
-Click **Export** at the top of the Vendors page. In the window that opens:
+Click **Export** at the top of the Vendors page. Use the filter buttons along the top of the window (you can pick more than one option in each):
 
-1. **Status**: All, Approved, Pending or Declined (you can pick more than one).
-2. **Category**: All, or e.g. Drinks only. A vendor with several categories is included if any of them matches.
-3. **Event**: All, or one or more events. Event names that were typed slightly differently (e.g. "Dine at night" and "Dineatnight") are grouped together. Tick **One sheet per event** to get a separate sheet for each event in the same file.
-4. **Columns in the file**: tick the columns you want. Brand, Owner, Email, Phone, Instagram, Categories, Event, Status and Package are ticked by default; On Site, Registered and Description are optional.
-5. Check the **Preview**, then click **Download**. Columns in the file are sized to fit, with filter arrows on the header row.
+1. **Status**: Approved, Pending or Declined.
+2. **Category**: e.g. Drinks only. A vendor with several categories is included if any of them matches.
+3. **Event**: one or more events. Turn on **One sheet per event** to get a separate sheet for each event in the same file.
+4. **Registered / Approved**: switch between *Registered* (when they applied or last re-applied) and *Approved* (when they were approved), then pick **This week**, **Last week** or an earlier week. Each week shows how many vendors registered or were approved in it. Weeks run Monday to Sunday.
+5. **Columns**: tick the columns you want. Brand, Owner, Email, Phone, Instagram, Categories, Event, Status and Package are ticked by default; On Site, Registered, Approved On and Description are optional.
+6. Check the preview (newest first), then click **Download**. Columns in the file are sized to fit, with filter arrows on the header row.
+
+### Fixing Event Names
+
+If an orange **Fix event names** button shows at the top of the Vendors page, some vendors have an event name that doesn’t match any of your events (it was typed by hand, or the event was later renamed). Click it, check the suggested event for each name (or choose **Match each by registration date**, which gives each vendor the first event after they registered), then click **Save**. Only the vendors’ event names change; their status, approval and visibility stay the same.
+
+To avoid this in future, don’t rename an event once vendors have applied for it. When no event is open, the apply form now says “Our next event” instead of asking vendors to type one.
 
 Exporting changes nothing: no one is approved, published or emailed. Approving a vendor does not put them on the site either; only **Publish to site** does.
 

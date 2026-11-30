@@ -676,13 +676,12 @@ export default function VendorModal({ isOpen, onClose }: VendorModalProps) {
                                   ))}
                                 </select>
                               ) : (
-                                <input
-                                  name="eventTitle"
-                                  value={form.eventTitle}
-                                  onChange={handleChange}
-                                  placeholder="e.g. Dine At Night — Edition 2"
-                                  className={inputCls}
-                                />
+                                // No event is open yet: don't ask vendors to type one (typed
+                                // names never match a real event); the admin matches them later
+                                // from Admin → Vendors → Fix event names.
+                                <p className="px-4 py-3 rounded-lg border border-white/10 bg-white/[0.03] text-gray-400 text-sm">
+                                  Our next event
+                                </p>
                               )}
                             </Field>
                             <Field label="Instagram Handle">

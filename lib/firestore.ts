@@ -492,6 +492,20 @@ export async function setVendorsPublished(
   clearCache("dan_approved_vendors");
 }
 
+/** Save corrected event lists (Admin → Vendors → Fix event names). */
+export async function setVendorEvents(
+  changes: { id: string; events: string[] }[],
+): Promise<void> {
+  for (let i = 0; i < changes.length; i += 500) {
+    const batch = writeBatch(db);
+    changes
+      .slice(i, i + 500)
+      .forEach((c) => batch.update(doc(db, "vendors", c.id), { events: c.events }));
+    await batch.commit();
+  }
+  clearCache("dan_approved_vendors");
+}
+
 export async function createVendorDirect(
   data: Omit<DanVendor, "id" | "submittedAt" | "reviewedAt">,
 ): Promise<string> {

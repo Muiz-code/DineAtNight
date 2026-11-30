@@ -77,3 +77,92 @@ describe("vendor export", () => {
     expect(widths).toEqual([60, 31]);
   });
 });
+
+/* ── Weeks (registered / approved) ── */
+import { lagosWeekStart, vendorWeekOptions } from "@/lib/vendorExport";
+import { editionNumber, eventFixGroups, fixedVendorEvents } from "@/lib/vendorEvents";
+
+const at = (iso: string) => ({ seconds: Date.parse(iso) / 1000 }) as DanVendor["submittedAt"];
+
+describe("vendor weeks", () => {
+  it("weeks run Monday to Sunday in Lagos time", () => {
+    // Sunday 29 Nov 2026 23:30 Lagos (22:30 UTC) is still the week of Mon 23 Nov
+    expect(lagosWeekStart(Date.parse("2026-11-29T22:30:00Z"))).toBe(Date.parse("2026-11-22T23:00:00Z"));
+    // Monday 30 Nov 2026 00:30 Lagos (23:30 UTC Sunday) starts a new week
+    expect(lagosWeekStart(Date.parse("2026-11-29T23:30:00Z"))).toBe(Date.parse("2026-11-29T23:00:00Z"));
+  });
+
+  it("filters and counts by week registered or approved, newest first", () => {
+    const now = Date.parse("2026-12-03T12:00:00Z"); // Thu 3 Dec
+    const vs = [
+      v({ brandName: "Old", submittedAt: at("2026-11-02T10:00:00Z"), status: "pending" }),
+      v({ brandName: "Mon", submittedAt: at("2026-12-01T09:00:00Z"), status: "pending" }),
+      v({ brandName: "Wed", submittedAt: at("2026-11-20T09:00:00Z"), reviewedAt: at("2026-12-02T09:00:00Z") }),
+      v({ brandName: "Direct", submittedAt: at("2026-11-25T09:00:00Z"), reviewedAt: null }),
+    ];
+    const reg = vendorWeekOptions(vs, "registered", now);
+    expect(reg.map((w) => [w.label, w.count])).toEqual([
+      ["This week", 1], ["Last week", 1], ["16 – 22 Nov", 1], ["2 – 8 Nov", 1],
+    ]);
+    const thisWeek = reg[0].start;
+    const names = (basis: "registered" | "approved", weeks: number[]) =>
+      filterVendorsForExport(vs, { statuses: [], categories: [], events: [], dateBasis: basis, weeks }).map((x) => x.brandName);
+    expect(names("registered", [thisWeek])).toEqual(["Mon"]);
+    expect(names("approved", [thisWeek])).toEqual(["Wed"]); // approved this week, registered earlier
+    expect(names("approved", [])).toEqual(["Wed", "Direct", "Mon", "Old"]); // newest approval first; not approved last, newest registration first
+  });
+});
+
+/* ── Fix event names ── */
+describe("matching vendors' event names to real events", () => {
+  const events = [
+    { title: "Dine At Night - Edition 2", dateMs: Date.parse("2026-07-01T18:00:00Z") },
+    { title: "Dine at Night - Edition 3", dateMs: Date.parse("2026-12-20T18:00:00Z") },
+  ];
+  const vs = [
+    v({ id: "a", brandName: "A", events: ["Dine At Night - Edition 2"] }), // already right
+    v({ id: "b", brandName: "B", events: ["Dine at Night 2"], submittedAt: at("2026-11-01T00:00:00Z") }),
+    v({ id: "c", brandName: "C", events: ["Dine At Night - 2nd Edition"] }),
+    v({ id: "d", brandName: "D", events: ["Dine at Night"], submittedAt: at("2026-06-01T00:00:00Z") }),
+    v({ id: "e", brandName: "E", events: ["dine at night"], submittedAt: at("2026-11-01T00:00:00Z") }),
+    v({ id: "f", brandName: "F", events: ["Dine at Night (December 2026)"], submittedAt: at("2026-11-10T00:00:00Z") }),
+    v({ id: "g", brandName: "G", events: [], submittedAt: at("2026-11-12T00:00:00Z") }),
+  ];
+
+  it("reads edition numbers but not years", () => {
+    expect(editionNumber("Dine at Night 2")).toBe(2);
+    expect(editionNumber("Dine At Night - 2nd Edition")).toBe(2);
+    expect(editionNumber("Dine at Night (December 2026)")).toBeNull();
+    expect(editionNumber("Dine at Night 2026")).toBeNull();
+  });
+
+  it("lists only names that don't match, with sensible suggestions", () => {
+    const groups = eventFixGroups(vs, events);
+    expect(groups.map((g) => [g.spellings[0] ?? "(none)", g.vendors.map((x) => x.id), g.suggested])).toEqual([
+      ["Dine at Night", ["d", "e"], { kind: "byDate" }], // registered before Ed. 2 and before Ed. 3
+      ["Dine at Night 2", ["b"], { kind: "event", title: "Dine At Night - Edition 2" }],
+      ["Dine At Night - 2nd Edition", ["c"], { kind: "event", title: "Dine At Night - Edition 2" }],
+      ["Dine at Night (December 2026)", ["f"], { kind: "event", title: "Dine at Night - Edition 3" }],
+      ["(none)", ["g"], { kind: "event", title: "Dine at Night - Edition 3" }],
+    ]);
+  });
+
+  it("applies choices without touching vendors that are already right", () => {
+    const choices = Object.fromEntries(eventFixGroups(vs, events).map((g) => [g.key, g.suggested]));
+    const out = Object.fromEntries(vs.map((x) => [x.id, fixedVendorEvents(x, choices, events)]));
+    expect(out).toEqual({
+      a: null,
+      b: ["Dine At Night - Edition 2"],
+      c: ["Dine At Night - Edition 2"],
+      d: ["Dine At Night - Edition 2"],
+      e: ["Dine at Night - Edition 3"],
+      f: ["Dine at Night - Edition 3"],
+      g: ["Dine at Night - Edition 3"],
+    });
+    // Two names that become the same event are kept once; "keep" and "remove" work
+    const both = v({ events: ["Dine at Night 2", "Dine At Night - Edition 2", "Brunch"] });
+    expect(fixedVendorEvents(both, { dineatnight2: { kind: "event", title: "Dine At Night - Edition 2" }, brunch: { kind: "remove" } }, events))
+      .toEqual(["Dine At Night - Edition 2"]);
+    expect(fixedVendorEvents(both, { brunch: { kind: "keep" } }, events)).toBeNull();
+  });
+});

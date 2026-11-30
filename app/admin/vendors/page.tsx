@@ -9,6 +9,9 @@ import VendorEmailModal, {
   type VendorEmailResult,
 } from "@/app/admin/_components/VendorEmailModal";
 import VendorExportModal from "@/app/admin/_components/VendorExportModal";
+import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
+import { eventFixGroups } from "@/lib/vendorEvents";
+import { NO_EVENT } from "@/lib/vendorExport";
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
 import MultiImageUpload from "@/app/_components/MultiImageUpload";
 import {
@@ -214,6 +217,8 @@ export default function AdminVendorsPage() {
 
   // Export window (download vendor contacts as Excel)
   const [exportOpen, setExportOpen] = useState(false);
+  // "Fix event names" window (match typed event names to the real events)
+  const [fixEventsOpen, setFixEventsOpen] = useState(false);
 
   // Re-send approval email: per-vendor status of the last attempt
   const [resendStatus, setResendStatus] = useState<
@@ -272,6 +277,12 @@ export default function AdminVendorsPage() {
     declined: filteredVendors.filter((v) => v.status === "declined"),
     reapplying: filteredVendors.filter((v) => (v.reapplyCount ?? 0) > 0),
   };
+  // Real events (for matching vendors' event names) and vendors whose names don't match one
+  const realEvents = allEvents.map((e) => ({ title: e.title, dateMs: (e.date?.seconds ?? 0) * 1000 }));
+  const eventNamesToFix = allEvents.length
+    ? eventFixGroups(vendors, realEvents).filter((g) => g.key !== NO_EVENT).reduce((n, g) => n + g.vendors.length, 0)
+    : 0;
+
   const liveCount = vendors.filter(
     (v) => v.status === "approved" && v.published,
   ).length;
@@ -625,7 +636,17 @@ export default function AdminVendorsPage() {
             re-applying · <span className="text-[#00FF41]">{liveCount} live on site</span>
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+        {eventNamesToFix > 0 && (
+          <button
+            onClick={() => setFixEventsOpen(true)}
+            title="Some vendors' event names don't match one of your events. Match them so exports and filters group them correctly."
+            className="flex items-center gap-2 px-4 py-2 sm:py-2.5 rounded-full font-bold text-xs sm:text-sm uppercase tracking-widest border border-[#FF9F1C]/40 text-[#FF9F1C] hover:border-[#FF9F1C] transition-all"
+          >
+            <Calendar className="w-4 h-4" /> Fix event names
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#FF9F1C]/15">{eventNamesToFix}</span>
+          </button>
+        )}
         <button
           onClick={() => setExportOpen(true)}
           disabled={vendors.length === 0}
@@ -2203,6 +2224,20 @@ export default function AdminVendorsPage() {
           eventTitles={allEvents.map((e) => e.title)}
           initialStatus={activeTab === "reapplying" ? null : activeTab}
           onClose={() => setExportOpen(false)}
+          onFixEvents={eventNamesToFix > 0 ? () => { setExportOpen(false); setFixEventsOpen(true); } : undefined}
+        />
+      )}
+
+      {fixEventsOpen && (
+        <VendorEventFixModal
+          vendors={vendors}
+          events={realEvents}
+          onClose={() => setFixEventsOpen(false)}
+          onSaved={(changes) => {
+            const byId = new Map(changes.map((c) => [c.id, c.events]));
+            setVendors((prev) => prev.map((v) => (byId.has(v.id!) ? { ...v, events: byId.get(v.id!)! } : v)));
+            setFixEventsOpen(false);
+          }}
         />
       )}
 
