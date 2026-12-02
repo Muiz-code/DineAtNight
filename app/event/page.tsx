@@ -1,9 +1,11 @@
 import EventClient from "./EventClient";
 import { getPublicEvents, type SerializedEvent } from "@/lib/publicData";
 
-// ISR: render on the server, cache the HTML, refresh at most once a minute.
+// ISR: render on the server and cache the HTML for a day. Admin changes rebuild
+// it straight away (lib/publicPages.ts). A shorter revalidate re-saved the page
+// every busy minute and burnt Vercel ISR writes.
 // Live Firestore subscriptions on the client keep ticket counts up to date.
-export const revalidate = 60;
+export const revalidate = 86400;
 
 export default async function EventPage() {
   let active: SerializedEvent[] | null = null;

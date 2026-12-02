@@ -24,6 +24,7 @@ import {
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { clearCache } from "./cache";
+import { refreshPublicPages } from "./publicPages";
 import { ADMIN_LOG_RETENTION_MS } from "./constants";
 import type { SerializedEvent, SerializedGalleryItem } from "./publicData";
 import { StaticImport } from "next/dist/shared/lib/get-img-props";
@@ -212,6 +213,7 @@ export async function createEvent(
     soldTickets: 0,
     createdAt: serverTimestamp(),
   });
+  refreshPublicPages("events");
   return ref.id;
 }
 
@@ -230,6 +232,7 @@ export async function updateEvent(
   });
   clearCache("dan_active_events");
   clearCache("dan_past_events");
+  refreshPublicPages("events");
 }
 
 /* ═══════════════════════════════════════════════
@@ -475,6 +478,7 @@ export async function updateVendorStatus(
   });
   // Bust the public home page cache so changes show immediately
   clearCache("dan_approved_vendors");
+  refreshPublicPages("vendors");
 }
 
 /** Show or hide approved vendors on the public site (home + vendors page). */
@@ -491,6 +495,7 @@ export async function setVendorsPublished(
     await batch.commit();
   }
   clearCache("dan_approved_vendors");
+  refreshPublicPages("vendors");
 }
 
 /** Save corrected event lists (Admin → Vendors → Fix event names). */
@@ -505,6 +510,7 @@ export async function setVendorEvents(
     await batch.commit();
   }
   clearCache("dan_approved_vendors");
+  refreshPublicPages("vendors");
 }
 
 export async function createVendorDirect(
@@ -527,6 +533,7 @@ export async function createVendorDirect(
 
 export async function deleteVendor(id: string): Promise<void> {
   await deleteDoc(doc(db, "vendors", id));
+  refreshPublicPages("vendors");
 }
 
 export async function updateVendor(
@@ -539,6 +546,7 @@ export async function updateVendor(
       ? { brandNameLower: data.brandName.trim().toLowerCase() }
       : {}),
   });
+  refreshPublicPages("vendors");
 }
 
 /**
@@ -683,12 +691,14 @@ export async function createGalleryItem(
     createdAt: serverTimestamp(),
   });
   clearCache("dan_gallery");
+  refreshPublicPages("gallery");
   return ref.id;
 }
 
 export async function deleteGalleryItem(id: string): Promise<void> {
   await deleteDoc(doc(db, "gallery", id));
   clearCache("dan_gallery");
+  refreshPublicPages("gallery");
 }
 
 /** Real-time: all gallery items (public gallery + home page). */
@@ -953,6 +963,7 @@ export async function archiveAndDeleteEvent(
   await deleteDoc(doc(db, "events", event.id!));
   clearCache("dan_active_events");
   clearCache("dan_past_events");
+  refreshPublicPages("events");
 }
 
 export async function permanentlyDeleteArchivedEvent(

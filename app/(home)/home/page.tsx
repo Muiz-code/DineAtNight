@@ -9,8 +9,10 @@ import {
 import { newSeed } from "@/lib/random";
 import type { PublicVendor } from "@/lib/firestore";
 
-// ISR: render on the server, cache the HTML, refresh at most once a minute.
-export const revalidate = 60;
+// ISR: render on the server and cache the HTML for a day. Admin changes rebuild
+// it straight away (lib/publicPages.ts). A shorter revalidate re-saved the page
+// every busy minute and burnt Vercel ISR writes.
+export const revalidate = 86400;
 
 /** Home only shows a handful of gallery items, picked from the most recent ones. */
 const HOME_GALLERY_LIMIT = 60;

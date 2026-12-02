@@ -2,7 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Lock, Mail, RotateCcw, Save } from "lucide-react";
+import {
+  AlertTriangle,
+  Lock,
+  Mail,
+  MessageSquare,
+  Newspaper,
+  RotateCcw,
+  Save,
+  ShoppingBag,
+  Store,
+  Ticket,
+  type LucideIcon,
+} from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
@@ -30,6 +42,14 @@ type Stored = {
 
 const inputCls =
   "w-full px-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
+
+const GROUP_ICONS: Record<(typeof SITE_EMAIL_GROUPS)[number], LucideIcon> = {
+  Vendors: Store,
+  Tickets: Ticket,
+  Newsletter: Newspaper,
+  Shop: ShoppingBag,
+  Contact: MessageSquare,
+};
 
 const labelOf = (key: SiteEmailKey) => {
   const def = siteEmailDef(key);
@@ -282,36 +302,73 @@ export default function AdminEmailTemplatesPage() {
         </p>
       </div>
 
-      {/* Emails, grouped */}
-      <div className="space-y-2">
-        {SITE_EMAIL_GROUPS.map((group) => (
-          <div key={group} className="flex flex-wrap items-center gap-1.5">
-            <span className="w-24 text-[10px] uppercase tracking-widest text-gray-600">{group}</span>
-            {SITE_EMAILS.filter((d) => d.group === group).map((d) => {
-              const on = d.key === key;
-              const fields = on ? draft : stored[d.key].fields;
-              const hasGaps = d.gapsBlockSending && findGaps(d.key, fields).length > 0;
-              return (
-                <button
-                  key={d.key}
-                  onClick={() => switchTo(d.key)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold tracking-wide border transition-all"
-                  style={{
-                    color: on ? "#FFFF00" : "rgba(255,255,255,0.45)",
-                    background: on ? "rgba(255,255,0,0.08)" : "transparent",
-                    borderColor: on ? "rgba(255,255,0,0.3)" : "rgba(255,255,255,0.08)",
-                  }}
-                >
-                  {d.label}
-                  {!stored[d.key].isDefault && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#00FF41]" aria-label="Edited" title="Edited" />
-                  )}
-                  {hasGaps && <AlertTriangle className="w-3.5 h-3.5 text-[#FFFF00]" aria-label="Has text to fill in" />}
-                </button>
-              );
-            })}
-          </div>
-        ))}
+      {/* Emails, grouped into cards (CSS columns keep the uneven groups tidy) */}
+      <div className="columns-1 md:columns-2 xl:columns-3 gap-3 *:mb-3">
+        {SITE_EMAIL_GROUPS.map((group) => {
+          const items = SITE_EMAILS.filter((d) => d.group === group);
+          const edited = items.filter((d) => !stored[d.key].isDefault).length;
+          const Icon = GROUP_ICONS[group];
+          return (
+            <section key={group} className="break-inside-avoid rounded-xl border border-white/8 bg-white/2 overflow-hidden">
+              <header className="flex items-center gap-2 px-4 py-2.5 border-b border-white/6">
+                <Icon className="w-3.5 h-3.5 text-gray-500" />
+                <h2 className="text-[11px] font-bold uppercase tracking-widest text-gray-400">{group}</h2>
+                <span className="ml-auto text-[10px] text-gray-600">
+                  {items.length} email{items.length !== 1 ? "s" : ""}
+                  {edited > 0 && <span className="text-[#00FF41]"> · {edited} edited</span>}
+                </span>
+              </header>
+              <ul className="p-1.5 space-y-0.5">
+                {items.map((d) => {
+                  const on = d.key === key;
+                  const fields = on ? draft : stored[d.key].fields;
+                  const hasGaps = d.gapsBlockSending && findGaps(d.key, fields).length > 0;
+                  const isEdited = !stored[d.key].isDefault;
+                  return (
+                    <li key={d.key}>
+                      <button
+                        onClick={() => switchTo(d.key)}
+                        aria-current={on ? "true" : undefined}
+                        className={`w-full text-left flex items-start gap-3 px-3 py-2.5 rounded-lg border transition-all ${
+                          on
+                            ? "bg-[#FFFF00]/[0.07] border-[#FFFF00]/35"
+                            : "border-transparent hover:bg-white/4 hover:border-white/8"
+                        }`}
+                      >
+                        <span
+                          className={`mt-1.5 w-1 h-4 rounded-full shrink-0 ${on ? "bg-[#FFFF00]" : "bg-white/10"}`}
+                          aria-hidden
+                        />
+                        <span className="flex-1 min-w-0">
+                          <span className={`block text-sm font-bold ${on ? "text-[#FFFF00]" : "text-gray-200"}`}>
+                            {d.label}
+                            {on && dirty && <span className="ml-1.5 text-[10px] font-normal text-[#FF9F1C]">unsaved</span>}
+                          </span>
+                          <span className="block text-[11px] text-gray-600 truncate" title={d.sentWhen}>
+                            {d.sentWhen}
+                          </span>
+                        </span>
+                        {hasGaps ? (
+                          <span className="mt-0.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-[#FFFF00]/30 text-[#FFFF00]">
+                            <AlertTriangle className="w-3 h-3" /> To fill in
+                          </span>
+                        ) : (
+                          <span
+                            className={`mt-0.5 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                              isEdited ? "border-[#00FF41]/30 text-[#00FF41]" : "border-white/8 text-gray-600"
+                            }`}
+                          >
+                            {isEdited ? "Edited" : "Original"}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
