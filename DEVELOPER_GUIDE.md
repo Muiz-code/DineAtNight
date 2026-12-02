@@ -164,6 +164,8 @@ lib/
   session.ts          Admin session cookie + ADMIN_EMAILS parsing
   rateLimit.ts        Firestore rate limiter                                    [server]
   resend.ts           All email templates + sending                             [server]
+  siteEmailTemplates.ts  Editable email wording: registry, defaults, renderer (pure)
+  emailTemplates.ts   Saved wording in `email_templates` (cache + fallback)       [server]
   broadcastEmail.ts   Layout of admin-written emails (newsletter / vendors)       [server]
   emailHtml.ts        Sanitize rich text, inline email styles, plain-text part    [server]
   emailAttachments.ts Attachment limits + checks (shared by page and route)
@@ -289,6 +291,28 @@ Settings → API Keys & Webhooks → Live Webhook URL:
 All email is sent server-side from `lib/resend.ts`. Every user-supplied value is
 HTML-escaped (`escapeFields()`) before it goes into a template — keep it that way
 when adding templates.
+
+**Editable wording (Admin → Email Templates).** Every customer/vendor email
+(not the `notifyAdmin*` ones) is in `SITE_EMAILS` (`lib/siteEmailTemplates.ts`,
+pure, also used by the page): its text fields (subject, preview, heading,
+intro/outro…), allowed placeholders, the list of fixed parts and the default
+wording (= the wording before it was editable). Each email has a pure
+`render*Email(data, fields, unsubscribe)` in `lib/resend.ts` that builds the
+fixed parts (ticket card, order box, buttons, footer, `List-Unsubscribe`) around
+the rendered fields; `send*Email` loads the fields with `getSiteEmailFields(key)`
+(`lib/emailTemplates.ts`: Firestore `email_templates/{key}` via the Admin SDK,
+cached 60 s per instance, cleared on save/reset and by Test Emails; **never
+throws**: a read error is logged and the defaults are used). Rendering escapes the
+wording, applies `**bold**` before filling, and fills placeholders in one pass,
+so values can't add markup or placeholders; only the email's own placeholders
+are filled (`pickVars`), and saving refuses unknown ones (`parseSiteEmailFields`).
+While the wording equals the default, the plain-text part is the old hand-written
+one; once edited it's built from the fields. `renderSiteEmailPreview(key, fields)`
+renders any email with sample data for `/api/admin/email-templates/preview`.
+Adding an email: add a def + defaults, a render/send pair, a preview case, a
+Test Emails sample, and a case in `tests/emailCases.ts`
+(`tests/fixtures/emailsToday.json` records what the defaults must reproduce;
+see `tests/siteEmailTemplates.test.ts`).
 
 | Trigger | Email |
 |---|---|
@@ -426,6 +450,8 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | `/api/admin/newsletter/campaigns/:id` | POST / DELETE | Admin cookie | Pause, resume, cancel, send more now / delete a queued campaign |
 | `/api/cron/newsletters` | GET | Bearer `CRON_SECRET` (Vercel Cron) | Daily run of queued newsletters |
 | `/api/admin/newsletter/preview` | POST | Admin cookie | Render that email without sending |
+| `/api/admin/email-templates` | GET / POST | Admin cookie | Every editable email's wording / save `{ key, fields }` or reset `{ key, reset: true }` |
+| `/api/admin/email-templates/preview` | POST | Admin cookie | Render an email with sample details, without sending |
 | `/api/emails/vendor-status` | POST | Admin cookie | Vendor status email |
 | `/api/emails/order-status` | POST | Admin cookie | Merch delivery email (recipient read from the order) |
 | `/api/emails/vendor-applied` | POST | Rate-limited | Application emails |
@@ -461,6 +487,7 @@ Rate limits live in `lib/constants.ts` and use the `rate_limits` collection
 | `newsletters` | auto | Server for queued campaigns (`campaign: true`); admin for older sends | Admin |
 | `newsletter_recipients` | `{campaignId}_{n}` | Server | Admin (Sent tab) |
 | `email_quota` | `{provider}-{YYYY-MM-DD}` / `{provider}-{YYYY-MM}` | Server | Server |
+| `email_templates` | email key (`ticket_confirmation`, `vendor_standard`…) | Server (`/api/admin/email-templates`) | Server only (no client rules) |
 | `suppressed_emails`, `admin_logs`, `deleted_events`, `deleted_products` | — | Admin | Admin |
 | `rate_limits` | key:window | Server | Server |
 | `coupon_campaigns` | auto | Server (`/api/admin/coupons`) | Admin, via API only |

@@ -19,6 +19,7 @@
 9. [Managing the Shop (Products)](#9-managing-the-shop-products)
 10. [Managing Orders](#10-managing-orders)
 11. [Managing the Email List](#11-managing-the-email-list)
+11b. [Email Templates (the wording of the site's emails)](#11b-email-templates-the-wording-of-the-sites-emails)
 12. [Admin Maintenance](#12-admin-maintenance)
 13. [What to Avoid](#13-what-to-avoid)
 14. [Security Practices](#14-security-practices)
@@ -710,6 +711,60 @@ Buttons:
 - **Cancel remaining** — asks first, then stops for good. People who already got it keep it
 
 Older items (sent before queued sending) have no counter and work as before.
+
+---
+
+## 11b. Email Templates (the wording of the site's emails)
+
+**Navigate to:** Events → Email Templates
+
+Every email the site sends to vendors and customers is listed at the top, grouped: **Vendors**, **Tickets**, **Newsletter**, **Shop** and **Contact**. A green dot means the wording has been edited; a yellow warning sign means a vendor approval email still has `[gaps]` to fill in. Emails to the team (new contact message, new vendor application, new testimonial) aren't here.
+
+### Editing an email
+
+1. Click the email. Under its name it says when it's sent.
+2. Change the boxes: **Subject**, **Inbox preview line** (the grey text after the subject in the inbox; leave it blank and the inbox picks something), **Heading**, and the text around the fixed parts (e.g. *Text above the ticket*, *Text below the ticket*). The preview on the right updates as you type, with sample details.
+3. Click **Save**. New emails use the wording straight away (within a minute on a busy site).
+4. **Send a test** opens Test Emails with that email ticked. Tests use the *saved* wording, so save first.
+5. **Undo changes** throws away what you haven't saved. **Reset to original** puts back the built-in wording (it asks first).
+
+How to format: a blank line starts a new paragraph, `## ` at the start of a line makes a small section heading, `**double stars**` make text bold. Leave an optional box empty to leave that part out.
+
+### Placeholders
+
+The box above the fields lists what each email can fill in. Click one to add it where your cursor is. If you type one the email doesn't know (e.g. `{orderRef}` in a ticket email, or a misspelling like `{evntTitle}`), it's shown in red and **Save** stays off until you fix it. A placeholder with no value (e.g. `{entryTime}` for a ticket type with no entry time) is left blank.
+
+| Email | Placeholders |
+|---|---|
+| Vendors: Selected (Standard stall / Mini Market) | `{ownerName}` `{brandName}` `{eventTitle}` `{eventDate}` `{venue}` |
+| Vendors: Application received | `{ownerName}` `{brandName}` `{instagram}` |
+| Vendors: Not selected | `{ownerName}` `{brandName}` |
+| Vendors: Approval revoked | `{ownerName}` `{brandName}` `{reason}` |
+| Tickets: Ticket confirmation | `{name}` `{eventTitle}` `{eventDate}` `{venue}` `{ticketType}` `{quantity}` `{reference}` `{entryTime}` |
+| Tickets: Guest ticket | the same, plus `{sentBy}` (the buyer's name) |
+| Newsletter: Welcome | `{email}` `{instagram}` |
+| Shop: Order dispatched / delivered / returned | `{name}` `{orderRef}` `{status}` `{note}` |
+| Contact: Message received | `{name}` `{topic}` `{instagram}` |
+
+`{instagram}` becomes the @dineatnight link.
+
+### What you can't change
+
+The site adds these itself, so a typo can't break them (each email lists its own under **Added by the site**):
+
+- The Dine At Night header and footer, and the **unsubscribe line** at the bottom of every email
+- **Tickets:** the tick icon, the event name under the heading, the ticket card (name, date, number of tickets, entry time, amount paid, reference), the list of guests, and the **View My Ticket** button that opens the QR code
+- **Shop:** the icon, the order box (reference, status, note) and the button
+- **Vendors:** the numbered step boxes in *Application received* (their wording is editable: one step per line, the name, a colon, then the description), the reason box in *Approval revoked*, and the buttons
+- **Newsletter welcome:** the layout of the perk rows (one perk per line; start a line with an emoji to use it as the icon) and the button
+- **Contact:** the box around the note and the button
+
+### Good to know
+
+- **Revoking** a vendor on the Vendors page sends the **Not selected** email. *Approval revoked* is an older email you can still test from Test Emails.
+- The **Not selected** email doesn't include the reason you type when declining (the reason is kept on the vendor's record).
+- The vendor approval emails work as before: pick the package when approving on the Vendors page, and an email with `[gaps]` won't send.
+- If the saved wording ever can't be read, emails still go out with the original wording, so tickets are never held up.
 
 ---
 

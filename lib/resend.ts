@@ -13,10 +13,26 @@ import { VENDOR_APPROVAL_DEFAULTS } from "./constants";
 import {
   renderBodyHtml,
   renderBodyText,
-  renderLine,
+  renderLine as renderVendorLine,
   type TemplateVars,
   type VendorEmailTemplate,
 } from "./vendorEmailTemplates";
+import {
+  isDefaultWording,
+  listItems,
+  pickVars,
+  renderInlineHtml,
+  renderLine,
+  renderTextHtml,
+  renderTextPlain,
+  siteEmailDef,
+  splitIcon,
+  splitStep,
+  type EmailVars,
+  type SiteEmailFields,
+  type SiteEmailKey,
+} from "./siteEmailTemplates";
+import { getSiteEmailFields } from "./emailTemplates";
 import { hmacHex } from "./session";
 import { renderBroadcastEmail, broadcastHeaders } from "./broadcastEmail";
 import { recordEmailSent } from "./emailQuota";
@@ -206,7 +222,7 @@ function heading(text: string, accent: string): string {
 }
 
 /** "2026-12-17" → "17th December" (Lagos time). Returns the input if unparseable. */
-function formatOrdinalDate(iso: string): string {
+export function formatOrdinalDate(iso: string): string {
   // Date-only strings parse as UTC midnight — pin them to Lagos so the day doesn't shift
   const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T12:00:00+01:00` : iso);
   if (isNaN(d.getTime())) return iso;
@@ -367,42 +383,85 @@ export async function notifyAdminTestimonial(data: {
 
 // ══════════════════════════════════════════════════════════════════════════════
 // USER CONFIRMATIONS
+// The wording of each is editable in admin (/admin/email-templates): fields
+// from lib/siteEmailTemplates.ts, saved in Firestore (lib/emailTemplates.ts).
+// Each render* function is pure — the admin preview uses it with sample data —
+// and builds the fixed parts (ticket card, order box, buttons, footer) itself.
+// Plain text: while the wording is the built-in one, the plain-text part is
+// exactly what it was before the wording became editable; once edited, it is
+// built from the edited wording.
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function sendContactConfirmationEmail(data: {
-  name: string;
-  email: string;
-  topic: string;
-}): Promise<boolean> {
-  const h = escapeFields(data);
-  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
-  const html = baseEmail("#FFFF00", `
-    ${heading("We got your message", "#FFFF00")}
-    <p style="margin:0 0 24px;color:#888;font-size:14px;line-height:1.7;">
-      Hi ${h.name}, thanks for reaching out about <strong style="color:#ccc;">"${h.topic}"</strong>.<br/>
-      We'll get back to you within 24–48 hours.
-    </p>
-    <div style="padding:16px 20px;background:#0d0d0d;border:1px solid #FFFF0018;border-radius:8px;">
-      <p style="margin:0;color:#555;font-size:12px;line-height:1.7;">
-        For urgent matters, DM us on Instagram <a href="https://instagram.com/dineatnight" style="color:#FFFF00;text-decoration:none;">@dineatnight</a>
-      </p>
-    </div>
-    ${ctaButton(`${APP_URL}`, "Visit Dine At Night", "#FFFF00")}
-  `, undefined, unsubscribe);
+type Rendered = { subject: string; html: string; text: string };
 
-  return send({
-    to: data.email,
-    subject: `We got your message — Dine At Night`,
-    html,
-    text: `Hi ${data.name}, we received your message about "${data.topic}" and will reply within 24–48 hours.`,
-    unsubscribe,
-  });
+/** The inbox preview line, escaped for baseEmail — undefined when blank. */
+function preheaderFor(fields: SiteEmailFields, vars: EmailVars): string | undefined {
+  const line = renderLine(fields.preview ?? "", vars);
+  return line ? escapeHtml(line) : undefined;
 }
 
-export async function sendTicketConfirmationEmail(data: {
+const headingHtml = (fields: SiteEmailFields, vars: EmailVars, accent: string) => {
+  const text = renderLine(fields.heading ?? "", vars);
+  return text ? heading(escapeHtml(text), accent) : "";
+};
+
+/** Plain-text blocks, blank ones dropped. */
+const joinText = (...blocks: (string | false | undefined)[]) =>
+  blocks.map((b) => (b || "").trim()).filter(Boolean).join("\n\n");
+
+const plain = (fields: SiteEmailFields, key: string, vars: EmailVars) => renderTextPlain(fields[key] ?? "", vars);
+
+/** The link the admin preview shows in place of the recipient's own unsubscribe link. */
+const previewUnsubscribe = (transactional: boolean): Unsubscribe => ({ url: `${APP_URL}/unsubscribe`, transactional });
+
+// ── Contact form ──────────────────────────────────────────────────────────────
+
+type ContactData = { name: string; email: string; topic: string };
+
+export function renderContactConfirmationEmail(
+  data: Omit<ContactData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
+  const key = "contact_confirmation";
+  const accent = "#FFFF00";
+  const vars = pickVars(key, data);
+  const note = renderTextHtml(fields.note, vars, {
+    paragraph: "margin:0;color:#555;font-size:12px;line-height:1.7;",
+    nextParagraph: "margin:8px 0 0;color:#555;font-size:12px;line-height:1.7;",
+    accent,
+  });
+  const html = baseEmail(accent, `
+    ${headingHtml(fields, vars, accent)}
+    ${renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 24px;color:#888;font-size:14px;line-height:1.7;", accent })}
+    ${note ? `<div style="padding:16px 20px;background:#0d0d0d;border:1px solid #FFFF0018;border-radius:8px;">
+      ${note}
+    </div>` : ""}
+    ${ctaButton(`${APP_URL}`, "Visit Dine At Night", accent)}
+  `, preheaderFor(fields, vars), unsubscribe);
+
+  return {
+    subject: renderLine(fields.subject, vars),
+    html,
+    text: isDefaultWording(key, fields)
+      ? `Hi ${data.name}, we received your message about "${data.topic}" and will reply within 24–48 hours.`
+      : joinText(renderLine(fields.heading, vars), plain(fields, "intro", vars), plain(fields, "note", vars), `Visit Dine At Night: ${APP_URL}`),
+  };
+}
+
+export async function sendContactConfirmationEmail(data: ContactData): Promise<boolean> {
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const fields = await getSiteEmailFields("contact_confirmation");
+  return send({ to: data.email, ...renderContactConfirmationEmail(data, fields, unsubscribe), unsubscribe });
+}
+
+// ── Tickets ───────────────────────────────────────────────────────────────────
+
+type TicketEmailData = {
   name: string;
   email: string;
   eventTitle: string;
+  /** Adds the Date row to the ticket card */
   eventDate?: Date;
   quantity: number;
   amount: number;
@@ -415,27 +474,51 @@ export async function sendTicketConfirmationEmail(data: {
   entryTime?: string;
   /** Issued free with a coupon code: shows "Free" instead of ₦0. */
   free?: boolean;
-}): Promise<boolean> {
+  /** For the {ticketType}, {venue} and {eventDate} placeholders only — the ticket card doesn't change */
+  ticketType?: string;
+  venue?: string;
+  /** e.g. "17th December"; defaults to eventDate */
+  eventDateLabel?: string;
+};
+
+export function renderTicketConfirmationEmail(
+  data: Omit<TicketEmailData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
   const h = escapeFields(data);
   const isGuest = !!data.sentBy;
-  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const key = isGuest ? "ticket_guest" : "ticket_confirmation";
+  const accent = "#00FF41";
+  const vars = pickVars(key, {
+    name: data.name,
+    eventTitle: data.eventTitle,
+    eventDate: data.eventDateLabel ?? (data.eventDate ? formatOrdinalDate(data.eventDate.toISOString()) : ""),
+    venue: data.venue,
+    ticketType: data.ticketType,
+    quantity: String(data.quantity),
+    reference: data.reference,
+    entryTime: data.entryTime,
+    sentBy: data.sentBy,
+  });
   const guests = (data.guests ?? []).map((g) => ({ name: escapeHtml(g.name), email: escapeHtml(g.email) }));
   const amountNaira = (h.amount / 100).toLocaleString("en-NG", {
     style: "currency",
     currency: "NGN",
     maximumFractionDigits: 0,
   });
+  const ticketUrl = `${APP_URL}/tickets/${data.reference}`;
 
-  const html = baseEmail("#00FF41", `
+  const html = baseEmail(accent, `
     <!-- Check icon -->
     <div style="text-align:center;margin-bottom:24px;">
       <div style="display:inline-block;width:56px;height:56px;border-radius:50%;background:#00FF4115;border:2px solid #00FF4140;line-height:56px;font-size:26px;">✓</div>
     </div>
 
     <div style="text-align:center;margin-bottom:32px;">
-      ${heading(isGuest ? "You've got a ticket!" : "You're in!", "#00FF41")}
+      ${headingHtml(fields, vars, accent)}
       <p style="margin:6px 0 0;color:#555;font-size:13px;letter-spacing:0.1em;text-transform:uppercase;">${h.eventTitle}</p>
-      ${isGuest ? `<p style="margin:12px 0 0;color:#888;font-size:14px;"><strong style="color:#ccc;">${h.sentBy}</strong> got you a ticket.</p>` : ""}
+      ${renderTextHtml(fields.intro, vars, { paragraph: "margin:12px 0 0;color:#888;font-size:14px;", accent })}
     </div>
 
     <!-- Ticket card -->
@@ -461,69 +544,86 @@ export async function sendTicketConfirmationEmail(data: {
       <p style="margin:8px 0 0;color:#808080;font-size:11px;line-height:1.6;">Each guest has their own QR code to show at the entrance.</p>
     </div>` : ""}
     <p style="margin:0 0 8px;color:#808080;font-size:11px;text-align:center;text-transform:uppercase;letter-spacing:0.2em;">Your e-ticket with QR code</p>
-    ${ctaButton(`${APP_URL}/tickets/${h.reference}`, "View My Ticket →", "#00FF41")}
+    ${ctaButton(`${APP_URL}/tickets/${h.reference}`, "View My Ticket →", accent)}
 
-    <p style="margin:24px 0 0;color:#808080;font-size:11px;text-align:center;line-height:1.7;">
-      Screenshot or save your ticket. Present the QR code at the entrance.<br/>
-      See you under the neon lights!
-    </p>
-  `, undefined, unsubscribe);
+    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:24px 0 0;color:#808080;font-size:11px;text-align:center;line-height:1.7;", accent })}
+  `, preheaderFor(fields, vars), unsubscribe);
 
-  return send({
-    to: data.email,
-    subject: isGuest
-      ? `${data.sentBy} sent you a ticket — ${data.eventTitle} | Dine At Night`
-      : `Your Ticket — ${data.eventTitle} | Dine At Night`,
+  const guestLine = data.guests?.length
+    ? `Tickets were also emailed to: ${data.guests.map((g) => `${g.name} (${g.email})`).join(", ")}`
+    : "";
+  return {
+    subject: renderLine(fields.subject, vars),
     html,
-    text: `Hi ${data.name}, ${isGuest ? `${data.sentBy} got you a ticket for ${data.eventTitle}.` : `your ticket for ${data.eventTitle} is confirmed.`}\nReference: ${data.reference}\nView ticket: ${APP_URL}/tickets/${data.reference}${data.guests?.length ? `\nTickets were also emailed to: ${data.guests.map((g) => `${g.name} (${g.email})`).join(", ")}` : ""}`,
-    unsubscribe,
-  });
+    text: isDefaultWording(key, fields)
+      ? `Hi ${data.name}, ${isGuest ? `${data.sentBy} got you a ticket for ${data.eventTitle}.` : `your ticket for ${data.eventTitle} is confirmed.`}\nReference: ${data.reference}\nView ticket: ${ticketUrl}${guestLine ? `\n${guestLine}` : ""}`
+      : joinText(
+          renderLine(fields.heading, vars),
+          plain(fields, "intro", vars),
+          `Event: ${data.eventTitle}\nReference: ${data.reference}\nView ticket: ${ticketUrl}${guestLine ? `\n${guestLine}` : ""}`,
+          plain(fields, "outro", vars),
+        ),
+  };
 }
 
-export async function sendVendorAppliedEmail(data: {
-  ownerName: string;
-  brandName: string;
-  email: string;
-  categories?: string[];
-}): Promise<boolean> {
-  const h = escapeFields(data);
+export async function sendTicketConfirmationEmail(data: TicketEmailData): Promise<boolean> {
   const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
-  const html = baseEmail("#FFFF00", `
-    ${heading("Application Received", "#FFFF00")}
-    <p style="margin:0 0 24px;color:#888;font-size:14px;line-height:1.7;">
-      Hi ${h.ownerName}, your application for <strong style="color:#ccc;">${h.brandName}</strong> has been received.
-    </p>
+  const fields = await getSiteEmailFields(data.sentBy ? "ticket_guest" : "ticket_confirmation");
+  return send({ to: data.email, ...renderTicketConfirmationEmail(data, fields, unsubscribe), unsubscribe });
+}
 
-    <!-- Steps -->
+// ── Vendors ───────────────────────────────────────────────────────────────────
+
+type VendorAppliedData = { ownerName: string; brandName: string; email: string; categories?: string[] };
+
+export function renderVendorAppliedEmail(
+  data: Omit<VendorAppliedData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
+  const key = "vendor_applied";
+  const accent = "#FFFF00";
+  const vars = pickVars(key, { ownerName: data.ownerName, brandName: data.brandName });
+  const steps = listItems(fields.steps).map(splitStep);
+  const html = baseEmail(accent, `
+    ${headingHtml(fields, vars, accent)}
+    ${renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 24px;color:#888;font-size:14px;line-height:1.7;", accent })}
+
+    ${steps.length ? `<!-- Steps -->
     <div style="space-y:12px;">
-      ${[
-        ["01", "Application Received", "Your details are in our system."],
-        ["02", "Under Review", "Our team reviews every application carefully — we'll be in touch closer to the event date."],
-        ["03", "Decision Email", "We'll notify you with the outcome by email."],
-      ].map(([num, title, desc]) => `
+      ${steps.map((step, i) => `
       <div style="display:flex;gap:16px;margin-bottom:16px;padding:14px 16px;background:#0d0d0d;border-radius:8px;border:1px solid #FFFF0010;">
         <div style="min-width:28px;">
-          <span style="color:#FFFF00;font-size:10px;font-weight:900;letter-spacing:0.1em;">${num}</span>
+          <span style="color:#FFFF00;font-size:10px;font-weight:900;letter-spacing:0.1em;">${String(i + 1).padStart(2, "0")}</span>
         </div>
         <div>
-          <p style="margin:0 0 3px;color:#ddd;font-size:13px;font-weight:700;">${title}</p>
-          <p style="margin:0;color:#555;font-size:12px;line-height:1.5;">${desc}</p>
+          <p style="margin:0 0 3px;color:#ddd;font-size:13px;font-weight:700;">${renderInlineHtml(step.title, vars, accent)}</p>
+          ${step.text ? `<p style="margin:0;color:#555;font-size:12px;line-height:1.5;">${renderInlineHtml(step.text, vars, accent)}</p>` : ""}
         </div>
       </div>`).join("")}
-    </div>
+    </div>` : ""}
 
-    <p style="margin:24px 0 0;color:#808080;font-size:12px;text-align:center;">
-      Follow us for updates: <a href="https://instagram.com/dineatnight" style="color:#FFFF00;text-decoration:none;">@dineatnight</a>
-    </p>
-  `, undefined, unsubscribe);
+    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:24px 0 0;color:#808080;font-size:12px;text-align:center;", accent })}
+  `, preheaderFor(fields, vars), unsubscribe);
 
-  return send({
-    to: data.email,
-    subject: `Application Received — ${data.brandName} | Dine At Night`,
+  return {
+    subject: renderLine(fields.subject, vars),
     html,
-    text: `Hi ${data.ownerName}, your application for ${data.brandName} has been received. We'll reach out closer to the event date.`,
-    unsubscribe,
-  });
+    text: isDefaultWording(key, fields)
+      ? `Hi ${data.ownerName}, your application for ${data.brandName} has been received. We'll reach out closer to the event date.`
+      : joinText(
+          renderLine(fields.heading, vars),
+          plain(fields, "intro", vars),
+          steps.map((s, i) => `${i + 1}. ${renderLine(s.title, vars)}${s.text ? ` — ${renderLine(s.text, vars)}` : ""}`).join("\n"),
+          plain(fields, "outro", vars),
+        ),
+  };
+}
+
+export async function sendVendorAppliedEmail(data: VendorAppliedData): Promise<boolean> {
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const fields = await getSiteEmailFields("vendor_applied");
+  return send({ to: data.email, ...renderVendorAppliedEmail(data, fields, unsubscribe), unsubscribe });
 }
 
 type ApprovalEmailData = {
@@ -543,11 +643,7 @@ type ApprovalEmailData = {
  * Renders a vendor approval email from an editable template (see
  * lib/vendorEmailTemplates.ts). Also used by the admin preview.
  */
-export function renderVendorApprovalEmail(data: Omit<ApprovalEmailData, "email">): {
-  subject: string;
-  html: string;
-  text: string;
-} {
+export function renderVendorApprovalEmail(data: Omit<ApprovalEmailData, "email">): Rendered {
   const vars: TemplateVars = {
     ownerName: data.ownerName,
     brandName: data.brandName,
@@ -556,7 +652,7 @@ export function renderVendorApprovalEmail(data: Omit<ApprovalEmailData, "email">
     venue: data.venue || VENDOR_APPROVAL_DEFAULTS.venue,
   };
   const accent = "#00FF41";
-  const preview = renderLine(data.template.preview, vars);
+  const preview = renderVendorLine(data.template.preview, vars);
   const unsubscribe = { url: data.unsubscribeUrl ?? `${APP_URL}/unsubscribe`, transactional: true };
   const html = baseEmail(
     accent,
@@ -569,7 +665,7 @@ export function renderVendorApprovalEmail(data: Omit<ApprovalEmailData, "email">
     unsubscribe,
   );
   return {
-    subject: renderLine(data.template.subject, vars),
+    subject: renderVendorLine(data.template.subject, vars),
     html,
     text: renderBodyText(data.template.body, vars) + unsubscribeFooterText(unsubscribe),
   };
@@ -582,173 +678,259 @@ export async function sendVendorApprovalEmail(data: ApprovalEmailData): Promise<
   return send({ to: data.email, subject, html, text, headers: broadcastHeaders(unsubscribeUrl) });
 }
 
-/** Decline / revoke emails. (Approvals use sendVendorApprovalEmail.) */
-export async function sendVendorStatusEmail(data: {
+type VendorStatusData = {
   ownerName: string;
   brandName: string;
   email: string;
   status: "declined" | "revoked";
   reason?: string;
-}): Promise<boolean> {
-  const h = escapeFields(data);
-  const isDeclined = h.status === "declined";
+};
+
+export function renderVendorStatusEmail(
+  data: Omit<VendorStatusData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
+  const isDeclined = data.status === "declined";
+  const key = isDeclined ? "vendor_declined" : "vendor_revoked";
   const accent = isDeclined ? "#FF3333" : "#FFFF00";
-  const statusLabel = isDeclined ? "Application Update" : "Approval Revoked";
-  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const vars = pickVars(key, data);
+  const intro = renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 20px;color:#888;font-size:14px;line-height:1.7;", accent });
+  const outro = renderTextHtml(fields.outro, vars, { paragraph: "margin:0 0 24px;color:#666;font-size:13px;line-height:1.7;", accent });
 
   const bodyContent = isDeclined ? `
-    <p style="margin:0 0 20px;color:#888;font-size:14px;line-height:1.7;">
-      Hi ${h.ownerName}, thank you for your interest in vending at Dine At Night.
-    </p>
-    <p style="margin:0 0 20px;color:#888;font-size:14px;line-height:1.7;">
-      After carefully reviewing your application for <strong style="color:#ccc;">${h.brandName}</strong>, we're unable to offer a vendor spot at this edition.
-    </p>
-    <p style="margin:0 0 24px;color:#666;font-size:13px;line-height:1.7;">
-      We run multiple editions a year — you're welcome to reapply for a future edition.
-    </p>
+    ${intro}
+    ${outro}
     ${ctaButton(`${APP_URL}/vendors`, "Learn About Future Editions", "#FF3333")}
   ` : `
-    <p style="margin:0 0 20px;color:#888;font-size:14px;line-height:1.7;">
-      Hi ${h.ownerName}, the previously granted approval for <strong style="color:#ccc;">${h.brandName}</strong> has been revoked.
-    </p>
-    ${h.reason ? `
+    ${intro}
+    ${data.reason ? `
     <div style="padding:16px 20px;background:#0d0d0d;border-left:3px solid #FFFF0030;border-radius:4px;margin-bottom:20px;">
       <p style="margin:0 0 6px;color:#808080;font-size:10px;text-transform:uppercase;letter-spacing:0.2em;">Reason</p>
-      <p style="margin:0;color:#888;font-size:13px;line-height:1.7;">${h.reason}</p>
+      <p style="margin:0;color:#888;font-size:13px;line-height:1.7;">${escapeHtml(data.reason)}</p>
     </div>` : ""}
-    <p style="margin:0 0 24px;color:#666;font-size:13px;line-height:1.7;">
-      Your spot for this edition is no longer reserved. If circumstances change, you're welcome to reapply for a future edition.
-    </p>
+    ${outro}
     ${ctaButton(`${APP_URL}/vendors`, "View Vendor Page", "#FFFF00")}
   `;
 
   const html = baseEmail(accent, `
-    ${heading(statusLabel, accent)}
+    ${headingHtml(fields, vars, accent)}
     ${bodyContent}
-  `, undefined, unsubscribe);
+  `, preheaderFor(fields, vars), unsubscribe);
 
-  return send({
-    to: data.email,
-    subject: isDeclined
-      ? `Application update — ${data.brandName} | Dine At Night`
-      : `Approval revoked — ${data.brandName} | Dine At Night`,
-    html,
-    text: isDeclined
+  let text: string;
+  if (isDefaultWording(key, fields)) {
+    text = isDeclined
       ? `Hi ${data.ownerName}, unfortunately ${data.brandName} was not selected for this edition.`
-      : `Hi ${data.ownerName}, the approval for ${data.brandName} has been revoked.${data.reason ? " Reason: " + data.reason : ""}`,
-    unsubscribe,
-  });
+      : `Hi ${data.ownerName}, the approval for ${data.brandName} has been revoked.${data.reason ? " Reason: " + data.reason : ""}`;
+  } else {
+    text = joinText(
+      renderLine(fields.heading, vars),
+      plain(fields, "intro", vars),
+      !isDeclined && !!data.reason && `Reason: ${data.reason}`,
+      plain(fields, "outro", vars),
+      `${APP_URL}/vendors`,
+    );
+  }
+  return { subject: renderLine(fields.subject, vars), html, text };
+}
+
+/** Decline / revoke emails. (Approvals use sendVendorApprovalEmail.) */
+export async function sendVendorStatusEmail(data: VendorStatusData): Promise<boolean> {
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const fields = await getSiteEmailFields(data.status === "declined" ? "vendor_declined" : "vendor_revoked");
+  return send({ to: data.email, ...renderVendorStatusEmail(data, fields, unsubscribe), unsubscribe });
+}
+
+// ── Newsletter ────────────────────────────────────────────────────────────────
+
+export function renderNewsletterWelcomeEmail(email: string, fields: SiteEmailFields, unsubscribe: Unsubscribe): Rendered {
+  const key = "newsletter_welcome";
+  const accent = "#FFFF00";
+  const vars = pickVars(key, { email });
+  const tagline = renderLine(fields.tagline ?? "", vars);
+  const signoff = renderLine(fields.signoff ?? "", vars);
+  const perks = listItems(fields.perks).map(splitIcon);
+
+  const html = baseEmail(accent, `
+    <div style="text-align:center;margin-bottom:28px;">
+      ${headingHtml(fields, vars, accent)}
+      ${tagline ? `<p style="margin:8px 0 0;color:#555;font-size:13px;">${escapeHtml(tagline)}</p>` : ""}
+    </div>
+
+    ${renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 24px;color:#777;font-size:14px;line-height:1.8;text-align:center;", accent })}
+
+    ${perks.length ? `<!-- Perks -->
+    <div style="margin-bottom:28px;">
+      ${perks.map(({ icon, text }) => `
+      <div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #111;">
+        ${icon ? `<span style="font-size:16px;width:24px;text-align:center;">${escapeHtml(icon)}</span>` : ""}
+        <span style="color:#888;font-size:13px;">${renderInlineHtml(text, vars, accent)}</span>
+      </div>`).join("")}
+    </div>` : ""}
+
+    ${ctaButton(`${APP_URL}/event`, "See Upcoming Events →", accent)}
+
+    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:32px 0 4px;color:#555;font-size:13px;text-align:center;line-height:1.8;", accent })}
+    ${signoff ? `<p style="margin:0;color:#FFFF00;font-size:13px;font-weight:700;text-align:center;letter-spacing:0.1em;">
+      ${escapeHtml(signoff)}
+    </p>` : ""}
+  `, preheaderFor(fields, vars), unsubscribe);
+
+  return {
+    subject: renderLine(fields.subject, vars),
+    html,
+    text: isDefaultWording(key, fields)
+      ? `You're on the Dine At Night list! You'll be first to know about events, tickets, and vendor reveals.\n\nSee upcoming events: ${APP_URL}/event\n\nStay hungry. Stay out late.\n— Dine At Night`
+      : joinText(
+          renderLine(fields.heading, vars),
+          tagline,
+          plain(fields, "intro", vars),
+          perks.map((p) => `- ${renderLine(p.text, vars)}`).join("\n"),
+          `See upcoming events: ${APP_URL}/event`,
+          [plain(fields, "outro", vars), signoff].filter(Boolean).join("\n"),
+        ),
+  };
 }
 
 export async function sendNewsletterWelcomeEmail(email: string): Promise<boolean> {
   // A newsletter email, so no "you'll still get your tickets" line
   const unsubscribe = { url: await unsubscribeLinkFor(email), transactional: false };
-
-  const html = baseEmail("#FFFF00", `
-    <div style="text-align:center;margin-bottom:28px;">
-      ${heading("You're on the list.", "#FFFF00")}
-      <p style="margin:8px 0 0;color:#555;font-size:13px;">Welcome to Dine At Night</p>
-    </div>
-
-    <p style="margin:0 0 24px;color:#777;font-size:14px;line-height:1.8;text-align:center;">
-      You'll be the first to know about new event dates, vendor reveals, early bird tickets, and exclusive announcements.
-    </p>
-
-    <!-- Perks -->
-    <div style="margin-bottom:28px;">
-      ${[
-        ["🎟️", "Early bird ticket drops before public sale"],
-        ["🍽️", "Exclusive vendor lineup reveals"],
-        ["📅", "Event date announcements first"],
-        ["🎬", "Behind-the-scenes content"],
-      ].map(([icon, text]) => `
-      <div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #111;">
-        <span style="font-size:16px;width:24px;text-align:center;">${icon}</span>
-        <span style="color:#888;font-size:13px;">${text}</span>
-      </div>`).join("")}
-    </div>
-
-    ${ctaButton(`${APP_URL}/event`, "See Upcoming Events →", "#FFFF00")}
-
-    <p style="margin:32px 0 4px;color:#555;font-size:13px;text-align:center;line-height:1.8;">
-      Stay hungry. Stay out late.
-    </p>
-    <p style="margin:0;color:#FFFF00;font-size:13px;font-weight:700;text-align:center;letter-spacing:0.1em;">
-      — Dine At Night
-    </p>
-  `, undefined, unsubscribe);
-
-  return send({
-    to: email,
-    subject: `Welcome to Dine At Night`,
-    html,
-    text: `You're on the Dine At Night list! You'll be first to know about events, tickets, and vendor reveals.\n\nSee upcoming events: ${APP_URL}/event\n\nStay hungry. Stay out late.\n— Dine At Night`,
-    unsubscribe,
-  });
+  const fields = await getSiteEmailFields("newsletter_welcome");
+  return send({ to: email, ...renderNewsletterWelcomeEmail(email, fields, unsubscribe), unsubscribe });
 }
 
-export async function sendOrderStatusEmail(data: {
+// ── Shop orders ───────────────────────────────────────────────────────────────
+
+type OrderStatusData = {
   name: string;
   email: string;
   reference: string;
   deliveryStatus: "dispatched" | "delivered" | "returned";
   note?: string;
-}): Promise<boolean> {
-  const h = escapeFields(data);
-  const configs = {
-    dispatched: {
-      accent: "#FFFF00" as const,
-      icon: "📦",
-      title: "Order Dispatched",
-      message: "Your Dine At Night merch is on its way! Your package has been handed to our courier and is en route to your delivery address.",
-    },
-    delivered: {
-      accent: "#00FF41" as const,
-      icon: "✅",
-      title: "Order Delivered",
-      message: "Your Dine At Night merch has been delivered! We hope you love it — see you at the next event.",
-    },
-    returned: {
-      accent: "#FF3333" as const,
-      icon: "↩️",
-      title: "Order Returned",
-      message: "Your order has been marked as returned. Please contact us via the link below if you have questions.",
-    },
-  };
+};
 
-  const cfg = configs[h.deliveryStatus];
-  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+/** Fixed per status: the icon, colour and the Status row's label. */
+const ORDER_STATUS = {
+  dispatched: { accent: "#FFFF00", icon: "📦", label: "Order Dispatched", status: "Dispatched" },
+  delivered: { accent: "#00FF41", icon: "✅", label: "Order Delivered", status: "Delivered" },
+  returned: { accent: "#FF3333", icon: "↩️", label: "Order Returned", status: "Returned" },
+} as const;
+
+const orderKey = (status: OrderStatusData["deliveryStatus"]): SiteEmailKey => `order_${status}`;
+
+export function renderOrderStatusEmail(
+  data: Omit<OrderStatusData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
+  const h = escapeFields(data);
+  const key = orderKey(data.deliveryStatus);
+  const cfg = ORDER_STATUS[data.deliveryStatus];
+  const vars = pickVars(key, { name: data.name, orderRef: data.reference, status: cfg.status, note: data.note });
 
   const html = baseEmail(cfg.accent, `
     <div style="text-align:center;margin-bottom:24px;">
       <div style="font-size:40px;margin-bottom:12px;">${cfg.icon}</div>
-      ${heading(cfg.title, cfg.accent)}
+      ${headingHtml(fields, vars, cfg.accent)}
     </div>
 
-    <p style="margin:0 0 24px;color:#777;font-size:14px;line-height:1.7;text-align:center;">
-      Hi ${h.name}, ${cfg.message}
-    </p>
+    ${renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 24px;color:#777;font-size:14px;line-height:1.7;text-align:center;", accent: cfg.accent })}
 
     <div style="background:#0a0a0a;border:1px solid ${cfg.accent}20;border-radius:10px;padding:20px 24px;margin-bottom:24px;">
       <table width="100%" cellpadding="0" cellspacing="0" border="0">
         ${detailRow("Reference", h.reference)}
-        ${detailRow("Status", cfg.title)}
+        ${detailRow("Status", cfg.label)}
         ${h.note ? detailRow("Note", h.note) : ""}
       </table>
     </div>
 
-    ${h.deliveryStatus === "returned"
+    ${data.deliveryStatus === "returned"
       ? ctaButton(`${APP_URL}/contact`, "Contact Support", cfg.accent)
       : ctaButton(`${APP_URL}/shop`, "Shop More →", cfg.accent)}
-  `, undefined, unsubscribe);
+  `, preheaderFor(fields, vars), unsubscribe);
 
-  return send({
-    to: data.email,
-    subject: `Order ${cfg.title} — ${data.reference} | Dine At Night`,
+  const message = siteEmailDef(key).defaults.intro.replace(/^Hi \{name\}, /, "");
+  return {
+    subject: renderLine(fields.subject, vars),
     html,
-    text: `Hi ${data.name}, your order ${data.reference} status: ${cfg.title}. ${cfg.message}${data.note ? " Note: " + data.note : ""}`,
-    unsubscribe,
-  });
+    text: isDefaultWording(key, fields)
+      ? `Hi ${data.name}, your order ${data.reference} status: ${cfg.label}. ${message}${data.note ? " Note: " + data.note : ""}`
+      : joinText(
+          renderLine(fields.heading, vars),
+          plain(fields, "intro", vars),
+          `Reference: ${data.reference}\nStatus: ${cfg.label}${data.note ? `\nNote: ${data.note}` : ""}`,
+        ),
+  };
+}
+
+export async function sendOrderStatusEmail(data: OrderStatusData): Promise<boolean> {
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const fields = await getSiteEmailFields(orderKey(data.deliveryStatus));
+  return send({ to: data.email, ...renderOrderStatusEmail(data, fields, unsubscribe), unsubscribe });
+}
+
+// ── Admin preview ─────────────────────────────────────────────────────────────
+
+const SAMPLE_TICKET = {
+  name: "Ada Okafor",
+  eventTitle: VENDOR_APPROVAL_DEFAULTS.eventTitle,
+  eventDate: new Date(`${VENDOR_APPROVAL_DEFAULTS.eventDate}T20:00:00+01:00`),
+  eventDateLabel: formatOrdinalDate(VENDOR_APPROVAL_DEFAULTS.eventDate),
+  venue: VENDOR_APPROVAL_DEFAULTS.venue,
+  ticketType: "General Admission",
+  quantity: 2,
+  amount: 3_400_000,
+  reference: "DAN-SAMPLE01",
+  entryTime: "8:00 PM – 12:00 AM",
+};
+const SAMPLE_VENDOR = { ownerName: "Ada Okafor", brandName: "Sample Suya Spot" };
+
+/**
+ * Any editable email rendered with sample details and `fields` (saved or being
+ * edited) — what the admin page previews. Renders only; never sends.
+ */
+export function renderSiteEmailPreview(key: SiteEmailKey, fields: SiteEmailFields): Rendered {
+  const u = previewUnsubscribe(key !== "newsletter_welcome");
+  switch (key) {
+    case "vendor_standard":
+    case "vendor_mini_market":
+      return renderVendorApprovalEmail({
+        ...SAMPLE_VENDOR,
+        template: { subject: fields.subject ?? "", preview: fields.preview ?? "", body: fields.body ?? "" },
+      });
+    case "vendor_applied":
+      return renderVendorAppliedEmail({ ...SAMPLE_VENDOR, categories: ["Food"] }, fields, u);
+    case "vendor_declined":
+      return renderVendorStatusEmail({ ...SAMPLE_VENDOR, status: "declined" }, fields, u);
+    case "vendor_revoked":
+      return renderVendorStatusEmail({ ...SAMPLE_VENDOR, status: "revoked", reason: "Sample reason" }, fields, u);
+    case "ticket_confirmation":
+      return renderTicketConfirmationEmail(SAMPLE_TICKET, fields, u);
+    case "ticket_guest":
+      return renderTicketConfirmationEmail(
+        { ...SAMPLE_TICKET, name: "Tunde Bello", quantity: 1, amount: 0, reference: "DAN-SAMPLE01-2", sentBy: "Ada Okafor" },
+        fields,
+        u,
+      );
+    case "newsletter_welcome":
+      return renderNewsletterWelcomeEmail("ada@example.com", fields, u);
+    case "order_dispatched":
+    case "order_delivered":
+    case "order_returned":
+      return renderOrderStatusEmail(
+        {
+          name: "Ada Okafor",
+          reference: "DAN-M-SAMPLE01",
+          deliveryStatus: key.replace("order_", "") as OrderStatusData["deliveryStatus"],
+          note: "Sample note",
+        },
+        fields,
+        u,
+      );
+    case "contact_confirmation":
+      return renderContactConfirmationEmail({ name: "Ada Okafor", topic: "General enquiry" }, fields, u);
+  }
 }
 
 // ── Admin-written broadcast (newsletter / approved vendors) ───────────────────

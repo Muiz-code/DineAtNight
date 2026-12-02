@@ -13,8 +13,9 @@ import {
   sendVendorAppliedEmail,
   sendVendorApprovalEmail,
   sendVendorStatusEmail,
+  formatOrdinalDate,
 } from "@/lib/resend";
-import { getVendorTemplate } from "@/lib/emailTemplates";
+import { clearSiteEmailCache, getVendorTemplate } from "@/lib/emailTemplates";
 import { guestReference } from "@/lib/payments";
 import { isTestEmailTemplate, type TestEmailTemplate } from "@/lib/testEmailTemplates";
 
@@ -56,6 +57,17 @@ async function nextEvent() {
   }
 }
 
+type TestEvent = Awaited<ReturnType<typeof nextEvent>>;
+
+/** The sample event's details for the ticket emails' {eventDate}, {venue} and {ticketType} placeholders. */
+function ticketPlaceholders(ev: TestEvent) {
+  return {
+    ...(ev?.venue ? { venue: ev.venue } : {}),
+    ...(ev?.date ? { eventDateLabel: formatOrdinalDate(new Date(ev.date.seconds * 1000).toISOString()) } : {}),
+    ticketType: ev?.ticketTypes?.[0]?.name ?? "General Admission",
+  };
+}
+
 /**
  * A real, paid ticket so the test email's "View My Ticket" link and QR code
  * work and can be scanned at /scan. It belongs to a placeholder event, so it
@@ -87,7 +99,9 @@ async function createTestTicket(email: string, eventTitle: string) {
  * markTicketPaid creates for a real one (buyer 1× + two linked guest tickets,
  * each with its own scannable QR code). Every email goes to the test address.
  */
-async function sendTestGroupOrder(to: string, eventTitle: string, guestEmails: string[]): Promise<boolean> {
+async function sendTestGroupOrder(to: string, ev: TestEvent, guestEmails: string[]): Promise<boolean> {
+  const eventTitle = ev?.title ?? "Dine At Night 2026";
+  const details = ticketPlaceholders(ev);
   const db = adminDb();
   const reference = `TEST-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
   const title = `[TEST] ${eventTitle}`.slice(0, 200);
@@ -142,6 +156,7 @@ async function sendTestGroupOrder(to: string, eventTitle: string, guestEmails: s
       amount: 0,
       reference,
       guests,
+      ...details,
     }),
   ];
   for (const [i, g] of guests.entries()) {
@@ -155,6 +170,7 @@ async function sendTestGroupOrder(to: string, eventTitle: string, guestEmails: s
         amount: 0,
         reference: guestRefs[i],
         sentBy: SAMPLE.customerName,
+        ...details,
       }),
     );
   }
@@ -219,11 +235,12 @@ async function sendTemplate(template: Template, to: string, guestEmails: string[
         quantity: ticket.quantity,
         amount: 0,
         reference: ticket.reference,
+        ...ticketPlaceholders(ev),
       });
     }
     case "ticket-group": {
       const ev = await nextEvent();
-      return sendTestGroupOrder(to, ev?.title ?? "Dine At Night 2026", guestEmails);
+      return sendTestGroupOrder(to, ev, guestEmails);
     }
     case "contact-confirmation":
       return sendContactConfirmationEmail({
@@ -259,7 +276,7 @@ async function sendTemplate(template: Template, to: string, guestEmails: string[
 /**
  * POST /api/admin/test-email — { to, templates: Template[] }
  * Sends sample versions of customer emails to any address so admins can check
- * how they look and where they land. Admin-only. Sends one at a time to stay
+ * how they look and where they land — with the wording saved on Email Templates. Admin-only. Sends one at a time to stay
  * under Resend's per-second rate limit.
  */
 export async function POST(req: NextRequest) {
@@ -299,6 +316,9 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
+
+  // Samples use the wording as saved on Email Templates right now, not this server's cached copy
+  clearSiteEmailCache();
 
   const results: { template: Template; ok: boolean }[] = [];
   for (const [i, template] of templates.entries()) {

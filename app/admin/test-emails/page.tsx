@@ -5,6 +5,7 @@ import { Send } from "lucide-react";
 import { getAuthClient } from "@/lib/firebase";
 import {
   TEST_EMAIL_TEMPLATES,
+  isTestEmailTemplate,
   type TestEmailTemplate,
 } from "@/lib/testEmailTemplates";
 import { toast } from "../_components/toastStore";
@@ -23,10 +24,12 @@ export default function AdminTestEmailsPage() {
   // Group ticket sample: where each guest's ticket goes (blank = the "Send to" address)
   const [guestEmails, setGuestEmails] = useState(["", ""]);
 
-  // Default the recipient to the signed-in admin
+  // Default the recipient to the signed-in admin; ?email=<sample> (from Email Templates) picks that sample
   useEffect(() => {
     const email = getAuthClient()?.currentUser?.email;
     if (email) setTo((prev) => prev || email);
+    const pick = new URLSearchParams(window.location.search).get("email");
+    if (isTestEmailTemplate(pick)) setSelected([pick]);
   }, []);
 
   const allSelected = selected.length === TEST_EMAIL_TEMPLATES.length;

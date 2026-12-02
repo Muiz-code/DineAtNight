@@ -6,6 +6,7 @@ vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
 vi.mock("@/lib/checkin", () => ({ pushTicketToCheckin: vi.fn(async () => {}) }));
 const sent = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("@/lib/resend", () => ({
+  formatOrdinalDate: (iso: string) => (iso.startsWith("2026-12-17") ? "17th December" : iso),
   sendTicketConfirmationEmail: vi.fn(async (data: Record<string, unknown>) => {
     sent.push(data);
     return true;
@@ -59,6 +60,17 @@ describe("ticket emails", () => {
   it("a ticket type with no entry time has no entry row", async () => {
     await deliverPaidTicket("VIP1");
     expect(sent[0].entryTime).toBeUndefined();
+  });
+
+  it("passes the ticket type, venue and date for the email's placeholders", async () => {
+    fake.store.set("events/ev", {
+      ...fake.store.get("events/ev"),
+      venue: "Federal Palace",
+      date: { toDate: () => new Date("2026-12-17T19:00:00Z") },
+    });
+    await deliverPaidTicket("VIP1");
+    expect(sent[0]).toMatchObject({ ticketType: "VIP", venue: "Federal Palace", eventDateLabel: "17th December" });
+    expect(sent[0].eventDate).toBeUndefined(); // the ticket card's Date row stays as before
   });
 
   it("resending keeps the entry time", async () => {

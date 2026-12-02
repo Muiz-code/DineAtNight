@@ -39,6 +39,14 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Signing up again is a fresh opt-in: undo an earlier unsubscribe (or an
+  // admin "Remove from email list") so newsletters reach them again.
+  try {
+    await adminDb().collection("suppressed_emails").doc(normalized).delete();
+  } catch (err) {
+    console.error("[subscribe] couldn't clear an earlier unsubscribe:", err);
+  }
+
   // Send welcome email server-side for new subscribers only
   if (isNew) {
     sendNewsletterWelcomeEmail(normalized).catch(() => {});

@@ -1,12 +1,13 @@
 /**
  * Customer-facing emails that admins can send as samples from /admin/test-emails.
  * Shared by the page (labels) and POST /api/admin/test-email (validation).
+ * Samples use the wording saved on Email Templates (lib/siteEmailTemplates.ts).
  */
 export const TEST_EMAIL_TEMPLATES = [
   { key: "vendor-approved", label: "Vendor — selected (Standard stall)", group: "Vendors" },
   { key: "vendor-mini-market", label: "Vendor — selected (Mini Market)", group: "Vendors" },
-  { key: "vendor-declined", label: "Vendor — not selected (decline / revoke)", group: "Vendors" },
-  { key: "vendor-revoked", label: "Vendor — approval revoked (old template)", group: "Vendors" },
+  { key: "vendor-declined", label: "Vendor — not selected (also sent when you revoke)", group: "Vendors" },
+  { key: "vendor-revoked", label: "Vendor — approval revoked (older email)", group: "Vendors" },
   { key: "vendor-applied", label: "Vendor — application received", group: "Vendors" },
   { key: "vendor-broadcast", label: "Vendor — message to all approved vendors", group: "Vendors" },
   { key: "ticket-confirmation", label: "Ticket — confirmation (creates a scannable test ticket)", group: "Tickets & shop" },

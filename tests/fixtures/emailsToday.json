@@ -1,0 +1,171 @@
+{
+  "contact": {
+    "subject": "We got your message — Dine At Night",
+    "text": "Hi Ada <b>, we received your message about \"Tickets & \"VIP\"\" and will reply within 24–48 hours.\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market We got your message Hi Ada <b>, thanks for reaching out about \"Tickets & \"VIP\"\". We'll get back to you within 24–48 hours. For urgent matters, DM us on Instagram @dineatnight Visit Dine At Night © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://instagram.com/dineatnight",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "ticketBuyer": {
+    "subject": "Your Ticket — DAN 3 | Dine At Night",
+    "text": "Hi Ada, your ticket for DAN 3 is confirmed.\nReference: R1\nView ticket: https://www.dineatnight.com/tickets/R1\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market ✓ You're in! DAN 3 Name Ada Date Thu Dec 17 2026 Tickets 2× Entry 8:00 PM – 12:00 AM Amount Paid ₦34,000 Reference R1 Your e-ticket with QR code View My Ticket → Screenshot or save your ticket. Present the QR code at the entrance. See you under the neon lights! © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/tickets/R1",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "ticketBuyerGuestsFree": {
+    "subject": "Your Ticket — DAN 3 | Dine At Night",
+    "text": "Hi Bo, your ticket for DAN 3 is confirmed.\nReference: R2\nView ticket: https://www.dineatnight.com/tickets/R2\nTickets were also emailed to: Cy (cy@x.com), Di <i> (di@x.com)\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=bo%40x.com&token=fe3e15a4553388f4ddf0e91974a56ea3525496d878ae084534c344f715e4b55a\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market ✓ You're in! DAN 3 Name Bo Tickets 1× (yours) + 2 sent to guests Amount Paid Free Reference R2 Tickets emailed to your guests Cy · cy@x.com Di <i> · di@x.com Each guest has their own QR code to show at the entrance. Your e-ticket with QR code View My Ticket → Screenshot or save your ticket. Present the QR code at the entrance. See you under the neon lights! © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/tickets/R2",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=bo%40x.com&amp;token=fe3e15a4553388f4ddf0e91974a56ea3525496d878ae084534c344f715e4b55a"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=bo%40x.com&token=fe3e15a4553388f4ddf0e91974a56ea3525496d878ae084534c344f715e4b55a>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "ticketGuest": {
+    "subject": "Bo & Co sent you a ticket — DAN 3 | Dine At Night",
+    "text": "Hi Cy, Bo & Co got you a ticket for DAN 3.\nReference: R2-2\nView ticket: https://www.dineatnight.com/tickets/R2-2\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=cy%40x.com&token=332cee14ad9e27d154ede7431bdf8752e1fbb5d6dc26a369e2faf9a79d678074\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market ✓ You've got a ticket! DAN 3 Bo & Co got you a ticket. Name Cy Tickets 1× Reference R2-2 Your e-ticket with QR code View My Ticket → Screenshot or save your ticket. Present the QR code at the entrance. See you under the neon lights! © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/tickets/R2-2",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=cy%40x.com&amp;token=332cee14ad9e27d154ede7431bdf8752e1fbb5d6dc26a369e2faf9a79d678074"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=cy%40x.com&token=332cee14ad9e27d154ede7431bdf8752e1fbb5d6dc26a369e2faf9a79d678074>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "vendorApplied": {
+    "subject": "Application Received — Suya <Spot> | Dine At Night",
+    "text": "Hi Ada, your application for Suya <Spot> has been received. We'll reach out closer to the event date.\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market Application Received Hi Ada, your application for Suya <Spot> has been received. 01 Application Received Your details are in our system. 02 Under Review Our team reviews every application carefully — we'll be in touch closer to the event date. 03 Decision Email We'll notify you with the outcome by email. Follow us for updates: @dineatnight © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://instagram.com/dineatnight",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "vendorDeclined": {
+    "subject": "Application update — Suya Spot | Dine At Night",
+    "text": "Hi Ada, unfortunately Suya Spot was not selected for this edition.\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market Application Update Hi Ada, thank you for your interest in vending at Dine At Night. After carefully reviewing your application for Suya Spot, we're unable to offer a vendor spot at this edition. We run multiple editions a year — you're welcome to reapply for a future edition. Learn About Future Editions © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/vendors",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "vendorRevoked": {
+    "subject": "Approval revoked — Suya Spot | Dine At Night",
+    "text": "Hi Ada, the approval for Suya Spot has been revoked. Reason: Late <payment>\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market Approval Revoked Hi Ada, the previously granted approval for Suya Spot has been revoked. Reason Late <payment> Your spot for this edition is no longer reserved. If circumstances change, you're welcome to reapply for a future edition. View Vendor Page © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/vendors",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "vendorRevokedNoReason": {
+    "subject": "Approval revoked — Suya Spot | Dine At Night",
+    "text": "Hi Ada, the approval for Suya Spot has been revoked.\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market Approval Revoked Hi Ada, the previously granted approval for Suya Spot has been revoked. Your spot for this edition is no longer reserved. If circumstances change, you're welcome to reapply for a future edition. View Vendor Page © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/vendors",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "welcome": {
+    "subject": "Welcome to Dine At Night",
+    "text": "You're on the Dine At Night list! You'll be first to know about events, tickets, and vendor reveals.\n\nSee upcoming events: https://www.dineatnight.com/event\n\nStay hungry. Stay out late.\n— Dine At Night\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market You're on the list. Welcome to Dine At Night You'll be the first to know about new event dates, vendor reveals, early bird tickets, and exclusive announcements. 🎟️ Early bird ticket drops before public sale 🍽️ Exclusive vendor lineup reveals 📅 Event date announcements first 🎬 Behind-the-scenes content See Upcoming Events → Stay hungry. Stay out late. — Dine At Night © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe",
+    "hrefs": [
+      "https://www.dineatnight.com/event",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "orderDispatched": {
+    "subject": "Order Order Dispatched — M1 | Dine At Night",
+    "text": "Hi Ada, your order M1 status: Order Dispatched. Your Dine At Night merch is on its way! Your package has been handed to our courier and is en route to your delivery address. Note: GIG <tracking>\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market 📦 Order Dispatched Hi Ada, Your Dine At Night merch is on its way! Your package has been handed to our courier and is en route to your delivery address. Reference M1 Status Order Dispatched Note GIG <tracking> Shop More → © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/shop",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "orderDelivered": {
+    "subject": "Order Order Delivered — M1 | Dine At Night",
+    "text": "Hi Ada, your order M1 status: Order Delivered. Your Dine At Night merch has been delivered! We hope you love it — see you at the next event.\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market ✅ Order Delivered Hi Ada, Your Dine At Night merch has been delivered! We hope you love it — see you at the next event. Reference M1 Status Order Delivered Shop More → © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/shop",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  },
+  "orderReturned": {
+    "subject": "Order Order Returned — M1 | Dine At Night",
+    "text": "Hi Ada, your order M1 status: Order Returned. Your order has been marked as returned. Please contact us via the link below if you have questions.\n\n---\nDon't want our newsletters or updates? Unsubscribe: https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc\nYou'll still get emails about your tickets, orders and applications.",
+    "visible": "DINE AT NIGHT Nigeria's First Night Food Market ↩️ Order Returned Hi Ada, Your order has been marked as returned. Please contact us via the link below if you have questions. Reference M1 Status Order Returned Contact Support © Dine At Night · Lagos, Nigeria www.dineatnight.com Don't want our newsletters or updates? Unsubscribe You'll still get emails about your tickets, orders and applications.",
+    "hrefs": [
+      "https://www.dineatnight.com/contact",
+      "https://www.dineatnight.com",
+      "https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&amp;token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc"
+    ],
+    "headers": {
+      "List-Unsubscribe": "<https://www.dineatnight.com/api/unsubscribe?email=ada%40x.com&token=2c8c2208b5ec41f3c851e259340f33de71f414bffa99de764973a8b91dc788dc>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  }
+}
