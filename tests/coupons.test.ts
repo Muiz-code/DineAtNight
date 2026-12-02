@@ -333,3 +333,57 @@ describe("codes for a particular ticket type", () => {
     await expect(assignCodeTiers(c.id!, { Gold: 1 })).rejects.toThrow(/isn't a ticket type/);
   });
 });
+
+describe("editing and deleting a campaign", () => {
+  beforeEach(() => seed());
+  const admin = import("@/lib/couponAdmin");
+  const codesOf = (id: string) =>
+    [...fake.store.entries()]
+      .filter(([p, d]) => p.startsWith("coupon_codes/") && d.campaignId === id)
+      .map(([path, d]) => ({ path, ...(d as Record<string, unknown>) }) as Record<string, unknown> & { path: string })
+      .sort((a, b) => Number(a.number) - Number(b.number));
+
+  it("widens a Night-Market-only campaign to every type, then splits it", async () => {
+    const { updateCouponCampaign, assignCodeTiers } = await admin;
+    const c = await createCouponCampaign({ name: "Yousend", eventId: "ev", percentOff: 100, kind: "unique", codeCount: 4, tiers: ["Night Market Pass"] }, "a");
+    await updateCouponCampaign(c.id!, { tiers: [] });
+    expect((get(`coupon_campaigns/${c.id}`) as Record<string, unknown>).tiers).toEqual([]);
+    await assignCodeTiers(c.id!, { VIP: 2, "Night Market Pass": 2 });
+    expect(codesOf(c.id!).map((d) => d.tier)).toEqual(["VIP", "VIP", "Night Market Pass", "Night Market Pass"]);
+  });
+
+  it("narrowing the types frees unused codes on a removed type; used codes keep theirs", async () => {
+    const { updateCouponCampaign, assignCodeTiers } = await admin;
+    const c = await createCouponCampaign({ name: "Split", eventId: "ev", percentOff: 50, kind: "unique", codeCount: 3 }, "a");
+    await assignCodeTiers(c.id!, { VIP: 2, "Night Market Pass": 1 });
+    const [first] = codesOf(c.id!);
+    fake.store.set(first.path, { ...(fake.store.get(first.path) as object), redeemed: 1 }); // a used VIP code
+    await updateCouponCampaign(c.id!, { tiers: ["Night Market Pass"] });
+    expect(codesOf(c.id!).map((d) => d.tier ?? null)).toEqual(["VIP", null, "Night Market Pass"]);
+    expect((get(`coupon_campaigns/${c.id}`) as Record<string, unknown>).tierCounts).toEqual({ VIP: 1, "": 1, "Night Market Pass": 1 });
+  });
+
+  it("the percentage can change only while no code is used", async () => {
+    const { updateCouponCampaign } = await admin;
+    const c = await createCouponCampaign({ name: "Pct", eventId: "ev", percentOff: 100, kind: "unique", codeCount: 2 }, "a");
+    await updateCouponCampaign(c.id!, { percentOff: 50, name: "Half off" });
+    expect(get(`coupon_campaigns/${c.id}`)).toMatchObject({ percentOff: 50, name: "Half off" });
+    const [first] = codesOf(c.id!);
+    fake.store.set(first.path, { ...(fake.store.get(first.path) as object), redeemed: 1 });
+    await expect(updateCouponCampaign(c.id!, { percentOff: 20 })).rejects.toThrow(/can't be changed once a code has been used/);
+  });
+
+  it("deletes an untouched campaign with its codes, but never one whose codes were used", async () => {
+    const { deleteCouponCampaign } = await admin;
+    const c = await createCouponCampaign({ name: "Gone", eventId: "ev", percentOff: 100, kind: "unique", codeCount: 3 }, "a");
+    await deleteCouponCampaign(c.id!);
+    expect(fake.store.has(`coupon_campaigns/${c.id}`)).toBe(false);
+    expect(codesOf(c.id!)).toHaveLength(0);
+
+    const kept = await createCouponCampaign({ name: "Kept", eventId: "ev", percentOff: 100, kind: "unique", codeCount: 2 }, "a");
+    const [used] = codesOf(kept.id!);
+    fake.store.set(used.path, { ...(fake.store.get(used.path) as object), redeemed: 1 });
+    await expect(deleteCouponCampaign(kept.id!)).rejects.toThrow(/can't be deleted. Pause it instead/);
+    expect(codesOf(kept.id!)).toHaveLength(2);
+  });
+});

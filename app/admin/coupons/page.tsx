@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, Copy, Download, Pause, Play, Plus, TicketPercent, X } from "lucide-react";
+import { ArrowLeft, Copy, Download, Pause, Pencil, Play, Plus, TicketPercent, Trash2, X } from "lucide-react";
 import * as XLSX from "xlsx";
 import { getAllEvents, type DanEvent } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
@@ -12,6 +12,9 @@ import { adminFetch } from "@/lib/adminSessionClient";
 const inputCls =
   "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
 const labelCls = "block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5";
+/** Small number box beside a ticket type name (inputCls is full width, which hid the names) */
+const countInputCls =
+  "w-24 shrink-0 px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm text-right focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
 
 const dateLabel = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" });
 const dateTimeLabel = (ms: number) =>
@@ -63,6 +66,9 @@ export default function AdminCouponsPage() {
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignCounts, setAssignCounts] = useState<Record<string, string>>({});
   const [assigning, setAssigning] = useState(false);
+  // "Edit" on an open campaign: name, percentage off, which ticket types it works for
+  const [editForm, setEditForm] = useState<{ name: string; percentOff: string; tiers: string[] } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -157,7 +163,33 @@ export default function AdminCouponsPage() {
     }
   };
 
-  const patch = async (c: CouponCampaign, body: { active?: boolean; expiresAt?: number | null }, logText: string) => {
+  const removeCampaign = async (c: CouponCampaign) => {
+    if (!window.confirm(`Delete "${c.name}" and all ${c.codeCount} of its codes? Anyone holding a code won't be able to use it. This can't be undone.`)) return;
+    setDeleting(true);
+    setActionError("");
+    try {
+      const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error ?? "Couldn't delete the campaign. Please try again.");
+        return;
+      }
+      await logAdminAction("DELETE_COUPON_CAMPAIGN", `Deleted coupon campaign "${c.name}" (${c.codeCount} codes)`, { type: "coupon", id: c.id, name: c.name });
+      setOpen(null);
+      await load();
+    } catch (err) {
+      console.error("[admin/coupons] delete failed:", err);
+      setActionError("Network error. Please check your connection and try again.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const patch = async (
+    c: CouponCampaign,
+    body: { active?: boolean; expiresAt?: number | null; name?: string; tiers?: string[]; percentOff?: number },
+    logText: string,
+  ): Promise<boolean> => {
     setActionError("");
     try {
       const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, {
@@ -168,15 +200,34 @@ export default function AdminCouponsPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setActionError(data.error ?? "Couldn't save the change. Please try again.");
-        return;
+        return false;
       }
       await logAdminAction("UPDATE_COUPON_CAMPAIGN", logText, { type: "coupon", id: c.id, name: c.name });
       await load();
       await openCampaign(c.id!);
+      return true;
     } catch (err) {
       console.error("[admin/coupons] update failed:", err);
       setActionError("Network error. Please check your connection and try again.");
+      return false;
     }
+  };
+
+  const saveEdit = async (c: CouponCampaign) => {
+    if (!editForm) return;
+    const percentOff = Number(editForm.percentOff);
+    const changes: string[] = [];
+    if (editForm.name.trim() !== c.name) changes.push(`renamed to "${editForm.name.trim()}"`);
+    if (percentOff !== c.percentOff) changes.push(`${c.percentOff}% → ${percentOff}% off`);
+    const sameTiers = editForm.tiers.length === c.tiers.length && editForm.tiers.every((t) => c.tiers.includes(t));
+    if (!sameTiers) changes.push(`ticket types: ${editForm.tiers.length ? editForm.tiers.join(", ") : "any"}`);
+    if (!changes.length) return setEditForm(null);
+    const ok = await patch(
+      c,
+      { name: editForm.name.trim(), tiers: editForm.tiers, ...(percentOff !== c.percentOff ? { percentOff } : {}) },
+      `Edited coupon campaign "${c.name}": ${changes.join("; ")}`,
+    );
+    if (ok) setEditForm(null);
   };
 
   const saveAssignment = async (c: CouponCampaign) => {
@@ -241,6 +292,8 @@ export default function AdminCouponsPage() {
     const campaignEvent = events.find((e) => e.id === c.eventId);
     const assignable = c.tiers.length ? c.tiers : (campaignEvent?.ticketTypes ?? []).map((t) => t.name);
     const unusedCount = codes.filter((code) => code.redeemed === 0 && !Object.keys(liveHolds(code.holds, now)).length).length;
+    // No code used or at checkout: the campaign can still be deleted or have its percentage changed
+    const untouchedCampaign = c.redeemedCount === 0 && unusedCount === codes.length;
     const assignTotal = Object.values(assignCounts).reduce((n, v) => n + (Number(v) || 0), 0);
     const openAssign = () => {
       const current: Record<string, string> = {};
@@ -315,8 +368,91 @@ export default function AdminCouponsPage() {
               </button>
             )}
           </label>
+          <button
+            onClick={() => setEditForm({ name: c.name, percentOff: String(c.percentOff), tiers: [...c.tiers] })}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00]"
+          >
+            <Pencil className="w-3.5 h-3.5" /> Edit
+          </button>
+          <button
+            onClick={() => removeCampaign(c)}
+            disabled={deleting || !untouchedCampaign}
+            title={untouchedCampaign ? "Delete this campaign and its codes" : "Codes have been used, so it can't be deleted. Pause it instead."}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FF3333]/50 hover:text-[#FF3333] disabled:opacity-30"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> {deleting ? "Deleting…" : "Delete"}
+          </button>
         </div>
+        {!untouchedCampaign && (
+          <p className="text-gray-600 text-xs">Codes have been used, so this campaign can&apos;t be deleted or have its percentage changed. Pause it to stop the rest working.</p>
+        )}
         {actionError && <p className="text-[#FF3333] text-sm">{actionError}</p>}
+
+        {/* Edit: name, percentage off (only while untouched), which ticket types it works for */}
+        {editForm && (
+          <div className="rounded-xl border border-[#FFFF00]/25 p-4 space-y-4">
+            <p className="text-[10px] text-[#FFFF00] uppercase tracking-widest font-bold">Edit campaign</p>
+            <div>
+              <label className={labelCls}>Campaign name</label>
+              <input value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>Percentage off one ticket</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  value={editForm.percentOff}
+                  disabled={!untouchedCampaign}
+                  onChange={(e) => setEditForm({ ...editForm, percentOff: e.target.value })}
+                  className={`${countInputCls} disabled:opacity-40`}
+                />
+                <span className="text-gray-400 text-sm">%</span>
+              </div>
+              {!untouchedCampaign && <p className="text-gray-600 text-xs mt-1.5">Locked: codes have been used, and their tickets record this percentage.</p>}
+            </div>
+            {(campaignEvent?.ticketTypes ?? []).length > 0 && (
+              <div>
+                <label className={labelCls}>Works for which ticket types?</label>
+                <div className="flex flex-wrap gap-2">
+                  {(campaignEvent?.ticketTypes ?? []).map((t) => {
+                    const on = editForm.tiers.includes(t.name);
+                    return (
+                      <button
+                        type="button"
+                        key={t.name}
+                        onClick={() => setEditForm({ ...editForm, tiers: on ? editForm.tiers.filter((x) => x !== t.name) : [...editForm.tiers, t.name] })}
+                        className="px-3 py-1.5 rounded-full border text-xs transition-all"
+                        style={{ borderColor: on ? "#FFFF00" : "rgba(255,255,255,0.12)", color: on ? "#FFFF00" : "rgba(255,255,255,0.5)" }}
+                      >
+                        {t.name} · ₦{t.price.toLocaleString()}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-gray-600 text-xs mt-1.5">
+                  {editForm.tiers.length ? `Only ${editForm.tiers.join(", ")}.` : "None chosen = works for every ticket type, including VIP."}
+                  {c.kind === "unique" ? " Then use Assign to ticket types to say how many codes each type gets." : ""}
+                </p>
+              </div>
+            )}
+            <div className="flex gap-2 justify-end">
+              <button onClick={() => setEditForm(null)} className="px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:text-white">
+                Cancel
+              </button>
+              <button
+                onClick={() => saveEdit(c)}
+                disabled={editForm.name.trim().length < 2}
+                className="px-4 py-2 rounded-lg text-black text-xs font-bold uppercase tracking-widest disabled:opacity-40"
+                style={{ background: "#FFFF00" }}
+              >
+                Save changes
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Ticket types: which codes work for which type (unique codes only) */}
         {c.kind === "unique" && assignable.length > 0 && (
@@ -355,7 +491,7 @@ export default function AdminCouponsPage() {
                         placeholder="0"
                         aria-label={`Codes for ${t}`}
                         onChange={(e) => setAssignCounts({ ...assignCounts, [t]: e.target.value })}
-                        className={`${inputCls} w-24 py-1.5! text-right`}
+                        className={countInputCls}
                       />
                     </label>
                   ))}
@@ -619,7 +755,7 @@ export default function AdminCouponsPage() {
                           placeholder="0"
                           aria-label={`Codes for ${row.label}`}
                           onChange={(e) => setForm({ ...form, tierCounts: { ...form.tierCounts, [row.key]: e.target.value } })}
-                          className={`${inputCls} w-24 py-1.5! text-right`}
+                          className={countInputCls}
                         />
                       </label>
                     ))}

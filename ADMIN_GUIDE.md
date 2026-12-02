@@ -214,6 +214,13 @@ Use coupon codes for sponsor promos (e.g. "Naira card holders get a free ticket"
 
 Open the campaign, then **Copy codes** or **Export** (Excel with code number, code, **ticket type** and status). Send the list to the sponsor, who gives one code to each person.
 
+### Editing or deleting a campaign
+
+Open the campaign:
+
+- **Edit**: change the name, the **percentage off** (only while no code has been used or is in someone's checkout), and **which ticket types it works for** (none = every type). Removing a ticket type puts its unused codes back to "any type the campaign allows"; used codes never change.
+- **Delete**: removes the campaign and all its codes. Only possible while **no code has been used**, because tickets keep a record of their code. Otherwise, **Pause** it to stop the rest of the codes working.
+
 ### Changing which ticket types the codes are for
 
 Open the campaign and click **Assign to ticket types**. Enter how many of the **unused** codes each type should get; the rest work for any type. Codes already used never change, and codes already on a type keep it where possible, so as few codes as possible change. If the sponsor already has the list, send them the new Export so they know which codes are for which type.

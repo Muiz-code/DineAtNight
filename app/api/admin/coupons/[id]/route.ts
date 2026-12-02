@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminEmail } from "@/lib/session";
-import { assignCodeTiers, getCouponCampaign, updateCouponCampaign } from "@/lib/couponAdmin";
+import { assignCodeTiers, deleteCouponCampaign, getCouponCampaign, updateCouponCampaign } from "@/lib/couponAdmin";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -19,8 +19,8 @@ export async function GET(req: NextRequest, { params }: Ctx) {
 }
 
 /**
- * PATCH /api/admin/coupons/:id — { name?, active?, expiresAt? }, or { tierCounts }
- * to share out the unused codes between ticket types. Admin-only.
+ * PATCH /api/admin/coupons/:id — { name?, active?, expiresAt?, tiers?, percentOff? },
+ * or { tierCounts } to share out the unused codes between ticket types. Admin-only.
  */
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   if (!(await getAdminEmail(req))) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
@@ -36,10 +36,29 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       const tierCounts = await assignCodeTiers(id, body.tierCounts);
       return NextResponse.json({ ok: true, tierCounts });
     }
-    await updateCouponCampaign(id, { name: body.name, active: body.active, expiresAt: body.expiresAt });
+    await updateCouponCampaign(id, {
+      name: body.name,
+      active: body.active,
+      expiresAt: body.expiresAt,
+      tiers: body.tiers,
+      percentOff: body.percentOff,
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[admin/coupons/:id PATCH]", err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "Couldn't save the change." }, { status: 400 });
+  }
+}
+
+/** DELETE /api/admin/coupons/:id — only while no code has been used. Admin-only. */
+export async function DELETE(req: NextRequest, { params }: Ctx) {
+  if (!(await getAdminEmail(req))) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const { id } = await params;
+  try {
+    await deleteCouponCampaign(id);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("[admin/coupons/:id DELETE]", err);
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Couldn't delete the campaign." }, { status: 400 });
   }
 }

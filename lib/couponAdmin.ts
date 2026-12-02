@@ -189,10 +189,6 @@ export async function getCouponCampaign(id: string): Promise<{ campaign: CouponC
 }
 
 /**
- * Pause/resume, rename or change the expiry. The percentage off and the codes
- * are fixed once created, so every ticket's coupon record stays accurate.
- */
-/**
  * Share out a campaign's UNUSED codes between ticket types, e.g. { VIP: 10, "Night
  * Market Pass": 10 }. Unused = never redeemed and not held at checkout right now.
  * Codes already on a wanted type keep it, so as few codes as possible change; unused
@@ -253,7 +249,23 @@ export async function assignCodeTiers(id: string, input: unknown): Promise<Recor
   });
 }
 
-export async function updateCouponCampaign(id: string, input: { name?: unknown; active?: unknown; expiresAt?: unknown }): Promise<void> {
+/** True when no code of the campaign has been used or is in someone's checkout right now. */
+function untouched(codes: CouponCodeDoc[], now: number): boolean {
+  return codes.every((c) => c.redeemed === 0 && Object.keys(liveHolds(c.holds ?? {}, now)).length === 0);
+}
+
+/**
+ * Edit a campaign: name, pause/resume, expiry, which ticket types it works for,
+ * and the percentage off. The percentage can only change while no code has been
+ * used or is at checkout, so every ticket's coupon record stays accurate.
+ * Narrowing the ticket types puts unused codes set to a removed type back to
+ * "any type the campaign allows"; used codes never change.
+ */
+export async function updateCouponCampaign(
+  id: string,
+  input: { name?: unknown; active?: unknown; expiresAt?: unknown; tiers?: unknown; percentOff?: unknown },
+): Promise<void> {
+  if (!id || id.includes("/")) fail("That campaign no longer exists.");
   const update: Partial<CouponCampaign> = {};
   if (input.name !== undefined) {
     const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -269,8 +281,73 @@ export async function updateCouponCampaign(id: string, input: { name?: unknown; 
     if (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) fail("The expiry date must be in the future.");
     update.expiresAt = expiresAt;
   }
-  if (!Object.keys(update).length) fail("Nothing to change.");
-  const ref = adminDb().collection("coupon_campaigns").doc(id);
-  if (!id || id.includes("/") || !(await ref.get()).exists) fail("That campaign no longer exists.");
-  await ref.update(update);
+  const changesTiers = input.tiers !== undefined;
+  const changesPercent = input.percentOff !== undefined;
+  if (changesPercent) {
+    const percentOff = Number(input.percentOff);
+    if (!Number.isInteger(percentOff) || percentOff < 1 || percentOff > 100) fail("Percentage off must be a whole number from 1 to 100.");
+    update.percentOff = percentOff;
+  }
+  if (!Object.keys(update).length && !changesTiers) fail("Nothing to change.");
+
+  const db = adminDb();
+  const ref = db.collection("coupon_campaigns").doc(id);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("That campaign no longer exists.");
+    const campaign = snap.data() as CouponCampaign;
+    const codeSnaps = changesTiers || changesPercent ? (await tx.get(db.collection("coupon_codes").where("campaignId", "==", id))).docs : [];
+    const codes = codeSnaps.map((d) => ({ ref: d.ref, data: d.data() as CouponCodeDoc }));
+    const now = Date.now();
+
+    if (changesPercent && update.percentOff !== campaign.percentOff && !untouched(codes.map((c) => c.data), now)) {
+      fail("The percentage can't be changed once a code has been used or is in someone's checkout. Create a new campaign instead.");
+    }
+
+    if (changesTiers) {
+      const eventSnap = await tx.get(db.collection("events").doc(campaign.eventId));
+      const eventTiers = ((eventSnap.data() as DanEvent | undefined)?.ticketTypes ?? []).map((t) => t.name);
+      const tiers = Array.isArray(input.tiers) ? [...new Set(input.tiers.filter((t): t is string => typeof t === "string"))] : fail("Choose which ticket types the codes work for.");
+      if (tiers.some((t) => !eventTiers.includes(t))) fail("One of the chosen ticket types isn't on this event any more.");
+      if (campaign.kind === "shared") {
+        update.tiers = tiers;
+      } else {
+        // Unused codes on a type that's no longer allowed go back to "any allowed type"
+        const allowed = (t: string) => tiers.length === 0 || tiers.includes(t);
+        const after = codes.map((c) => {
+          const t = c.data.tier ?? null;
+          const unused = c.data.redeemed === 0 && Object.keys(liveHolds(c.data.holds ?? {}, now)).length === 0;
+          if (t && unused && !allowed(t)) {
+            tx.update(c.ref, { tier: null });
+            return { tier: null };
+          }
+          return { tier: t };
+        });
+        update.tiers = tiers;
+        update.tierCounts = countByTier(after);
+      }
+    }
+    tx.update(ref, update);
+  });
+}
+
+/**
+ * Delete a campaign and all its codes — only while no code has ever been used
+ * (tickets keep a record of the code they used) and none is at checkout.
+ */
+export async function deleteCouponCampaign(id: string): Promise<void> {
+  if (!id || id.includes("/")) fail("That campaign no longer exists.");
+  const db = adminDb();
+  const ref = db.collection("coupon_campaigns").doc(id);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) fail("That campaign no longer exists.");
+    const campaign = snap.data() as CouponCampaign;
+    const codeSnaps = (await tx.get(db.collection("coupon_codes").where("campaignId", "==", id))).docs;
+    if (campaign.redeemedCount > 0 || !untouched(codeSnaps.map((d) => d.data() as CouponCodeDoc), Date.now())) {
+      fail("Some of these codes have been used or are in someone's checkout, so the campaign can't be deleted. Pause it instead.");
+    }
+    for (const d of codeSnaps) tx.delete(d.ref);
+    tx.delete(ref);
+  });
 }
