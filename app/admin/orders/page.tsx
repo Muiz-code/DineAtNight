@@ -24,6 +24,7 @@ import {
   type DanMerchOrder,
 } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 type DeliveryStatus = DanMerchOrder["deliveryStatus"];
 type Tab = "all" | DeliveryStatus;
 
@@ -42,6 +43,14 @@ const statusColor = (s: DeliveryStatus): string => {
   return "#FF3333";
 };
 
+/** "Order marked dispatched" */
+const STATUS_WORD: Record<DeliveryStatus, string> = {
+  pending: "pending",
+  dispatched: "dispatched",
+  delivered: "delivered",
+  returned: "returned",
+};
+
 type LucideComponent = React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 
 const statusIcon = (s: DeliveryStatus): LucideComponent => {
@@ -57,7 +66,6 @@ export default function AdminOrdersPage() {
   const [tab, setTab] = useState<Tab>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [updating, setUpdating] = useState<Set<string>>(new Set());
-  const [updateError, setUpdateError] = useState<string | null>(null);
   const [noteModal, setNoteModal] = useState<{
     id: string;
     targetStatus: DeliveryStatus;
@@ -80,7 +88,6 @@ export default function AdminOrdersPage() {
 
   const handleDelivery = async (id: string, status: DeliveryStatus, note?: string) => {
     setUpdating((prev) => new Set(prev).add(id));
-    setUpdateError(null);
     try {
       const order = orders.find((o) => o.id === id || o.reference === id);
       const wasReturned = order?.deliveryStatus === "returned";
@@ -98,6 +105,9 @@ export default function AdminOrdersPage() {
           order.items.map((item) => ({ productId: item.productId, qty: item.qty })),
         ).catch((err) => console.warn("[orders] Re-apply soldCount failed:", err));
       }
+      const ref = order?.reference ?? id;
+      const emailed = (status === "dispatched" || status === "delivered" || status === "returned") && !!order?.email;
+      toast.success(`Order marked ${STATUS_WORD[status]}`, { description: emailed ? `${ref}. The customer gets an email.` : ref });
       // Send email for all meaningful status changes (not "pending")
       if (status === "dispatched" || status === "delivered" || status === "returned") {
         if (order?.email) {
@@ -107,13 +117,20 @@ export default function AdminOrdersPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ reference: order.reference, deliveryStatus: status, note }),
           })
-            .then((res) => { if (!res.ok) console.warn("[orders] Status email failed:", res.status); })
-            .catch((err) => console.warn("[orders] Status email failed:", err));
+            .then((res) => {
+              if (res.ok) return;
+              console.warn("[orders] Status email failed:", res.status);
+              toast.error("Status saved, but the email didn't send", { description: `${ref}: let the customer know yourself.` });
+            })
+            .catch((err) => {
+              console.warn("[orders] Status email failed:", err);
+              toast.error("Status saved, but the email didn't send", { description: `${ref}: let the customer know yourself.` });
+            });
         }
       }
     } catch (err) {
       console.error("[orders] Delivery update failed:", err);
-      setUpdateError("Update failed — please try again.");
+      toast.error("Update failed — please try again.");
     } finally {
       setUpdating((prev) => { const next = new Set(prev); next.delete(id); return next; });
     }
@@ -135,8 +152,10 @@ export default function AdminOrdersPage() {
     setDeleting(id);
     try {
       await deleteMerchOrder(id);
+      toast.success("Order deleted");
     } catch (err) {
       console.error("[orders] Delete failed:", err);
+      toast.error("Couldn't delete the order. Please try again.");
     } finally {
       setDeleting(null);
       setDeleteConfirm(null);
@@ -193,14 +212,6 @@ export default function AdminOrdersPage() {
           );
         })}
       </div>
-
-      {/* Error banner */}
-      {updateError && (
-        <div className="flex items-center justify-between px-4 py-3 rounded-xl border text-sm" style={{ borderColor: "rgba(255,51,51,0.35)", background: "rgba(255,51,51,0.08)", color: "#FF3333" }}>
-          <span>{updateError}</span>
-          <button onClick={() => setUpdateError(null)} className="ml-3 text-[#FF3333] hover:opacity-70">✕</button>
-        </div>
-      )}
 
       {/* Orders list */}
       <div className="rounded-xl border overflow-hidden" style={{ borderColor: "rgba(255,255,255,0.06)" }}>

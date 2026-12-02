@@ -592,7 +592,7 @@ This section manages all contacts — newsletter subscribers and ticket buyers �
 2. Click **Email Vendors** (top right) and write a subject and message — same form as a newsletter, so you can format it, add pictures and attach files (e.g. a vendor pack PDF)
 3. Click **Send to X vendors →**
 
-Vendor emails go only to approved vendors — never to newsletter subscribers or ticket buyers, and vendors aren't included when you send from the other tabs. They don't carry an unsubscribe link; instead the footer says the email was sent because they're an approved vendor. In **Sent** they show a **Vendors** badge, and **Resend** sends them only to vendors approved since the original send. To add or remove vendors from this list, approve or decline them on the **Vendors** page. **Export** on this tab downloads email, brand, owner and phone.
+Vendor emails go only to approved vendors — never to newsletter subscribers or ticket buyers, and vendors aren't included when you send from the other tabs. The footer says the email was sent because they're an approved vendor, and has an **Unsubscribe** link next to Terms, like every email the site sends. A vendor who unsubscribes is left out of later vendor messages (they disappear from this tab), but still gets their approval, decline and other application emails. In **Sent** they show a **Vendors** badge, and **Resend** sends them only to vendors approved since the original send. To add or remove vendors from this list, approve or decline them on the **Vendors** page. **Export** on this tab downloads email, brand, owner and phone.
 
 ### Email Counts
 
@@ -624,7 +624,7 @@ Click **Clear All** (appears when on the Newsletter or All tab) → confirm in t
    - **Subject** — email subject line (also shown as the big heading in the email)
    - **Message** — write it in the editor. The toolbar has **bold**, *italic*, a heading and a small heading, bulleted and numbered lists, a quote, links, pictures, and undo/redo
    - **Attachments (optional)** — documents to attach to the email (see below)
-   - **Send a copy to (optional)** — like CC: up to 20 extra people (e.g. a sponsor or the team), separated by commas. Each gets **one** copy of their own, so nobody sees anyone else’s address and nobody gets it twice. Copies always go out **first**, before anyone on the list. Their copy has no unsubscribe link (they aren’t on the list), they aren’t added to the list, and **Resend** on the Sent tab never sends them another copy. The Sent tab shows who got a copy.
+   - **Send a copy to (optional)** — like CC: up to 20 extra people (e.g. a sponsor or the team), separated by commas. Each gets **one** copy of their own, so nobody sees anyone else’s address and nobody gets it twice. Copies always go out **first**, before anyone on the list. Their copy has their own unsubscribe link like everyone else's, they aren’t added to the list, and **Resend** on the Sent tab never sends them another copy. The Sent tab shows who got a copy.
    - **Page Link (optional)** — choose a site page to add a button (Events, Vendors, Gallery, Shop, About, Contact, or a custom URL)
 3. Click **Preview** to see the email exactly as it will arrive (switch between desktop and phone width)
 4. Optional but recommended: type your address next to **Send test** and click it. You get one copy marked **[TEST]**, with the pictures and attachments, to check in Gmail, Outlook or Apple Mail
@@ -647,6 +647,12 @@ If Mailjet isn't set up (the technical team adds its keys), everything goes thro
 Every email uses the same Dine At Night layout: logo at the top, your subject as the heading, your message, the button, a "Stay hungry. Stay out late." strip and the footer. You don't need to add any of that yourself.
 
 Each recipient gets a **personalised unsubscribe link** at the bottom of the email. The email also includes a `List-Unsubscribe` header so Gmail shows a one-click unsubscribe button.
+
+#### Unsubscribe links in every email
+
+Every email the site sends to a customer or vendor has an **Unsubscribe** link at the bottom: newsletters, vendor messages, copies, ticket emails, shop order updates, vendor application emails and the contact form receipt. On ticket, order and vendor emails it reads *"Don't want our newsletters or updates? Unsubscribe"*, with *"You'll still get emails about your tickets, orders and applications."* underneath.
+
+Unsubscribing only stops **newsletters and vendor messages** from the Email List. The person drops off the Email List (and Approved Vendors) tabs, and queued emails skip them. Tickets, order updates and vendor approval or decline emails still go to them. Emails that only go to the team (new contact message, new vendor application, new testimonial) have no unsubscribe link. If you click Unsubscribe in a test email, *your own* address comes off the list too.
 
 #### Links
 

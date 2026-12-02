@@ -8,6 +8,8 @@ import { getAllEvents, type DanEvent } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
 import { endOfLagosDay, liveHolds, tierSummary, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
 import { adminFetch } from "@/lib/adminSessionClient";
+import { toast } from "@/app/admin/_components/toastStore";
+import { useConfirm } from "@/app/_components/ConfirmDialog";
 
 const inputCls =
   "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
@@ -60,8 +62,6 @@ export default function AdminCouponsPage() {
   const [formError, setFormError] = useState("");
   const [open, setOpen] = useState<{ campaign: CouponCampaign; codes: CouponCodeDoc[] } | null>(null);
   const [openLoading, setOpenLoading] = useState(false);
-  const [actionError, setActionError] = useState("");
-  const [copied, setCopied] = useState(false);
   // "Assign to ticket types" on an open campaign: unused codes per type, as typed
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignCounts, setAssignCounts] = useState<Record<string, string>>({});
@@ -69,6 +69,7 @@ export default function AdminCouponsPage() {
   // "Edit" on an open campaign: name, percentage off, which ticket types it works for
   const [editForm, setEditForm] = useState<{ name: string; percentOff: string; tiers: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   const load = async () => {
     setLoading(true);
@@ -82,6 +83,7 @@ export default function AdminCouponsPage() {
     } catch (err) {
       console.error("[admin/coupons] load failed:", err);
       setLoadError("Couldn't load coupon campaigns. Please refresh the page.");
+      toast.error("Couldn't load coupon campaigns. Please refresh the page.");
     } finally {
       setLoading(false);
     }
@@ -92,7 +94,6 @@ export default function AdminCouponsPage() {
 
   const openCampaign = async (id: string) => {
     setOpenLoading(true);
-    setActionError("");
     try {
       const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(id)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
@@ -100,7 +101,7 @@ export default function AdminCouponsPage() {
       setOpen(data);
     } catch (err) {
       console.error("[admin/coupons] open failed:", err);
-      setActionError("Couldn't open that campaign. Please try again.");
+      toast.error("Couldn't open that campaign. Please try again.");
     } finally {
       setOpenLoading(false);
     }
@@ -142,7 +143,9 @@ export default function AdminCouponsPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setFormError(data.error ?? "Couldn't create the campaign. Please try again.");
+        // A rejected form (taken code, bad percentage) stays next to the form; anything else is a toast
+        if (res.status < 500 && data.error) setFormError(data.error);
+        else toast.error(data.error ?? "Couldn't create the campaign. Please try again.");
         return;
       }
       const c = data.campaign as CouponCampaign;
@@ -153,33 +156,40 @@ export default function AdminCouponsPage() {
       );
       setCreating(false);
       setForm(EMPTY);
+      toast.success("Campaign created", { description: `${c.name}: ${c.percentOff}% off.` });
       await load();
       if (c.id) openCampaign(c.id);
     } catch (err) {
       console.error("[admin/coupons] create failed:", err);
-      setFormError("Network error. Please check your connection and try again.");
+      toast.error("Network error. Please check your connection and try again.");
     } finally {
       setSaving(false);
     }
   };
 
   const removeCampaign = async (c: CouponCampaign) => {
-    if (!window.confirm(`Delete "${c.name}" and all ${c.codeCount} of its codes? Anyone holding a code won't be able to use it. This can't be undone.`)) return;
+    const ok = await confirm({
+      title: `Delete "${c.name}"?`,
+      message: `All ${c.codeCount} of its codes go with it. Anyone holding a code won't be able to use it. This can't be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     setDeleting(true);
-    setActionError("");
     try {
       const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setActionError(data.error ?? "Couldn't delete the campaign. Please try again.");
+        toast.error(data.error ?? "Couldn't delete the campaign. Please try again.");
         return;
       }
       await logAdminAction("DELETE_COUPON_CAMPAIGN", `Deleted coupon campaign "${c.name}" (${c.codeCount} codes)`, { type: "coupon", id: c.id, name: c.name });
+      toast.success("Campaign deleted", { description: c.name });
       setOpen(null);
       await load();
     } catch (err) {
       console.error("[admin/coupons] delete failed:", err);
-      setActionError("Network error. Please check your connection and try again.");
+      toast.error("Network error. Please check your connection and try again.");
     } finally {
       setDeleting(false);
     }
@@ -189,8 +199,9 @@ export default function AdminCouponsPage() {
     c: CouponCampaign,
     body: { active?: boolean; expiresAt?: number | null; name?: string; tiers?: string[]; percentOff?: number },
     logText: string,
+    /** The toast once it's saved, e.g. "Codes paused" */
+    done: string,
   ): Promise<boolean> => {
-    setActionError("");
     try {
       const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, {
         method: "PATCH",
@@ -199,16 +210,17 @@ export default function AdminCouponsPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setActionError(data.error ?? "Couldn't save the change. Please try again.");
+        toast.error(data.error ?? "Couldn't save the change. Please try again.");
         return false;
       }
       await logAdminAction("UPDATE_COUPON_CAMPAIGN", logText, { type: "coupon", id: c.id, name: c.name });
+      toast.success(done);
       await load();
       await openCampaign(c.id!);
       return true;
     } catch (err) {
       console.error("[admin/coupons] update failed:", err);
-      setActionError("Network error. Please check your connection and try again.");
+      toast.error("Network error. Please check your connection and try again.");
       return false;
     }
   };
@@ -226,13 +238,13 @@ export default function AdminCouponsPage() {
       c,
       { name: editForm.name.trim(), tiers: editForm.tiers, ...(percentOff !== c.percentOff ? { percentOff } : {}) },
       `Edited coupon campaign "${c.name}": ${changes.join("; ")}`,
+      "Campaign saved",
     );
     if (ok) setEditForm(null);
   };
 
   const saveAssignment = async (c: CouponCampaign) => {
     setAssigning(true);
-    setActionError("");
     const tierCounts = Object.fromEntries(Object.entries(assignCounts).map(([t, v]) => [t, Number(v) || 0]));
     try {
       const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, {
@@ -242,17 +254,18 @@ export default function AdminCouponsPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setActionError(data.error ?? "Couldn't save the ticket types. Please try again.");
+        toast.error(data.error ?? "Couldn't save the ticket types. Please try again.");
         return;
       }
       const summary = tierSummary({ tiers: c.tiers, tierCounts: data.tierCounts });
       await logAdminAction("UPDATE_COUPON_CAMPAIGN", `Shared out the codes of "${c.name}" between ticket types: ${summary}`, { type: "coupon", id: c.id, name: c.name });
       setAssignOpen(false);
+      toast.success("Ticket types saved", { description: summary });
       await load();
       await openCampaign(c.id!);
     } catch (err) {
       console.error("[admin/coupons] assign tiers failed:", err);
-      setActionError("Network error. Please check your connection and try again.");
+      toast.error("Network error. Please check your connection and try again.");
     } finally {
       setAssigning(false);
     }
@@ -271,16 +284,26 @@ export default function AdminCouponsPage() {
         "Used at": dateTimeLabel(r.at),
       }));
     });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Codes");
-    XLSX.writeFile(wb, `coupons-${c.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    try {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Codes");
+      XLSX.writeFile(wb, `coupons-${c.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      toast.success("Spreadsheet downloaded", { description: `${codes.length} code${codes.length === 1 ? "" : "s"}.` });
+    } catch (err) {
+      console.error("[admin/coupons] export failed:", err);
+      toast.error("Couldn't create the spreadsheet. Please try again.");
+    }
   };
 
-  const copyCodes = (codes: CouponCodeDoc[]) => {
-    navigator.clipboard.writeText(codes.map((c) => c.code).join("\n"));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyCodes = async (codes: CouponCodeDoc[]) => {
+    try {
+      await navigator.clipboard.writeText(codes.map((c) => c.code).join("\n"));
+      toast.success("Codes copied", { description: `${codes.length} code${codes.length === 1 ? "" : "s"} on your clipboard.` });
+    } catch (err) {
+      console.error("[admin/coupons] couldn't copy to the clipboard:", err);
+      toast.error("Couldn't copy the codes", { description: "Your browser blocked it. Try Export instead." });
+    }
   };
 
   // ── Campaign detail ──────────────────────────────────────────────────────
@@ -305,6 +328,7 @@ export default function AdminCouponsPage() {
     };
     return (
       <div className="max-w-4xl mx-auto space-y-6">
+        {dialog}
         <button onClick={() => setOpen(null)} className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500 hover:text-white">
           <ArrowLeft className="w-3.5 h-3.5" /> All campaigns
         </button>
@@ -337,14 +361,14 @@ export default function AdminCouponsPage() {
         <div className="flex gap-2 flex-wrap">
           <button onClick={() => copyCodes(codes)} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00]">
             <Copy className="w-3.5 h-3.5" />
-            {copied ? "Copied!" : "Copy codes"}
+            Copy codes
           </button>
           <button onClick={() => exportCodes(c, codes)} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00]">
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
           <button
-            onClick={() => patch(c, { active: !c.active }, `${c.active ? "Paused" : "Resumed"} coupon campaign "${c.name}"`)}
+            onClick={() => patch(c, { active: !c.active }, `${c.active ? "Paused" : "Resumed"} coupon campaign "${c.name}"`, c.active ? "Codes paused" : "Codes resumed")}
             className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00]"
           >
             {c.active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -358,12 +382,12 @@ export default function AdminCouponsPage() {
               defaultValue={c.expiresAt ? toDateInput(c.expiresAt) : ""}
               onChange={(e) => {
                 const ms = endOfLagosDay(e.target.value);
-                if (ms) patch(c, { expiresAt: ms }, `Set coupon campaign "${c.name}" to expire ${e.target.value}`);
+                if (ms) patch(c, { expiresAt: ms }, `Set coupon campaign "${c.name}" to expire ${e.target.value}`, "Expiry date saved");
               }}
               className="bg-transparent text-white text-xs focus:outline-none"
             />
             {c.expiresAt && (
-              <button onClick={() => patch(c, { expiresAt: null }, `Removed the expiry from coupon campaign "${c.name}"`)} className="text-gray-500 hover:text-white uppercase tracking-widest text-[10px] font-bold">
+              <button onClick={() => patch(c, { expiresAt: null }, `Removed the expiry from coupon campaign "${c.name}"`, "Expiry removed")} className="text-gray-500 hover:text-white uppercase tracking-widest text-[10px] font-bold">
                 No expiry
               </button>
             )}
@@ -386,8 +410,6 @@ export default function AdminCouponsPage() {
         {!untouchedCampaign && (
           <p className="text-gray-600 text-xs">Codes have been used, so this campaign can&apos;t be deleted or have its percentage changed. Pause it to stop the rest working.</p>
         )}
-        {actionError && <p className="text-[#FF3333] text-sm">{actionError}</p>}
-
         {/* Edit: name, percentage off (only while untouched), which ticket types it works for */}
         {editForm && (
           <div className="rounded-xl border border-[#FFFF00]/25 p-4 space-y-4">
@@ -595,8 +617,12 @@ export default function AdminCouponsPage() {
         </button>
       </div>
 
-      {loadError && <p className="text-[#FF3333] text-sm">{loadError}</p>}
-      {actionError && <p className="text-[#FF3333] text-sm">{actionError}</p>}
+      {loadError && (
+        <p className="text-[#FF3333] text-sm">
+          {loadError}{" "}
+          <button onClick={load} className="underline underline-offset-2 hover:text-white">Try again</button>
+        </p>
+      )}
 
       {loading ? (
         <div className="flex justify-center py-16">

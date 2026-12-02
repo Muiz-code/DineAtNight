@@ -10,6 +10,8 @@ export default async function UnsubscribePage({
 
   const isSuccess = status === "success";
   const isInvalid = status === "invalid";
+  // No status: opened directly (or the fallback link when an email couldn't make a personal one)
+  const isPlain = !status;
 
   return (
     <main className="min-h-screen bg-black flex items-center justify-center px-4">
@@ -50,7 +52,7 @@ export default async function UnsubscribePage({
             </p>
             <h1 className="text-2xl font-bold uppercase tracking-wide"
               style={{ color: isSuccess ? "#FFFF00" : "#888" }}>
-              {isSuccess ? "Unsubscribed" : isInvalid ? "Invalid Link" : "Something went wrong"}
+              {isSuccess ? "Unsubscribed" : isInvalid ? "Invalid Link" : isPlain ? "Unsubscribe" : "Something went wrong"}
             </h1>
           </div>
 
@@ -58,13 +60,20 @@ export default async function UnsubscribePage({
           <p className="text-gray-500 text-sm leading-relaxed">
             {isSuccess
               ? <>
-                  {email && <><span className="text-gray-300">{email}</span> has been </>}
-                  removed from our mailing list. You won&apos;t receive any further newsletters.
+                  {email ? <><span className="text-gray-300">{email}</span> is unsubscribed. </> : "You're unsubscribed. "}
+                  You won&apos;t get our newsletters or updates any more. You&apos;ll still get your tickets and order emails.
                 </>
               : isInvalid
-              ? "This unsubscribe link is invalid or has expired. If you meant to unsubscribe, contact us directly."
-              : "We couldn't process your unsubscribe request. Please try again or contact us."}
+              ? "This unsubscribe link isn't working. Use the link in a more recent email from us, or contact us and we'll take you off the list."
+              : isPlain
+              ? "To stop getting our newsletters and updates, use the Unsubscribe link at the bottom of any email from us, or contact us and we'll take you off the list. You'll still get your tickets and order emails."
+              : "We couldn't unsubscribe you just now. Please try the link again in a few minutes, or contact us and we'll take you off the list."}
           </p>
+          {!isSuccess && (
+            <Link href="/contact" className="inline-block text-xs underline text-gray-400 hover:text-gray-200">
+              Contact us
+            </Link>
+          )}
 
           {/* Signature */}
           {isSuccess && (

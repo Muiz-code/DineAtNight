@@ -7,7 +7,7 @@ import {
   sanitizeEmailHtml,
   styleEmailHtml,
 } from "@/lib/emailHtml";
-import { BROADCAST_THEME, prepareBroadcastBody, renderBroadcastEmail } from "@/lib/broadcastEmail";
+import { BROADCAST_THEME, broadcastHeaders, prepareBroadcastBody, renderBroadcastEmail } from "@/lib/broadcastEmail";
 import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
@@ -172,12 +172,28 @@ describe("renderBroadcastEmail", () => {
     expect(text).toContain("Unsubscribe: https://dineatnight.com/api/unsubscribe?email=a%40b.com&token=t");
   });
 
-  it("vendor sends have no unsubscribe link, and explain why they got it", () => {
-    const { html, text } = renderBroadcastEmail({ subject: "Setup", body: "Arrive by 4pm", unsubscribeUrl: null });
-    expect(html).not.toContain("Unsubscribe");
+  it("vendor sends explain why they got it and carry the unsubscribe link next to Terms", () => {
+    const url = "https://dineatnight.com/api/unsubscribe?email=v%40x.com&token=t";
+    const { html, text } = renderBroadcastEmail({ subject: "Setup", body: "Arrive by 4pm", unsubscribeUrl: url, audience: "vendors" });
     expect(html).toContain("approved Dine At Night vendor");
     expect(text).toContain("approved Dine At Night vendor");
     expect(html).toContain("Arrive by 4pm");
+    expect(html).toMatch(/href="https:\/\/dineatnight\.com\/api\/unsubscribe\?email=v%40x\.com&amp;token=t"[^>]*>Unsubscribe<\/a> &nbsp;&middot;&nbsp; <a href="[^"]*\/terms"/);
+    expect(text).toContain(`Unsubscribe: ${url}`);
+  });
+
+  it("newsletters don't carry the vendor note", () => {
+    const { html } = renderBroadcastEmail({ subject: "s", body: "b", unsubscribeUrl: "https://x.com/u" });
+    expect(html).not.toContain("approved Dine At Night vendor");
+    expect(html).toContain(">Unsubscribe</a>");
+  });
+
+  it("broadcastHeaders gives the one-click unsubscribe headers", () => {
+    expect(broadcastHeaders("https://x.com/u")).toEqual({
+      "List-Unsubscribe": "<https://x.com/u>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    });
+    expect(broadcastHeaders(null)).toBeUndefined();
   });
 
   it("only turns http(s) links into the button", () => {

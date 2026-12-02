@@ -11,6 +11,7 @@ import { CalendarCheck, X } from "lucide-react";
 import { setVendorEvents, type DanVendor } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
 import { NO_EVENT } from "@/lib/vendorExport";
+import { toast } from "./toastStore";
 import {
   eventFixGroups,
   fixOutcome,
@@ -42,7 +43,6 @@ export default function VendorEventFixModal({
     Object.fromEntries(groups.map((g) => [g.key, g.suggested])),
   );
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
 
   const sortedEvents = useMemo(() => [...events].sort((a, b) => b.dateMs - a.dateMs), [events]);
   const changes = useMemo(
@@ -56,7 +56,6 @@ export default function VendorEventFixModal({
 
   const save = async () => {
     setSaving(true);
-    setError("");
     try {
       await setVendorEvents(changes);
       const summary = groups
@@ -69,10 +68,11 @@ export default function VendorEventFixModal({
         })
         .join("; ");
       await logAdminAction("FIX_VENDOR_EVENTS", `Matched event names for ${changes.length} vendors: ${summary}`);
+      toast.success("Event names saved", { description: `${changes.length} vendor${changes.length !== 1 ? "s" : ""} updated.` });
       onSaved(changes);
     } catch (err) {
       console.error("[vendors] failed to save event names:", err);
-      setError("Couldn't save the event names. Check your connection and try again.");
+      toast.error("Couldn't save the event names. Check your connection and try again.");
       setSaving(false);
     }
   };
@@ -190,7 +190,7 @@ export default function VendorEventFixModal({
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-6 py-4 border-t border-white/8 flex-shrink-0">
           <p className="text-xs text-gray-500 flex-1">
-            {error ? <span className="text-[#FF3333]">{error}</span> : changes.length
+            {changes.length
               ? `${changes.length} vendor${changes.length !== 1 ? "s" : ""} will be updated. Their status, approval and visibility don't change.`
               : "No changes to save."}
           </p>

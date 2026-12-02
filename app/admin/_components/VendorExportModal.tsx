@@ -11,6 +11,7 @@ import { motion } from "framer-motion";
 import * as XLSX from "xlsx";
 import { Check, ChevronDown, Download, RotateCcw, X } from "lucide-react";
 import type { DanVendor } from "@/lib/firestore";
+import { toast } from "./toastStore";
 import {
   VENDOR_EXPORT_COLUMNS,
   DEFAULT_EXPORT_COLUMNS,
@@ -237,7 +238,14 @@ export default function VendorExportModal({
       splitByEvent ? "by-event" : null,
     ].filter(Boolean) as string[];
     const slug = ["dan-vendors", ...parts].join("-").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-+$/, "");
-    XLSX.writeFile(wb, `${slug}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    try {
+      XLSX.writeFile(wb, `${slug}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      const rows = sheets.reduce((n, s) => n + s.rows.length, 0);
+      toast.success("Spreadsheet downloaded", { description: `${rows} vendor row${rows === 1 ? "" : "s"}.` });
+    } catch (err) {
+      console.error("[VendorExportModal] export failed:", err);
+      toast.error("Couldn't create the spreadsheet. Please try again.");
+    }
   };
 
   const flip = (k: MenuKey) => setMenu((m) => (m === k ? null : k));

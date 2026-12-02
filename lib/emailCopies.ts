@@ -3,8 +3,8 @@
  *
  * Campaigns go out as one email per recipient, so a real CC would land in the
  * CC'd person's inbox once per recipient and show their address to everyone.
- * Instead, each address here gets ONE copy of the campaign, on its own, with
- * no unsubscribe link (they aren't on the list). Copies aren't added to the
+ * Instead, each address here gets ONE copy of the campaign, on its own (with
+ * their own unsubscribe link, like every email). Copies aren't added to the
  * campaign's recipients, so "Resend to new" never sends them again.
  */
 

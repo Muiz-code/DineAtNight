@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
 import { Plus, Pencil, Trash2, X, Package, Flame, ShoppingBag, Eye, EyeOff } from "lucide-react";
 import {
@@ -131,6 +132,10 @@ export default function AdminShopPage() {
         await logAdminAction("CREATE_PRODUCT", `Created product "${form.name}"`, { type: "product", name: form.name });
       }
       setShowModal(false);
+      toast.success(editTarget?.id ? "Product saved" : "Product added", { description: form.name });
+    } catch (err) {
+      console.error("[admin/shop] save failed:", err);
+      toast.error(editTarget?.id ? "Couldn't save the product. Please try again." : "Couldn't add the product. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -146,6 +151,10 @@ export default function AdminShopPage() {
       await archiveAndDeleteProduct(p, admin.email, admin.name);
       await logAdminAction("DELETE_PRODUCT", `Deleted product "${p.name}"`, { type: "product", id, name: p.name });
       setDeleteId(null);
+      toast.success("Product deleted", { description: `${p.name}. Its orders are kept.` });
+    } catch (err) {
+      console.error("[admin/shop] delete failed:", err);
+      toast.error("Couldn't delete the product. Please try again.");
     } finally {
       setDeleting(false);
     }
@@ -154,7 +163,14 @@ export default function AdminShopPage() {
   const handleToggleActive = async (p: DanProduct) => {
     if (!p.id) return;
     const nextActive = !(p.active ?? true);
-    await updateProduct(p.id, { active: nextActive });
+    try {
+      await updateProduct(p.id, { active: nextActive });
+    } catch (err) {
+      console.error("[admin/shop] show/hide failed:", err);
+      toast.error("Couldn't update the product. Please try again.");
+      return;
+    }
+    toast.success(nextActive ? "Product shown in the shop" : "Product hidden from the shop", { description: p.name });
     await logAdminAction("UPDATE_PRODUCT", `${nextActive ? "Activated" : "Deactivated"} product "${p.name}"`, { type: "product", id: p.id, name: p.name });
   };
 

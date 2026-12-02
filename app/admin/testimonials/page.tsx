@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import {
   getAllTestimonials,
   createTestimonial,
@@ -98,6 +99,9 @@ export default function AdminTestimonialsPage() {
     setLoading(true);
     try {
       setTestimonials(await getAllTestimonials());
+    } catch (err) {
+      console.error("[admin/testimonials] load failed:", err);
+      toast.error("Couldn't load testimonials", { description: "Refresh the page. If it keeps happening, contact the site developer." });
     } finally {
       setLoading(false);
     }
@@ -129,9 +133,11 @@ export default function AdminTestimonialsPage() {
       await logAdminAction("CREATE_TESTIMONIAL", `Created testimonial for "${addForm.name.trim()}"`, { type: "testimonial", name: addForm.name.trim() });
       setAddOpen(false);
       setAddForm(EMPTY_FORM);
+      toast.success("Testimonial posted", { description: addForm.name.trim() });
       await load();
-    } catch {
-      setAddError("Failed to post. Please try again.");
+    } catch (err) {
+      console.error("[admin/testimonials] post failed:", err);
+      toast.error("Failed to post. Please try again.");
     } finally {
       setAdding(false);
     }
@@ -176,6 +182,10 @@ export default function AdminTestimonialsPage() {
         )
       );
       setEditTarget(null);
+      toast.success("Testimonial saved", { description: editForm.name.trim() });
+    } catch (err) {
+      console.error("[admin/testimonials] save failed:", err);
+      toast.error("Couldn't save the testimonial. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -189,6 +199,10 @@ export default function AdminTestimonialsPage() {
       await logAdminAction("DELETE_TESTIMONIAL", `Deleted testimonial from "${deleteTarget.name}"`, { type: "testimonial", id: deleteTarget.id, name: deleteTarget.name });
       setTestimonials((prev) => prev.filter((x) => x.id !== deleteTarget.id));
       setDeleteTarget(null);
+      toast.success("Testimonial deleted", { description: deleteTarget.name });
+    } catch (err) {
+      console.error("[admin/testimonials] delete failed:", err);
+      toast.error("Couldn't delete the testimonial. Please try again.");
     } finally {
       setDeleting(false);
     }
@@ -203,6 +217,10 @@ export default function AdminTestimonialsPage() {
       setTestimonials((prev) =>
         prev.map((t) => (t.id === id ? { ...t, approved: true } : t))
       );
+      toast.success("Testimonial approved", { description: t?.name ? `${t.name}'s review is now on the site.` : undefined });
+    } catch (err) {
+      console.error("[admin/testimonials] approve failed:", err);
+      toast.error("Couldn't approve the testimonial. Please try again.");
     } finally {
       setApproving(null);
     }

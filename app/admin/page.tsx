@@ -12,6 +12,7 @@ import {
   Download, X, type LucideIcon,
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import { toast } from "@/app/admin/_components/toastStore";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -93,6 +94,7 @@ export default function AdminDashboard() {
       } catch (err) {
         console.error("Firestore load error:", err);
         setError("Refresh the page — if it keeps happening, contact the site developer.");
+        toast.error("Couldn't load the dashboard", { description: "Refresh the page. If it keeps happening, contact the site developer." });
       } finally {
         setLoading(false);
       }
@@ -300,6 +302,10 @@ export default function AdminDashboard() {
       const today = new Date().toISOString().split("T")[0];
       XLSX.writeFile(wb, `dan_analytics_${isBasic ? "basic" : "full"}_${today}.xlsx`);
       setExportPreview(false);
+      toast.success("Spreadsheet downloaded", { description: isBasic ? "Basic export." : "Full export." });
+    } catch (err) {
+      console.error("[admin/dashboard] export failed:", err);
+      toast.error("Couldn't create the spreadsheet. Please try again.");
     } finally {
       setExporting(false);
     }

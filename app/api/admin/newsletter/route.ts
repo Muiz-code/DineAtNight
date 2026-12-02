@@ -8,6 +8,7 @@ import { MAX_RECIPIENTS_WITH_ATTACHMENTS, parseAttachments } from "@/lib/emailAt
 import { resolveAttachments, type ResendAttachment } from "@/lib/broadcastAttachments";
 import { MAX_COPY_RECIPIENTS } from "@/lib/emailCopies";
 import { recordEmailSent, releaseNewsletterQuota, reserveNewsletterQuota, type QuotaReservation } from "@/lib/emailQuota";
+import { isMailjetConfigured, sendMailjet, type MailjetAttachment } from "@/lib/mailjet";
 
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL ?? "hello@dineatnight.com";
 const FROM = `Dine At Night <${FROM_EMAIL}>`;
@@ -34,7 +35,8 @@ const pause = () => new Promise((r) => setTimeout(r, SEND_GAP_MS));
  * no bodyHtml. `attachments` are storage paths the browser already uploaded.
  * `test: true` sends one "[TEST]" copy to the one address given.
  * `copy: true` sends the "Send a copy to" addresses one copy each (up to
- * MAX_COPY_RECIPIENTS), with no unsubscribe link or list headers.
+ * MAX_COPY_RECIPIENTS). Every email, copies and vendor sends included, carries
+ * the recipient's own unsubscribe link and the List-Unsubscribe headers.
  *
  * → { ok, sent, failed, recipients (the addresses that were sent to),
  *     bodyHtml, text, attachments } — the page saves these to Sent history,
@@ -62,8 +64,7 @@ export async function POST(req: NextRequest) {
     const { emails, subject, bodyHtml, body, linkUrl, linkLabel, audience } = payload;
     const isVendorSend = audience === "vendors";
     const isTest = payload.test === true;
-    // "Send a copy to" (lib/emailCopies.ts): one copy each, without an unsubscribe
-    // link, because these people aren't on the mailing list
+    // "Send a copy to" (lib/emailCopies.ts): one copy each, up to MAX_COPY_RECIPIENTS
     const isCopy = payload.copy === true;
 
     if (!Array.isArray(emails) || emails.length === 0)
@@ -121,10 +122,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Pre-generate per-recipient unsubscribe URLs (async HMAC) — newsletter sends only
+    // Pre-generate per-recipient unsubscribe URLs (async HMAC) — every send, vendors and copies too
     const emailData = await Promise.all(
       validEmails.map(async (to) => {
-        const unsubUrl = isVendorSend || isCopy ? null : await generateUnsubscribeUrl(to);
+        const unsubUrl = await generateUnsubscribeUrl(to);
         const { html, text } = renderBroadcastEmail({
           subject: sub,
           bodyHtml: content.html,
@@ -136,6 +137,41 @@ export async function POST(req: NextRequest) {
         return { to, html, text, headers: broadcastHeaders(unsubUrl) };
       })
     );
+
+    // "Send test" goes the way a real campaign does: Mailjet first, then Resend,
+    // and says which one sent it
+    if (isTest && isMailjetConfigured()) {
+      try {
+        const mjFiles: MailjetAttachment[] = [];
+        for (const f of files) {
+          const r = await fetch(f.path);
+          if (!r.ok) throw new Error(`attachment download ${r.status}`);
+          mjFiles.push({
+            ContentType: r.headers.get("content-type") || "application/octet-stream",
+            Filename: f.filename,
+            Base64Content: Buffer.from(await r.arrayBuffer()).toString("base64"),
+          });
+        }
+        const [{ to, html, text, headers }] = emailData;
+        const { results } = await sendMailjet([{ to, subject: sub, html, text, ...(headers ? { headers } : {}), customId: "test" }], mjFiles);
+        if (results[0]?.status === "sent") {
+          await recordEmailSent("mailjet", 1);
+          return NextResponse.json({
+            ok: true,
+            sent: 1,
+            failed: 0,
+            recipients: [to],
+            provider: "mailjet",
+            bodyHtml: content.html,
+            text: content.text,
+            attachments: parsed.attachments,
+          });
+        }
+        console.error("[newsletter] test via Mailjet didn't go, trying Resend:", results[0]);
+      } catch (err) {
+        console.error("[newsletter] test via Mailjet failed, trying Resend:", err);
+      }
+    }
 
     const delivered: string[] = [];
     let failed = 0;
@@ -198,6 +234,7 @@ export async function POST(req: NextRequest) {
       sent: delivered.length,
       failed,
       recipients: delivered,
+      provider: "resend",
       bodyHtml: content.html,
       text: content.text,
       attachments: parsed.attachments,

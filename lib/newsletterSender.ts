@@ -583,8 +583,8 @@ class CampaignRun {
     const { doc, id } = this;
     return Promise.all(
       items.map(async (it) => {
-        // Copies and vendor sends carry no unsubscribe link (copies aren't on the list)
-        const unsub = it.chunk >= 0 && doc.audience === "subscribers" ? await generateUnsubscribeUrl(it.email) : null;
+        // Everyone gets their own unsubscribe link: the list, vendors and copies
+        const unsub = await generateUnsubscribeUrl(it.email);
         const { html, text } = renderBroadcastEmail({
           subject: doc.subject,
           bodyHtml: doc.bodyHtml,

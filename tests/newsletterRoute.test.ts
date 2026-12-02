@@ -92,11 +92,13 @@ describe("POST /api/admin/newsletter", () => {
     expect(msg.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
   });
 
-  it("vendor sends with attachments keep no unsubscribe headers", async () => {
+  it("vendor sends keep the vendor note and also carry the unsubscribe link and headers", async () => {
     await send(request({ ...base, emails: ["v@x.com"], audience: "vendors", attachments: [PDF] }));
     const msg = resendApi.send.mock.calls[0][0];
-    expect(msg.headers).toBeUndefined();
+    expect(msg.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
     expect(msg.html).toContain("approved Dine At Night vendor");
+    expect(msg.html).toContain(">Unsubscribe</a>");
+    expect(msg.text).toContain("Unsubscribe: ");
   });
 
   it("refuses an attachment outside the attachments folder without looking it up", async () => {
@@ -219,19 +221,15 @@ describe("POST /api/admin/newsletter/preview", () => {
 });
 
 describe("Send a copy to", () => {
-  it("copies go out one each, without the unsubscribe link or list headers", async () => {
+  it("copies go out one each, with their own unsubscribe link and list headers", async () => {
     const res = await send(request({ ...base, emails: ["sponsor@brand.com"], copy: true }));
     const data = await res.json();
     expect(data).toMatchObject({ ok: true, sent: 1, recipients: ["sponsor@brand.com"] });
     const [messages] = resendApi.batchSend.mock.calls[0];
     expect(messages).toHaveLength(1);
-    expect(messages[0].headers).toBeUndefined();
-    expect(messages[0].html).not.toContain("/unsubscribe");
+    expect(messages[0].headers["List-Unsubscribe"]).toContain("/unsubscribe");
+    expect(messages[0].html).toContain("/unsubscribe");
     expect(messages[0].html).not.toContain("approved Dine At Night vendor");
-    // …whereas the same email to the list carries it
-    await send(request(base));
-    const [listMessages] = resendApi.batchSend.mock.calls[1];
-    expect(listMessages[0].html).toContain("/unsubscribe");
   });
 
   it("refuses more copies than the limit", async () => {

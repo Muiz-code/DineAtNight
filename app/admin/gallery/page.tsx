@@ -19,6 +19,7 @@ import { makeVariants, type GalleryVariants } from "@/lib/galleryImages";
 import { storage } from "@/lib/firebase";
 import { getCache, setCache, clearCache } from "@/lib/cache";
 import { logAdminAction } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import MediaUpload from "@/app/_components/MediaUpload";
 import {
   getAllEvents,
@@ -83,6 +84,7 @@ export default function AdminGalleryPage() {
   const [items, setItems] = useState<DanGalleryItem[]>([]);
   const [events, setEvents] = useState<DanEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [tab, setTab] = useState<TabId>("all");
   const [visibleCount, setVisibleCount] = useState(25);
 
@@ -129,6 +131,14 @@ export default function AdminGalleryPage() {
       ]);
       if (evRes.status === "fulfilled") setEvents(evRes.value);
       if (itemRes.status === "fulfilled") setItems(itemRes.value);
+      setLoadError(itemRes.status === "rejected");
+      if (itemRes.status === "rejected") {
+        console.error("[gallery] failed to load gallery items:", itemRes.reason);
+        toast.error("Couldn't load the gallery", { description: "Refresh the page. If it keeps happening, contact the site developer." });
+      } else if (evRes.status === "rejected") {
+        console.error("[gallery] failed to load events:", evRes.reason);
+        toast.error("Couldn't load the events list", { description: "Refresh the page before adding media." });
+      }
     } finally {
       setLoading(false);
     }
@@ -178,8 +188,10 @@ export default function AdminGalleryPage() {
         const pct = Math.round((snap.bytesTransferred / snap.totalBytes) * 100);
         patchFile(id, { progress: pct });
       },
-      () => {
+      (err) => {
+        console.error("[gallery] upload failed:", err);
         patchFile(id, { status: "error" });
+        toast.error("Some files couldn't be uploaded", { description: "They're marked in the list. Remove them or add them again." });
         activeRef.current--;
         drainQueue();
       },
@@ -300,7 +312,11 @@ export default function AdminGalleryPage() {
       );
       clearCache(CACHE_KEY);
       setShowModal(false);
+      toast.success("Saved to the gallery", { description: `${all.length} item${all.length !== 1 ? "s" : ""} added to ${ev?.title ?? "the event"}.` });
       await load(true);
+    } catch (err) {
+      console.error("[gallery] save failed:", err);
+      toast.error("Couldn't save to the gallery. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -319,7 +335,11 @@ export default function AdminGalleryPage() {
       );
       clearCache(CACHE_KEY);
       setDeleteId(null);
+      toast.success("Deleted from the gallery");
       await load(true);
+    } catch (err) {
+      console.error("[gallery] delete failed:", err);
+      toast.error("Couldn't delete this item. Please try again.");
     } finally {
       setDeleting(false);
     }
@@ -343,6 +363,7 @@ export default function AdminGalleryPage() {
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
     setBulkDeleting(true);
+    const count = selectedIds.size;
     try {
       await Promise.all(
         Array.from(selectedIds).map((id) => deleteGalleryItem(id)),
@@ -354,6 +375,12 @@ export default function AdminGalleryPage() {
       );
       clearCache(CACHE_KEY);
       exitSelectMode();
+      toast.success(`${count} item${count !== 1 ? "s" : ""} deleted`);
+      await load(true);
+    } catch (err) {
+      console.error("[gallery] bulk delete failed:", err);
+      clearCache(CACHE_KEY);
+      toast.error("Couldn't delete all of them. Please try again.");
       await load(true);
     } finally {
       setBulkDeleting(false);
@@ -514,9 +541,18 @@ export default function AdminGalleryPage() {
             className="w-10 h-10 mb-3"
             style={{ color: "rgba(255,255,255,0.15)" }}
           />
-          <p className="text-gray-600 text-sm">
-            No media yet — add the first one
-          </p>
+          {loadError ? (
+            <>
+              <p className="text-gray-600 text-sm">The gallery couldn&apos;t be loaded.</p>
+              <button onClick={() => load(true)} className="mt-3 px-4 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className="text-gray-600 text-sm">
+              No media yet — add the first one
+            </p>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">

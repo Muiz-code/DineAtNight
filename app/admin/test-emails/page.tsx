@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Mail, Send, X } from "lucide-react";
+import { Send } from "lucide-react";
 import { getAuthClient } from "@/lib/firebase";
 import {
   TEST_EMAIL_TEMPLATES,
   type TestEmailTemplate,
 } from "@/lib/testEmailTemplates";
+import { toast } from "../_components/toastStore";
 
 const inputCls =
   "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
@@ -19,8 +20,6 @@ export default function AdminTestEmailsPage() {
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<TestEmailTemplate[]>(["vendor-approved"]);
   const [sending, setSending] = useState(false);
-  const [results, setResults] = useState<Result[] | null>(null);
-  const [error, setError] = useState("");
   // Group ticket sample: where each guest's ticket goes (blank = the "Send to" address)
   const [guestEmails, setGuestEmails] = useState(["", ""]);
 
@@ -39,8 +38,6 @@ export default function AdminTestEmailsPage() {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     setSending(true);
-    setError("");
-    setResults(null);
     try {
       const res = await fetch("/api/admin/test-email", {
         method: "POST",
@@ -49,11 +46,11 @@ export default function AdminTestEmailsPage() {
       });
       // A crashed server replies with an HTML error page, not JSON — say so instead of "network error"
       const data = await res.json().catch(() => null);
-      if (!data) setError("Something went wrong sending the test emails. Please try again.");
-      else if (!res.ok) setError(data.error ?? "Failed to send.");
-      else setResults(data.results);
+      if (!data) toast.error("Something went wrong sending the test emails. Please try again.");
+      else if (!res.ok) toast.error(data.error ?? "Failed to send.");
+      else showResults(data.results ?? []);
     } catch {
-      setError("Network error — please try again.");
+      toast.error("Network error — please try again.");
     } finally {
       setSending(false);
     }
@@ -61,6 +58,23 @@ export default function AdminTestEmailsPage() {
 
   const labelFor = (key: TestEmailTemplate) =>
     TEST_EMAIL_TEMPLATES.find((t) => t.key === key)?.label ?? key;
+
+  const showResults = (results: Result[]) => {
+    const failed = results.filter((r) => !r.ok);
+    const sent = results.length - failed.length;
+    if (failed.length === 0) {
+      toast.success(sent === 1 ? "Email sent" : `${sent} emails sent`, {
+        description: `To ${to}. Not in your inbox after a minute? Check spam / promotions.`,
+      });
+    } else {
+      toast.error(
+        failed.length === results.length
+          ? `Couldn't send ${failed.length === 1 ? "the email" : "the emails"}`
+          : `${failed.length} of ${results.length} emails couldn't send`,
+        { description: `${failed.map((r) => labelFor(r.template)).join(", ")}. Try again in a minute.` },
+      );
+    }
+  };
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -191,33 +205,8 @@ export default function AdminTestEmailsPage() {
               ? "Sending…"
               : `Send ${selected.length} test email${selected.length === 1 ? "" : "s"}`}
           </button>
-          {error && <p className="text-[#FF3333] text-sm">{error}</p>}
         </div>
       </form>
-
-      {results && (
-        <div className="px-5 py-4 rounded-xl border border-white/8 bg-white/[0.02] space-y-2">
-          <p className="flex items-center gap-2 text-[10px] text-gray-500 uppercase tracking-widest">
-            <Mail className="w-3 h-3" /> Results — sent to {to}
-          </p>
-          {results.map((r) => (
-            <p key={r.template} className="flex items-center gap-2 text-sm">
-              {r.ok ? (
-                <Check className="w-4 h-4 text-[#00FF41]" />
-              ) : (
-                <X className="w-4 h-4 text-[#FF3333]" />
-              )}
-              <span className={r.ok ? "text-gray-300" : "text-[#FF3333]"}>
-                {labelFor(r.template)}
-                {r.ok ? "" : " — couldn't send. Try again in a minute."}
-              </span>
-            </p>
-          ))}
-          <p className="text-gray-600 text-xs pt-1">
-            Not in your inbox after a minute? Check spam / promotions.
-          </p>
-        </div>
-      )}
     </div>
   );
 }

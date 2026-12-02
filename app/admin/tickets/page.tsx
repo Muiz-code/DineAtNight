@@ -5,8 +5,9 @@ import { collection, getDocs, onSnapshot, query, where } from "firebase/firestor
 import { db } from "@/lib/firebase";
 import type { DanEvent, DanTicket } from "@/lib/firestore";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail, Check } from "lucide-react";
+import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import { ticketAvailability, ticketKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
 import TicketOrders from "../_components/TicketOrders";
 import * as XLSX from "xlsx";
@@ -64,6 +65,7 @@ export default function AdminTicketsPage() {
       } catch (err) {
         console.error(err);
         setError("Couldn't load events. Refresh the page — if it keeps happening, contact the site developer.");
+        toast.error("Couldn't load events", { description: "Refresh the page. If it keeps happening, contact the site developer." });
       } finally {
         setLoadingEvents(false);
       }
@@ -81,7 +83,7 @@ export default function AdminTicketsPage() {
       setAllTickets(rows);
       setTickets(rows.filter(t => t.status === "paid" || t.status === "confirmed"));
       setLoadingTickets(false);
-    }, err => { console.error(err); setError("Could not load tickets."); setLoadingTickets(false); });
+    }, err => { console.error(err); setError("Could not load tickets."); toast.error("Could not load tickets.", { description: "Refresh the page to try again." }); setLoadingTickets(false); });
   }, [selectedEvent]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 10000); return () => clearInterval(timer); }, []);
 
@@ -156,7 +158,13 @@ export default function AdminTicketsPage() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Tickets");
     const safeName = (activeEvent?.title ?? "event").replace(/[^a-z0-9]/gi, "_").toLowerCase();
-    XLSX.writeFile(wb, `${safeName}_tickets_${suffix}.xlsx`);
+    try {
+      XLSX.writeFile(wb, `${safeName}_tickets_${suffix}.xlsx`);
+      toast.success("Spreadsheet downloaded", { description: `${data.length} ticket${data.length === 1 ? "" : "s"}.` });
+    } catch (err) {
+      console.error("[tickets] export failed:", err);
+      toast.error("Couldn't create the spreadsheet. Please try again.");
+    }
   };
 
   return (
@@ -678,34 +686,38 @@ export default function AdminTicketsPage() {
 function ResendTicketDialog({ ticket, onClose }: { ticket: DanTicket; onClose: () => void }) {
   const [useOther, setUseOther] = useState(false);
   const [email, setEmail] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
-  const [error, setError] = useState("");
-  const [sentTo, setSentTo] = useState("");
+  const [state, setState] = useState<"idle" | "sending">("idle");
+  // The typed address was rejected: shown under the field
+  const [emailError, setEmailError] = useState("");
 
   const send = async () => {
     setState("sending");
-    setError("");
+    setEmailError("");
     try {
       const res = await fetch("/api/admin/tickets/resend", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reference: ticket.reference, ...(useOther ? { email } : {}) }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Could not resend.");
+      // A crashed route replies with an HTML page, not JSON
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        if (!data) console.error("[tickets] resend returned no JSON, status", res.status);
+        const message = data?.error ?? "Could not resend. Please try again.";
+        if (useOther && res.status === 400) setEmailError(message);
+        else toast.error("Ticket email not sent", { description: message });
         setState("idle");
         return;
       }
-      setSentTo(data.sentTo);
-      setState("sent");
+      toast.success("Ticket email sent", { description: `Sent to ${data.sentTo}. Ask them to check spam if it doesn't arrive.` });
+      onClose();
       await logAdminAction(
         "RESEND_TICKET_EMAIL",
         `Resent ticket ${ticket.reference} for "${ticket.name}" to ${data.sentTo}`,
         { type: "ticket", id: ticket.reference, name: ticket.name },
       );
     } catch {
-      setError("Network error — please try again.");
+      toast.error("Network error — please try again.");
       setState("idle");
     }
   };
@@ -738,64 +750,48 @@ function ResendTicketDialog({ ticket, onClose }: { ticket: DanTicket; onClose: (
           </button>
         </div>
 
-        {state === "sent" ? (
-          <>
-            <p className="flex items-start gap-2 text-sm text-[#00FF41]">
-              <Check className="w-4 h-4 mt-0.5 flex-shrink-0" /> Sent to {sentTo}. Ask them to check spam if it doesn&apos;t arrive.
-            </p>
+          <p className="text-gray-400 text-sm leading-relaxed">
+            Sends the same ticket and QR code again — no new ticket is created.
+            {ticket.parentReference ? " This is a guest ticket, so it goes out as their guest copy." : ""}
+          </p>
+          <div className="space-y-2 text-sm">
+            <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
+              <input type="radio" checked={!useOther} onChange={() => setUseOther(false)} className="accent-[#FFFF00]" />
+              <span className="truncate">To {ticket.email}</span>
+            </label>
+            <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
+              <input type="radio" checked={useOther} onChange={() => setUseOther(true)} className="accent-[#FFFF00]" />
+              To a different email
+            </label>
+            {useOther && (
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => { setEmail(e.target.value); setEmailError(""); }}
+                placeholder="correct@example.com"
+                autoFocus
+                className="w-full px-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] placeholder:text-gray-700"
+              />
+            )}
+          </div>
+          {emailError && <p className="text-[#FF3333] text-xs">{emailError}</p>}
+          <div className="flex gap-3">
             <button
               onClick={onClose}
-              className="w-full py-2.5 rounded-full text-xs font-bold uppercase tracking-widest bg-[#00FF41] text-black"
+              disabled={state === "sending"}
+              className="flex-1 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest border border-white/12 text-gray-400 hover:text-white"
             >
-              Done
+              Cancel
             </button>
-          </>
-        ) : (
-          <>
-            <p className="text-gray-400 text-sm leading-relaxed">
-              Sends the same ticket and QR code again — no new ticket is created.
-              {ticket.parentReference ? " This is a guest ticket, so it goes out as their guest copy." : ""}
-            </p>
-            <div className="space-y-2 text-sm">
-              <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                <input type="radio" checked={!useOther} onChange={() => setUseOther(false)} className="accent-[#FFFF00]" />
-                <span className="truncate">To {ticket.email}</span>
-              </label>
-              <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                <input type="radio" checked={useOther} onChange={() => setUseOther(true)} className="accent-[#FFFF00]" />
-                To a different email
-              </label>
-              {useOther && (
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="correct@example.com"
-                  autoFocus
-                  className="w-full px-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] placeholder:text-gray-700"
-                />
-              )}
-            </div>
-            {error && <p className="text-[#FF3333] text-xs">{error}</p>}
-            <div className="flex gap-3">
-              <button
-                onClick={onClose}
-                disabled={state === "sending"}
-                className="flex-1 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest border border-white/12 text-gray-400 hover:text-white"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={send}
-                disabled={state === "sending" || (useOther && !email.trim())}
-                className="flex-1 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest bg-[#FFFF00] text-black disabled:opacity-40 flex items-center justify-center gap-2"
-              >
-                {state === "sending" && <span className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />}
-                Send
-              </button>
-            </div>
-          </>
-        )}
+            <button
+              onClick={send}
+              disabled={state === "sending" || (useOther && !email.trim())}
+              className="flex-1 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest bg-[#FFFF00] text-black disabled:opacity-40 flex items-center justify-center gap-2"
+            >
+              {state === "sending" && <span className="w-3.5 h-3.5 border-2 border-black border-t-transparent rounded-full animate-spin" />}
+              Send
+            </button>
+          </div>
       </motion.div>
     </motion.div>
   );

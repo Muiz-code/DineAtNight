@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import {
   collection, getDocs, orderBy, query, where,
-  doc, deleteDoc, writeBatch, setDoc, serverTimestamp, Timestamp,
+  doc, deleteDoc, setDoc, serverTimestamp, Timestamp,
   type DocumentData,
 } from "firebase/firestore";
 import { db, getAuthClient } from "@/lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Copy, Download, Mail, Ticket, Trash2, Send,
-  X, Link2, ChevronDown, ChevronUp, RotateCcw, Clock, Store, Paperclip, Eye, FileText,
+  X, Link2, ChevronDown, ChevronUp, RotateCcw, Clock, Store, Paperclip, Eye, FileText, Search,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import RichTextEditor from "@/app/admin/_components/RichTextEditor";
@@ -21,6 +21,8 @@ import { formatBytes, type EmailAttachment } from "@/lib/emailAttachments";
 import { MAX_COPY_RECIPIENTS, copyListProblem, parseCopyList } from "@/lib/emailCopies";
 import { attachmentDownloadUrl, uploadEmailImage } from "@/lib/emailUploads";
 import { estimateQueue, isActiveStatus, readProgress, type CampaignStatus } from "@/lib/newsletterQueue";
+import { toast } from "@/app/admin/_components/toastStore";
+import { matchesSearch, normalizeSearch } from "@/lib/emailListSearch";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface SubscriberRow { id: string; email: string; subscribedAt?: string; source: "newsletter" }
@@ -159,6 +161,14 @@ const SITE_LINKS = [
   { label: "Custom URL…", path: "__custom__" },
 ];
 
+/** Toast heading after a Sent tab action on a queued campaign */
+const CAMPAIGN_DONE: Record<CampaignAction, string> = {
+  pause: "Sending paused",
+  resume: "Sending resumed",
+  cancel: "Remaining emails cancelled",
+  "send-now": "Sending more now",
+};
+
 const inputCls = "w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL ?? "https://dineatnight.com").replace(/\/$/, "");
 
@@ -169,14 +179,15 @@ export default function SubscribersPage() {
   const [sent, setSent]            = useState<SentNewsletter[]>([]);
   const [suppressed, setSuppressed]   = useState<Set<string>>(new Set());
   const [loading, setLoading]         = useState(true);
+  const [loadError, setLoadError]     = useState(false);
   const [tab, setTab]                 = useState<Tab>("all");
-  const [copied, setCopied]           = useState(false);
 
   // delete
   const [deleting, setDeleting]         = useState<string | null>(null);
   const [deletingSent, setDeletingSent] = useState<string | null>(null);
-  const [clearConfirm, setClearConfirm] = useState(false);
-  const [clearing, setClearing]         = useState(false);
+
+  // search (current tab's list, Copy and Export only)
+  const [search, setSearch] = useState("");
 
   // compose
   const [compose, setCompose]     = useState(false);
@@ -189,29 +200,27 @@ export default function SubscribersPage() {
   const [linkChoice, setLinkChoice] = useState(""); // path or "__custom__" or ""
   const [customUrl, setCustomUrl] = useState("");
   const [sending, setSending]     = useState(false);
-  const [sendResult, setSendResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [copyText, setCopyText]     = useState(""); // "Send a copy to" (lib/emailCopies.ts)
 
   // test send (one "[TEST]" copy) and preview
   const [testTo, setTestTo]         = useState("");
   const [testing, setTesting]       = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testError, setTestError]   = useState(""); // the test address needs fixing (inline)
   const [preview, setPreview]       = useState<{ email: BroadcastPreviewInput; attachments: EmailAttachment[] } | null>(null);
 
   // resend
   const [resendItem, setResendItem] = useState<SentNewsletter | null>(null);
   const [resending, setResending]   = useState(false);
-  const [resendResult, setResendResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  /** Why this can't be resent (stays in the modal); action results are toasts */
+  const [resendNotice, setResendNotice] = useState("");
 
   // sent history expand
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [attachmentError, setAttachmentError] = useState("");
 
   // queued campaigns (lib/newsletterQueue.ts): today's allowance and Sent tab actions
   const [quota, setQuota]                 = useState<{ leftToday: number; perDay: number } | null>(null);
   const [now, setNow]                     = useState(0); // when the Sent list was loaded (ms)
   const [campaignBusy, setCampaignBusy]   = useState<string | null>(null);
-  const [campaignMsg, setCampaignMsg]     = useState<{ id: string; ok: boolean; msg: string } | null>(null);
 
   useEffect(() => { fetchData(); }, []);
 
@@ -246,6 +255,7 @@ export default function SubscribersPage() {
 
   const fetchData = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [subSnap, ticketSnap, sentList, suppressedSnap, vendorSnap] = await Promise.all([
         getDocs(query(collection(db, "subscribers"), orderBy("subscribedAt", "desc"))).catch(() => null),
@@ -298,6 +308,10 @@ export default function SubscribersPage() {
       setVendors(vendorList);
       setSent(sentList ?? []);
       setNow(Date.now());
+    } catch (err) {
+      console.error("[subscribers] failed to load the email list:", err);
+      setLoadError(true);
+      toast.error("Couldn't load the email list", { description: "Refresh the page. If it keeps happening, contact the site developer." });
     } finally {
       setLoading(false);
     }
@@ -305,14 +319,20 @@ export default function SubscribersPage() {
   };
 
   // ── Derived ───────────────────────────────────────────────────────────────
-  const emailRows = rows.filter((r) => {
+  const tabRows = rows.filter((r) => {
     if (tab === "newsletter") return r.source === "newsletter";
     if (tab === "tickets")    return r.source === "ticket";
     return true; // "all"
   });
   const isVendorTab     = tab === "vendors";
   const vendorEmails    = vendors.map((v) => v.email);
-  const uniqueEmails    = isVendorTab ? vendorEmails : Array.from(new Set(emailRows.map((r) => r.email)));
+  /** Everyone on the tab: who a newsletter goes to. The search never changes this. */
+  const audienceEmails  = isVendorTab ? vendorEmails : Array.from(new Set(tabRows.map((r) => r.email)));
+  // The search (lib/emailListSearch.ts) filters what's listed, copied and exported
+  const searching       = normalizeSearch(search) !== "";
+  const emailRows       = tabRows.filter((r) => matchesSearch(search, [r.email, r.source === "ticket" ? r.name : ""]));
+  const vendorRows      = vendors.filter((v) => matchesSearch(search, [v.email, v.brandName, v.ownerName]));
+  const uniqueEmails    = isVendorTab ? vendorRows.map((v) => v.email) : Array.from(new Set(emailRows.map((r) => r.email)));
   const newsletterRows  = rows.filter((r): r is SubscriberRow => r.source === "newsletter");
   const newsletterCount = newsletterRows.length;
   const ticketCount     = new Set(rows.filter((r) => r.source === "ticket").map((r) => r.email)).size;
@@ -349,26 +369,45 @@ export default function SubscribersPage() {
   const resolvedLabel = linkChoice === "__custom__" ? "Visit" : SITE_LINKS.find((l) => l.path === linkChoice)?.label ?? "";
 
   // ── Handlers ──────────────────────────────────────────────────────────────
-  const handleCopy = () => {
-    navigator.clipboard.writeText(uniqueEmails.join(", "));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    if (uniqueEmails.length === 0) {
+      toast.info(searching ? "No one matches the search, so there's nothing to copy." : "There are no emails to copy yet.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(uniqueEmails.join(", "));
+      toast.success("Emails copied", { description: `${uniqueEmails.length} address${uniqueEmails.length === 1 ? "" : "es"} on your clipboard.` });
+    } catch (err) {
+      console.error("[subscribers] couldn't copy to the clipboard:", err);
+      toast.error("Couldn't copy the emails", { description: "Your browser blocked it. Try Export instead." });
+    }
   };
 
   const handleExport = () => {
-    if (isVendorTab) {
-      const data = vendors.map((v) => ({ Email: v.email, Brand: v.brandName, Owner: v.ownerName, Phone: v.phone }));
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Vendors");
-      XLSX.writeFile(wb, `dan-emails-vendors-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    const count = isVendorTab ? vendorRows.length : emailRows.length;
+    if (count === 0) {
+      toast.info(searching ? "No one matches the search, so there's nothing to export." : "There are no emails to export yet.");
       return;
     }
-    const data = emailRows.map((r) => ({ Email: r.email, Source: r.source === "newsletter" ? "Newsletter" : "Ticket Buyer", Name: r.source === "ticket" ? r.name : "", Event: r.source === "ticket" ? r.eventTitle : "", "Subscribed At": r.source === "newsletter" ? r.subscribedAt : "" }));
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Emails");
-    XLSX.writeFile(wb, `dan-emails-${tab}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    try {
+      if (isVendorTab) {
+        const data = vendorRows.map((v) => ({ Email: v.email, Brand: v.brandName, Owner: v.ownerName, Phone: v.phone }));
+        const ws = XLSX.utils.json_to_sheet(data);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Vendors");
+        XLSX.writeFile(wb, `dan-emails-vendors-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      } else {
+        const data = emailRows.map((r) => ({ Email: r.email, Source: r.source === "newsletter" ? "Newsletter" : "Ticket Buyer", Name: r.source === "ticket" ? r.name : "", Event: r.source === "ticket" ? r.eventTitle : "", "Subscribed At": r.source === "newsletter" ? r.subscribedAt : "" }));
+        const ws = XLSX.utils.json_to_sheet(data);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Emails");
+        XLSX.writeFile(wb, `dan-emails-${tab}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      }
+      toast.success("Spreadsheet downloaded", { description: `${count} row${count === 1 ? "" : "s"}${searching ? " matching the search" : ""}.` });
+    } catch (err) {
+      console.error("[subscribers] export failed:", err);
+      toast.error("Couldn't create the spreadsheet. Please try again.");
+    }
   };
 
   const handleDelete = async (row: SubscriberRow) => {
@@ -376,6 +415,10 @@ export default function SubscribersPage() {
     try {
       await deleteDoc(doc(db, "subscribers", row.id));
       setRows((prev) => prev.filter((r) => !(r.source === "newsletter" && (r as SubscriberRow).id === row.id)));
+      toast.success("Subscriber deleted", { description: row.email });
+    } catch (err) {
+      console.error("[subscribers] couldn't delete subscriber:", err);
+      toast.error("Couldn't delete this subscriber. Please try again.");
     } finally { setDeleting(null); }
   };
 
@@ -385,19 +428,13 @@ export default function SubscribersPage() {
       await setDoc(doc(db, "suppressed_emails", email.toLowerCase()), { suppressedAt: serverTimestamp() });
       setSuppressed((prev) => new Set([...prev, email.toLowerCase()]));
       setRows((prev) => prev.filter((r) => r.email.toLowerCase() !== email.toLowerCase()));
+      toast.success("Removed from the email list", { description: email });
+    } catch (err) {
+      console.error("[subscribers] couldn't remove email:", err);
+      toast.error("Couldn't remove this email. Please try again.");
     } finally { setDeleting(null); }
   };
 
-  const handleClearAll = async () => {
-    setClearing(true);
-    try {
-      const batch = writeBatch(db);
-      newsletterRows.forEach((r) => batch.delete(doc(db, "subscribers", r.id)));
-      await batch.commit();
-      setRows((prev) => prev.filter((r) => r.source !== "newsletter"));
-      setClearConfirm(false);
-    } finally { setClearing(false); }
-  };
 
   const handleDeleteSent = async (item: SentNewsletter) => {
     setDeletingSent(item.id);
@@ -406,7 +443,7 @@ export default function SubscribersPage() {
         // Queued campaigns (and their recipient lists) are deleted by the server
         const data = await callApi(`/api/admin/newsletter/campaigns/${item.id}`, "DELETE");
         if (!data.ok) {
-          setCampaignMsg({ id: item.id, ok: false, msg: data.error ?? "This email couldn't be deleted." });
+          toast.error(data.error ?? "This email couldn't be deleted.");
           return;
         }
       } else {
@@ -414,15 +451,16 @@ export default function SubscribersPage() {
       }
       setSent((prev) => prev.filter((n) => n.id !== item.id));
       if (expanded === item.id) setExpanded(null);
+      toast.success("Sent email deleted", { description: item.subject });
     } catch (err) {
       console.error("[subscribers] couldn't delete sent newsletter:", err);
-      setCampaignMsg({ id: item.id, ok: false, msg: "This email couldn't be deleted. Please try again." });
+      toast.error("This email couldn't be deleted. Please try again.");
     } finally { setDeletingSent(null); }
   };
 
   const hasBody     = bodyHtml !== "";
   const uploadsBusy = imageUploading || attachUploading;
-  const copyList    = parseCopyList(copyText, uniqueEmails);
+  const copyList    = parseCopyList(copyText, audienceEmails);
   const copyProblem = copyListProblem(copyList);
   const canSend     = !!subject.trim() && hasBody && !uploadsBusy && !copyProblem;
 
@@ -452,24 +490,27 @@ export default function SubscribersPage() {
    */
   const handleSend = async () => {
     if (!canSend) return;
-    if (uniqueEmails.length === 0) {
-      setSendResult({ ok: false, msg: isVendorTab ? "There are no approved vendors to email yet." : "There's no one to send to yet." });
+    if (audienceEmails.length === 0) {
+      toast.error(isVendorTab ? "There are no approved vendors to email yet." : "There's no one to send to yet.");
       return;
     }
     setSending(true);
-    setSendResult(null);
     const data = await callApi("/api/admin/newsletter/campaigns", "POST", {
       ...composePayload(),
-      emails: uniqueEmails,
+      emails: audienceEmails,
       copies: copyList.emails,
     });
     if (data.ok) {
       setSubject(""); setBodyHtml(""); setEditorKey((k) => k + 1); setAttachments([]); setCopyText("");
-      setLinkChoice(""); setCustomUrl(""); setTestResult(null);
+      setLinkChoice(""); setCustomUrl(""); setTestError("");
+      setCompose(false);
+      const message = data.message ?? "Queued. The Sent tab shows how it's going.";
+      // Paused: queued, but the email service refused it; the message says what to do
+      if (data.status === "paused") toast.error("Email queued but paused", { description: message });
+      else toast.success(isVendorTab ? "Email sent to vendors" : "Newsletter sent", { description: message });
+    } else {
+      toast.error("Email not sent", { description: data.error ?? "Failed to send." });
     }
-    setSendResult(data.ok
-      ? { ok: data.status !== "paused", msg: data.message ?? "Queued. The Sent tab shows how it's going." }
-      : { ok: false, msg: data.error ?? "Failed to send." });
     setSending(false);
     await refreshSent();
   };
@@ -477,13 +518,15 @@ export default function SubscribersPage() {
   const handleTestSend = async () => {
     const to = testTo.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
-      setTestResult({ ok: false, msg: "Enter the email address to send the test to." });
+      setTestError("Enter the email address to send the test to.");
       return;
     }
     setTesting(true);
-    setTestResult(null);
+    setTestError("");
     const data = await callApi("/api/admin/newsletter", "POST", { ...composePayload(), emails: [to], test: true });
-    setTestResult(data.ok ? { ok: true, msg: `Test sent to ${to}.` } : { ok: false, msg: data.error ?? "The test couldn't be sent." });
+    const via = data.provider === "mailjet" ? " via Mailjet" : data.provider === "resend" ? " via Resend" : "";
+    if (data.ok) toast.success("Test email sent", { description: `Test sent to ${to}${via}.` });
+    else toast.error("Test not sent", { description: data.error ?? "The test couldn't be sent." });
     setTesting(false);
   };
 
@@ -491,11 +534,10 @@ export default function SubscribersPage() {
   const handleResend = async () => {
     if (!resendItem) return;
     setResending(true);
-    setResendResult(null);
     // Only send to emails NOT in the original send or its resends (same audience as the original)
     const newEmails = newRecipientsFor(resendItem);
     if (newEmails.length === 0) {
-      setResendResult({ ok: false, msg: "No new recipients since this newsletter was sent." });
+      setResendNotice("No new recipients since this newsletter was sent.");
       setResending(false);
       return;
     }
@@ -504,9 +546,13 @@ export default function SubscribersPage() {
       emails: newEmails,
       resendOf: familyOf(resendItem).root,
     });
-    setResendResult(data.ok
-      ? { ok: true, msg: `${data.message ?? "Queued."} It's listed on the Sent tab as its own email.` }
-      : { ok: false, msg: data.error ?? "Failed to send." });
+    if (data.ok) {
+      toast.success("Resent to new recipients", { description: `${data.message ?? "Queued."} It's listed on the Sent tab as its own email.` });
+      setResendItem(null);
+      setResendNotice("");
+    } else {
+      toast.error("Resend not sent", { description: data.error ?? "Failed to send." });
+    }
     setResending(false);
     await refreshSent();
   };
@@ -514,15 +560,14 @@ export default function SubscribersPage() {
   /** Pause / Resume / Cancel remaining / Send more now on a queued campaign */
   const handleCampaignAction = async (item: SentNewsletter, action: CampaignAction) => {
     setCampaignBusy(item.id);
-    setCampaignMsg(null);
     const data = await callApi(`/api/admin/newsletter/campaigns/${item.id}`, "POST", { action });
-    setCampaignMsg({ id: item.id, ok: data.ok, msg: data.ok ? data.message ?? "Done." : data.error ?? "That didn't work." });
+    if (data.ok) toast.success(CAMPAIGN_DONE[action], { description: data.message ?? "Done." });
+    else toast.error(data.error ?? "That didn't work.");
     setCampaignBusy(null);
     await refreshSent();
   };
 
   const openAttachment = async (a: EmailAttachment) => {
-    setAttachmentError("");
     // Open the tab during the click (popup blockers), then point it at the file
     const tab = window.open("about:blank", "_blank");
     try {
@@ -534,7 +579,7 @@ export default function SubscribersPage() {
     } catch (err) {
       tab?.close();
       console.error("[subscribers] couldn't open attachment:", err);
-      setAttachmentError(`"${a.filename}" couldn't be opened. It may have been deleted.`);
+      toast.error(`"${a.filename}" couldn't be opened. It may have been deleted.`);
     }
   };
 
@@ -542,9 +587,9 @@ export default function SubscribersPage() {
     const newCount = newRecipientsFor(item).length;
     setResendItem(item);
     const unknown = familyOf(item).items.some((n) => !n.recipientsLoaded);
-    setResendResult(unknown
-      ? { ok: false, msg: "Couldn't load who this was sent to, so it can't be resent yet. Refresh the page and try again." }
-      : newCount === 0 ? { ok: false, msg: "No new recipients." } : null);
+    setResendNotice(unknown
+      ? "Couldn't load who this was sent to, so it can't be resent yet. Refresh the page and try again."
+      : newCount === 0 ? "No new recipients." : "");
   };
 
   const TABS: { key: Tab; label: string }[] = [
@@ -568,7 +613,7 @@ export default function SubscribersPage() {
           {tab !== "sent" && (
             <>
               <button onClick={handleCopy} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
-                <Copy className="w-3.5 h-3.5" />{copied ? "Copied!" : "Copy"}
+                <Copy className="w-3.5 h-3.5" />Copy
               </button>
               <button onClick={handleExport} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
                 <Download className="w-3.5 h-3.5" />Export
@@ -576,7 +621,7 @@ export default function SubscribersPage() {
             </>
           )}
           <button
-            onClick={() => { setCompose(true); setSendResult(null); }}
+            onClick={() => setCompose(true)}
             className="flex items-center gap-2 px-3 py-2 rounded-lg border border-[#FFFF00]/40 text-[#FFFF00] text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00] transition-all"
             style={{ boxShadow: "0 0 12px rgba(255,255,0,0.1)" }}
           >
@@ -600,8 +645,9 @@ export default function SubscribersPage() {
                   <h2 className="text-lg font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>{isVendorTab ? "Email Approved Vendors" : "Send Newsletter"}</h2>
                   <p className="text-gray-600 text-xs mt-0.5">
                     {isVendorTab
-                      ? `Sending to ${uniqueEmails.length} approved vendor${uniqueEmails.length !== 1 ? "s" : ""}`
-                      : `Sending to ${uniqueEmails.length} recipient${uniqueEmails.length !== 1 ? "s" : ""} (${tab === "sent" ? "all" : tab})`}
+                      ? `Sending to ${audienceEmails.length} approved vendor${audienceEmails.length !== 1 ? "s" : ""}`
+                      : `Sending to ${audienceEmails.length} recipient${audienceEmails.length !== 1 ? "s" : ""} (${tab === "sent" ? "all" : tab})`}
+                    {searching && tab !== "sent" ? " · the search doesn't change who it goes to" : ""}
                   </p>
                 </div>
                 <button onClick={() => setCompose(false)} disabled={sending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
@@ -709,7 +755,7 @@ export default function SubscribersPage() {
                   <input
                     type="email"
                     value={testTo}
-                    onChange={(e) => setTestTo(e.target.value)}
+                    onChange={(e) => { setTestTo(e.target.value); setTestError(""); }}
                     placeholder="you@example.com"
                     aria-label="Send a test to"
                     className="flex-1 min-w-40 px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white text-xs focus:outline-none focus:border-[#FFFF00] placeholder:text-gray-700"
@@ -725,21 +771,15 @@ export default function SubscribersPage() {
                   </button>
                 </div>
                 <p className="text-gray-700 text-xs">
-                  {testResult
-                    ? <span style={{ color: testResult.ok ? "#00FF41" : "#FF3333" }}>{testResult.msg}</span>
+                  {testError
+                    ? <span style={{ color: "#FF3333" }}>{testError}</span>
                     : "A test sends one copy, marked [TEST], with the attachments — check it in Gmail, Outlook or Apple Mail before sending to everyone."}
                 </p>
               </div>
 
-              {sendResult && (
-                <p className="text-sm text-center font-medium py-2 px-3 rounded-lg" style={{ color: sendResult.ok ? "#00FF41" : "#FF3333", background: sendResult.ok ? "rgba(0,255,65,0.06)" : "rgba(255,51,51,0.06)" }}>
-                  {sendResult.msg}
-                </p>
-              )}
-
               <button
                 onClick={handleSend}
-                disabled={sending || !canSend || uniqueEmails.length === 0}
+                disabled={sending || !canSend || audienceEmails.length === 0}
                 className="w-full py-3 rounded-full font-bold uppercase tracking-widest text-sm transition-all"
                 style={{ background: sending || !canSend ? "transparent" : "#FFFF00", color: sending || !canSend ? "#FFFF00" : "#000", border: "2px solid #FFFF00", opacity: !canSend ? 0.4 : 1 }}
               >
@@ -750,7 +790,7 @@ export default function SubscribersPage() {
                   </span>
                 ) : uploadsBusy
                   ? "Waiting for uploads…"
-                  : `Send to ${uniqueEmails.length} ${isVendorTab ? "vendor" : "recipient"}${uniqueEmails.length !== 1 ? "s" : ""} →`}
+                  : `Send to ${audienceEmails.length} ${isVendorTab ? "vendor" : "recipient"}${audienceEmails.length !== 1 ? "s" : ""} →`}
               </button>
               <p className="text-gray-600 text-xs text-center">
                 {sending
@@ -766,7 +806,7 @@ export default function SubscribersPage() {
       <AnimatePresence>
         {resendItem && (
           <motion.div className="fixed inset-0 z-[300] flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={resending ? undefined : () => { setResendItem(null); setResendResult(null); }} />
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={resending ? undefined : () => { setResendItem(null); setResendNotice(""); }} />
             <motion.div
               className="relative w-full max-w-md bg-[#050505] border border-[#FFFF00]/25 rounded-2xl p-6 space-y-4"
               style={{ boxShadow: "0 0 60px rgba(255,255,0,0.1)" }}
@@ -774,7 +814,7 @@ export default function SubscribersPage() {
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>Resend to New Users</h2>
-                <button onClick={() => { setResendItem(null); setResendResult(null); }} disabled={resending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
+                <button onClick={() => { setResendItem(null); setResendNotice(""); }} disabled={resending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -812,9 +852,9 @@ export default function SubscribersPage() {
                 );
               })()}
 
-              {resendResult && (
-                <p className="text-sm text-center font-medium py-2 rounded-lg" style={{ color: resendResult.ok ? "#00FF41" : "#FF3333", background: resendResult.ok ? "rgba(0,255,65,0.06)" : "rgba(255,51,51,0.06)" }}>
-                  {resendResult.msg}
+              {resendNotice && (
+                <p className="text-sm text-center font-medium py-2 rounded-lg" style={{ color: "#FF3333", background: "rgba(255,51,51,0.06)" }}>
+                  {resendNotice}
                 </p>
               )}
 
@@ -856,57 +896,7 @@ export default function SubscribersPage() {
             );
           })}
         </div>
-        {(tab === "newsletter" || tab === "all") && newsletterCount > 0 && (
-          <button onClick={() => setClearConfirm(true)} className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-gray-700 hover:text-[#FF3333] transition-colors pb-2 whitespace-nowrap shrink-0">
-            <Trash2 className="w-3 h-3" />Clear All
-          </button>
-        )}
       </div>
-
-      {/* Clear all modal */}
-      <AnimatePresence>
-        {clearConfirm && (
-          <motion.div className="fixed inset-0 z-[300] flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setClearConfirm(false)} />
-            <motion.div
-              className="relative w-full max-w-sm bg-[#050505] border border-[#FF3333]/30 rounded-2xl p-6 space-y-5 text-center"
-              style={{ boxShadow: "0 0 60px rgba(255,51,51,0.1)" }}
-              initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }}
-            >
-              <div className="w-12 h-12 rounded-full border border-[#FF3333]/30 flex items-center justify-center mx-auto" style={{ background: "rgba(255,51,51,0.08)" }}>
-                <Trash2 className="w-5 h-5" style={{ color: "#FF3333" }} />
-              </div>
-              <div>
-                <h3 className="text-lg font-bold uppercase tracking-widest text-white">Clear All?</h3>
-                <p className="text-gray-500 text-sm mt-2 leading-relaxed">
-                  This will permanently delete all <span className="text-white font-semibold">{newsletterCount}</span> newsletter subscriber{newsletterCount !== 1 ? "s" : ""}. This cannot be undone.
-                </p>
-              </div>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setClearConfirm(false)}
-                  className="flex-1 py-3 rounded-full border border-white/10 text-gray-400 text-sm font-bold uppercase tracking-widest hover:border-white/30 hover:text-white transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleClearAll}
-                  disabled={clearing}
-                  className="flex-1 py-3 rounded-full font-bold uppercase tracking-widest text-sm transition-all"
-                  style={{ background: clearing ? "transparent" : "#FF3333", color: clearing ? "#FF3333" : "#000", border: "2px solid #FF3333" }}
-                >
-                  {clearing ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <span className="w-4 h-4 border-2 border-[#FF3333] border-t-transparent rounded-full animate-spin" />
-                      Clearing…
-                    </span>
-                  ) : "Yes, Delete All"}
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* ── Content ── */}
       {loading ? (
@@ -914,7 +904,47 @@ export default function SubscribersPage() {
           <div className="w-8 h-8 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
         </div>
 
-      ) : tab === "sent" ? (
+      ) : loadError ? (
+        <div className="text-center py-16 space-y-3">
+          <p className="text-gray-500 text-sm">The email list couldn&apos;t be loaded.</p>
+          <button onClick={fetchData} className="px-4 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
+            Try again
+          </button>
+        </div>
+
+      ) : (
+        <>
+          {tab !== "sent" && (
+            <div className="space-y-1.5">
+              <div className="relative">
+                <Search aria-hidden className="w-4 h-4 text-gray-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Escape") setSearch(""); }}
+                  placeholder={isVendorTab ? "Search by email, brand or owner" : "Search by email or name"}
+                  aria-label="Search this list"
+                  className="w-full pl-10 pr-10 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700 [&::-webkit-search-cancel-button]:hidden"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-gray-500 hover:text-white hover:bg-white/10 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              {searching && (
+                <p className="text-gray-600 text-xs">Search only filters this list (and what Copy and Export take); newsletters still go to everyone on the tab.</p>
+              )}
+            </div>
+          )}
+
+      {tab === "sent" ? (
         /* ── Sent history ── */
         sent.length === 0 ? (
           <div className="text-center py-16 text-gray-600 text-sm">No newsletters sent yet.</div>
@@ -992,13 +1022,9 @@ export default function SubscribersPage() {
                         leftToday={quota?.leftToday ?? null}
                         now={now}
                         busy={campaignBusy === item.id}
-                        message={campaignMsg?.id === item.id ? campaignMsg : null}
                         onAction={(action) => handleCampaignAction(item, action)}
                       />
                     </div>
-                  )}
-                  {!item.campaign && campaignMsg?.id === item.id && (
-                    <p className="px-5 pb-4 text-xs" style={{ color: campaignMsg.ok ? "#00FF41" : "#FF3333" }}>{campaignMsg.msg}</p>
                   )}
 
                   {/* Expanded body */}
@@ -1042,7 +1068,6 @@ export default function SubscribersPage() {
                                   </button>
                                 ))}
                               </div>
-                              {attachmentError && <p className="text-[#FF3333] text-xs">{attachmentError}</p>}
                             </div>
                           )}
                           <button
@@ -1072,13 +1097,15 @@ export default function SubscribersPage() {
         /* ── Approved vendors ── */
         vendors.length === 0 ? (
           <div className="text-center py-16 text-gray-600 text-sm">No approved vendors yet.</div>
+        ) : vendorRows.length === 0 ? (
+          <NoMatches query={search} />
         ) : (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-1">
             <p className="text-gray-600 text-xs mb-3">
-              {vendors.length} approved vendor{vendors.length !== 1 ? "s" : ""} · manage them on the Vendors page
+              {searching ? `${vendorRows.length} of ` : ""}{vendors.length} approved vendor{vendors.length !== 1 ? "s" : ""} · manage them on the Vendors page
             </p>
             <div className="rounded-xl border border-white/8 overflow-hidden">
-              {vendors.map((v) => (
+              {vendorRows.map((v) => (
                 <div
                   key={v.id}
                   className="flex items-center gap-4 px-5 py-3 border-b last:border-b-0 hover:bg-white/[0.02] transition-colors"
@@ -1100,12 +1127,16 @@ export default function SubscribersPage() {
           </motion.div>
         )
 
-      ) : emailRows.length === 0 ? (
+      ) : tabRows.length === 0 ? (
         <div className="text-center py-16 text-gray-600 text-sm">No emails found.</div>
+      ) : emailRows.length === 0 ? (
+        <NoMatches query={search} />
       ) : (
         /* ── Email list ── */
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-1">
-          <p className="text-gray-600 text-xs mb-3">{uniqueEmails.length} unique email{uniqueEmails.length !== 1 ? "s" : ""}</p>
+          <p className="text-gray-600 text-xs mb-3">
+            {searching ? `${uniqueEmails.length} of ${audienceEmails.length}` : uniqueEmails.length} unique email{(searching ? audienceEmails.length : uniqueEmails.length) !== 1 ? "s" : ""}
+          </p>
           <div className="rounded-xl border border-white/8 overflow-hidden">
             {emailRows.map((row, i) => (
               <div
@@ -1143,6 +1174,17 @@ export default function SubscribersPage() {
           </div>
         </motion.div>
       )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The search found no one on this tab */
+function NoMatches({ query }: { query: string }) {
+  return (
+    <div className="text-center py-16 text-gray-600 text-sm">
+      No one matches &ldquo;{query.trim().replace(/\s+/g, " ")}&rdquo;.
     </div>
   );
 }

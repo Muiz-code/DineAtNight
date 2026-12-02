@@ -2,13 +2,14 @@
 
 export const dynamic = "force-dynamic";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Copy, KeyRound, Plus, RefreshCw, ShieldOff, Ticket, UserCheck, Users, X, Activity } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { logAdminAction } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import type { CheckinProgress, ScannerSummary } from "@/lib/scanners";
 
 const STATUS: Record<ScannerSummary["status"], { label: string; color: string }> = {
@@ -33,6 +34,8 @@ function useScannerData() {
   const [progress, setProgress] = useState<CheckinProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Refreshes every 30s: only toast when it first stops working, not on every retry
+  const failing = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -42,8 +45,12 @@ function useScannerData() {
       setScanners(data.scanners);
       setProgress(data.progress);
       setError("");
-    } catch {
+      failing.current = false;
+    } catch (err) {
+      console.error("[admin/confirm] couldn't load scanners:", err);
       setError("Could not load scanner accounts.");
+      if (!failing.current) toast.error("Could not load scanner accounts.", { description: "It tries again every 30 seconds. Refresh the page if it keeps happening." });
+      failing.current = true;
     } finally {
       setLoading(false);
     }
@@ -122,32 +129,33 @@ function ScannersPanel({
 }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "create" or a scanner id
-  const [actionError, setActionError] = useState("");
   const [issued, setIssued] = useState<{ name: string; code: string } | null>(null);
-  const [copied, setCopied] = useState(false);
   const { confirm, dialog } = useConfirm();
 
   const act = async (body: Record<string, string>, key: string, log: { action: string; details: string; name: string }) => {
     setBusy(key);
-    setActionError("");
     try {
       const res = await fetch("/api/admin/scanners", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setActionError(data.error ?? "Something went wrong.");
+      // A crashed route replies with an HTML page, not JSON
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        if (!data) console.error("[admin/confirm] scanners route returned no JSON, status", res.status);
+        toast.error(data?.error ?? "Something went wrong. Please try again.");
         return;
       }
-      if (data.code) {
-        setIssued({ name: log.name, code: data.code });
-        setCopied(false);
-      }
+      // New codes open the one-time code window; a revoke gets a toast
+      if (data.code) setIssued({ name: log.name, code: data.code });
+      if (body.action === "revoke") toast.success("Scanner revoked", { description: `${log.name} is signed out and their code no longer works.` });
       if (body.action === "create") setName("");
       await logAdminAction(log.action, log.details, { type: "scanner", id: data.id ?? body.id, name: log.name });
       await reload();
+    } catch (err) {
+      console.error("[admin/confirm] scanner action failed:", err);
+      toast.error("Network error. Please check your connection and try again.");
     } finally {
       setBusy(null);
     }
@@ -260,7 +268,7 @@ function ScannersPanel({
             <Plus className="w-4 h-4" /> Get code
           </button>
         </form>
-        {actionError && <p className="text-[#FF3333] text-xs">{actionError}</p>}
+
         {requests.length > 0 && (
           <p className="rounded-lg border border-[#FFFF00]/30 bg-[#FFFF00]/5 px-3 py-2 text-xs text-[#FFFF00]">
             New code requested by {requests.map((s) => s.name).join(", ")} — tap “New code” on their row.
@@ -384,12 +392,15 @@ function ScannersPanel({
                     ?.writeText(
                       `Your Dine At Night ticket scanner code: ${issued.code}\nOpen ${SCAN_URL} and enter it. It works once — don't log out until your shift ends.`,
                     )
-                    .then(() => setCopied(true))
-                    .catch(() => {});
+                    .then(() => toast.success("Message copied", { description: `Send it to ${issued.name}.` }))
+                    .catch((err) => {
+                      console.error("[admin/confirm] couldn't copy to the clipboard:", err);
+                      toast.error("Couldn't copy the message", { description: "Your browser blocked it. Write the code down instead." });
+                    });
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest border border-white/15 text-gray-300 hover:text-white"
               >
-                <Copy className="w-3.5 h-3.5" /> {copied ? "Copied" : "Copy message"}
+                <Copy className="w-3.5 h-3.5" /> Copy message
               </button>
               <p className="text-gray-600 text-xs leading-relaxed">
                 Share it with them now — it won&apos;t be shown again. It works once, on one phone.

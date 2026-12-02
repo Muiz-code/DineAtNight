@@ -64,22 +64,22 @@ export interface BroadcastEmailInput {
   linkUrl?: string;
   linkLabel?: string;
   /**
-   * Per-recipient unsubscribe link for newsletter sends. null for vendor sends:
-   * they're operational mail, and /api/unsubscribe only removes newsletter
-   * subscribers, so a link there would do nothing — the footer explains why
-   * they got it instead.
+   * The recipient's own unsubscribe link (generateUnsubscribeUrl in
+   * lib/resend.ts). Every send carries one: newsletters, vendor messages and
+   * "Send a copy to" copies alike (/api/unsubscribe adds the address to
+   * suppressed_emails, which the Email List and the campaign queue skip).
+   * Previews pass the plain /unsubscribe page. null leaves the link out.
    */
   unsubscribeUrl: string | null;
-  /**
-   * Who the email is for. Defaults to vendors when there's no unsubscribe link.
-   * "Send a copy to" copies of a newsletter pass "subscribers" with no link:
-   * the copy looks like the newsletter, without the unsubscribe link or the
-   * vendor note.
-   */
+  /** Who the email is for (default subscribers). Vendor sends also say why they got it. */
   audience?: "subscribers" | "vendors";
 }
 
-/** Headers for a newsletter send (Gmail one-click unsubscribe). Vendor sends get none. */
+/**
+ * List-Unsubscribe headers for the recipient's link (Gmail/Yahoo one-click
+ * unsubscribe, RFC 8058). Every email to a customer or vendor carries them,
+ * not just broadcasts (see lib/resend.ts).
+ */
 export function broadcastHeaders(unsubscribeUrl: string | null): Record<string, string> | undefined {
   return unsubscribeUrl
     ? { "List-Unsubscribe": `<${unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
@@ -110,7 +110,7 @@ export function renderBroadcastEmail({ subject, bodyHtml, body, linkUrl, linkLab
   html: string;
   text: string;
 } {
-  const forVendors = audience ? audience === "vendors" : unsubscribeUrl === null;
+  const forVendors = audience === "vendors";
   const content = prepareBroadcastBody({ bodyHtml, body });
   const sub = escapeHtmlText(subject);
   const link = safeLink(linkUrl);
@@ -217,7 +217,8 @@ export function renderBroadcastEmail({ subject, bodyHtml, body, linkUrl, linkLab
 
   const text =
     `${subject}\n\n${content.text}${link ? `\n\n${linkLabel?.trim() || "View"}: ${link}` : ""}\n\nStay hungry. Stay out late.\n— Dine At Night\n\n---\nDine At Night · ${APP_URL}` +
-    (unsubscribeUrl ? `\n\nUnsubscribe: ${unsubscribeUrl}` : forVendors ? `\n\n${VENDOR_FOOTER_NOTE}` : "");
+    (forVendors ? `\n\n${VENDOR_FOOTER_NOTE}` : "") +
+    (unsubscribeUrl ? `\n\nUnsubscribe: ${unsubscribeUrl}` : "");
 
   return { html, text };
 }

@@ -25,6 +25,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
 import { ageLimitLabel, parseAgeLimit } from "@/lib/ageLimits";
 import { entryLabel, entryWindow, formatLagosMoment, isEntryTime, MAX_ENTRY_GRACE_MINUTES } from "@/lib/entryWindow";
@@ -70,6 +71,7 @@ export default function AdminEventsPage() {
   const [events, setEvents] = useState<DanEvent[]>([]);
   const [soldByEvent, setSoldByEvent] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [activeTab, setActiveTab] = useState<EventTab>("all");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<DanEvent | null>(null);
@@ -98,7 +100,11 @@ export default function AdminEventsPage() {
           ...p,
           [idx]: Math.round((snap.bytesTransferred / snap.totalBytes) * 100),
         })),
-      () => setLogoUploading((p) => ({ ...p, [idx]: "error" })),
+      (err) => {
+        console.error("[admin/events] sponsor logo upload failed:", err);
+        setLogoUploading((p) => ({ ...p, [idx]: "error" }));
+        toast.error("The sponsor logo couldn't be uploaded. Please try again.");
+      },
       async () => {
         const url = await getDownloadURL(task.snapshot.ref);
         setForm((p) => {
@@ -113,6 +119,7 @@ export default function AdminEventsPage() {
 
   const load = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [evs, txs] = await Promise.all([getAllEvents(), getAllTickets()]);
       const counts: Record<string, number> = {};
@@ -127,6 +134,10 @@ export default function AdminEventsPage() {
       setEvents(evs);
       setSoldByEvent(counts);
       setRevenueByEvent(revenue);
+    } catch (err) {
+      console.error("[admin/events] load failed:", err);
+      setLoadError(true);
+      toast.error("Couldn't load events", { description: "Refresh the page. If it keeps happening, contact the site developer." });
     } finally {
       setLoading(false);
     }
@@ -262,7 +273,11 @@ export default function AdminEventsPage() {
       }
 
       setModalOpen(false);
+      toast.success(editing?.id ? "Event saved" : "Event created", { description: data.title });
       load();
+    } catch (err) {
+      console.error("[admin/events] save failed:", err);
+      toast.error(editing?.id ? "Couldn't save the event. Please try again." : "Couldn't create the event. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -273,13 +288,20 @@ export default function AdminEventsPage() {
     if (!ev) return;
     // Archive instead of hard-delete: tickets (payment records) are kept intact
     const admin = currentAdmin();
-    await archiveAndDeleteEvent(ev, ev.soldTickets ?? 0, revenueByEvent[id] ?? 0, admin.email, admin.name);
+    try {
+      await archiveAndDeleteEvent(ev, ev.soldTickets ?? 0, revenueByEvent[id] ?? 0, admin.email, admin.name);
+    } catch (err) {
+      console.error("[admin/events] delete failed:", err);
+      toast.error("Couldn't delete the event. Please try again.");
+      return;
+    }
     await logAdminAction("DELETE_EVENT", `Deleted event "${ev.title}"`, {
       type: "event",
       id,
       name: ev.title,
     });
     setDeleteConfirm(null);
+    toast.success("Event deleted", { description: `${ev.title}. Its tickets are kept.` });
     load();
   };
 
@@ -296,6 +318,10 @@ export default function AdminEventsPage() {
       setEvents((prev) =>
         prev.map((e) => (e.id === ev.id ? { ...e, isPast: !ev.isPast } : e)),
       );
+      toast.success(!ev.isPast ? "Marked as past" : "Marked as upcoming", { description: ev.title });
+    } catch (err) {
+      console.error("[admin/events] mark past/upcoming failed:", err);
+      toast.error("Couldn't update the event. Please try again.");
     } finally {
       setTogglingPast(null);
     }
@@ -387,6 +413,13 @@ export default function AdminEventsPage() {
       {loading ? (
         <div className="flex items-center justify-center h-48">
           <div className="w-8 h-8 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : loadError && events.length === 0 ? (
+        <div className="text-center py-16 space-y-3">
+          <p className="text-gray-500 text-sm">Events couldn&apos;t be loaded.</p>
+          <button onClick={load} className="px-4 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
+            Try again
+          </button>
         </div>
       ) : filteredEvents.length === 0 ? (
         <div

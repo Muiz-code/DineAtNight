@@ -8,6 +8,7 @@ import {
 } from "@/lib/firestore";
 import { Timestamp } from "firebase/firestore";
 import { Search } from "lucide-react";
+import { toast } from "@/app/admin/_components/toastStore";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -82,6 +83,10 @@ export default function AdminLogsPage() {
     setClearing(true);
     try {
       await deleteOldAdminLogs();
+      toast.success("Old logs cleared");
+    } catch (err) {
+      console.error("[admin/logs] clearing old logs failed:", err);
+      toast.error("Couldn't clear the old logs. Please try again.");
     } finally {
       setClearing(false);
     }

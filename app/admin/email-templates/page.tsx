@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Check, Mail, RotateCcw, Save } from "lucide-react";
+import { AlertTriangle, Mail, RotateCcw, Save } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
+import { toast } from "@/app/admin/_components/toastStore";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import {
   DEFAULT_VENDOR_TEMPLATES,
@@ -34,7 +35,6 @@ export default function AdminEmailTemplatesPage() {
   const [pkg, setPkg] = useState<VendorPackage>("standard");
   const [draft, setDraft] = useState<VendorEmailTemplate | null>(null);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null);
   const [previewError, setPreviewError] = useState("");
   const { confirm, dialog } = useConfirm();
@@ -47,8 +47,10 @@ export default function AdminEmailTemplatesPage() {
       const byPkg = Object.fromEntries(data.templates.map((t: Stored) => [t.package, t])) as Record<VendorPackage, Stored>;
       setStored(byPkg);
       return byPkg;
-    } catch {
+    } catch (err) {
+      console.error("[email-templates] load failed:", err);
       setLoadError("Could not load the templates.");
+      toast.error("Could not load the templates.", { description: "Refresh the page. If it keeps happening, contact the site developer." });
       return null;
     }
   }, []);
@@ -76,7 +78,6 @@ export default function AdminEmailTemplatesPage() {
     }
     setPkg(next);
     setDraft(stored[next]);
-    setMessage(null);
   };
 
   // Live preview, debounced while typing
@@ -109,16 +110,15 @@ export default function AdminEmailTemplatesPage() {
   const save = async () => {
     if (!draft) return;
     setSaving(true);
-    setMessage(null);
     try {
       const res = await fetch("/api/admin/email-templates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ package: pkg, ...draft }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setMessage({ ok: false, text: data.error ?? "Could not save." });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        toast.error("Email not saved", { description: data?.error ?? "Could not save. Please try again." });
         return;
       }
       await logAdminAction("UPDATE_EMAIL_TEMPLATE", `Updated the ${PACKAGE_LABELS[pkg]} approval email`, {
@@ -128,7 +128,10 @@ export default function AdminEmailTemplatesPage() {
       });
       const byPkg = await load();
       if (byPkg) setDraft(byPkg[pkg]);
-      setMessage({ ok: true, text: "Saved. New approval emails will use this wording." });
+      toast.success("Email saved", { description: "New approval emails will use this wording." });
+    } catch (err) {
+      console.error("[email-templates] save failed:", err);
+      toast.error("Network error. Please check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -144,11 +147,16 @@ export default function AdminEmailTemplatesPage() {
     if (!ok) return;
     setSaving(true);
     try {
-      await fetch("/api/admin/email-templates", {
+      const res = await fetch("/api/admin/email-templates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ package: pkg, reset: true }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        toast.error("Couldn't reset the email", { description: data?.error ?? "Please try again." });
+        return;
+      }
       await logAdminAction("RESET_EMAIL_TEMPLATE", `Reset the ${PACKAGE_LABELS[pkg]} approval email to the original wording`, {
         type: "email_template",
         id: pkg,
@@ -156,7 +164,10 @@ export default function AdminEmailTemplatesPage() {
       });
       const byPkg = await load();
       setDraft(byPkg?.[pkg] ?? DEFAULT_VENDOR_TEMPLATES[pkg]);
-      setMessage({ ok: true, text: "Reset to the original wording." });
+      toast.success("Reset to the original wording");
+    } catch (err) {
+      console.error("[email-templates] reset failed:", err);
+      toast.error("Network error. Please check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -278,11 +289,6 @@ export default function AdminEmailTemplatesPage() {
               <Mail className="w-3.5 h-3.5" /> Send a test
             </Link>
           </div>
-          {message && (
-            <p className={`text-xs flex items-center gap-1.5 ${message.ok ? "text-[#00FF41]" : "text-[#FF3333]"}`}>
-              {message.ok && <Check className="w-3.5 h-3.5" />} {message.text}
-            </p>
-          )}
           <p className="text-gray-700 text-xs">
             {current!.isDefault
               ? "Using the original wording."

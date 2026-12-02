@@ -46,7 +46,6 @@ export default function CampaignCounter({
   leftToday,
   now,
   busy,
-  message,
   onAction,
 }: {
   info: CampaignInfo;
@@ -56,8 +55,7 @@ export default function CampaignCounter({
   leftToday: number | null;
   now: number;
   busy: boolean;
-  /** Result of the last action, in plain words */
-  message: { ok: boolean; msg: string } | null;
+  /** The page shows each action's result as a toast */
   onAction: (action: CampaignAction) => void;
 }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -141,7 +139,7 @@ export default function CampaignCounter({
           {busy && <span className="w-3.5 h-3.5 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />}
         </div>
       )}
-      {message && <p className="text-xs" style={{ color: message.ok ? "#00FF41" : "#FF3333" }}>{message.msg}</p>}
+
     </div>
   );
 }

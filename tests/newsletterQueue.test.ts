@@ -181,9 +181,9 @@ describe("queued campaigns", () => {
     // Copy first, through Mailjet; then the list in order
     expect(mailjetTo()).toEqual(["sponsor@brand.com", "u0@x.com", "u1@x.com"]);
     expect(resendTo()).toEqual(["u2@x.com", "u3@x.com"]);
-    // Copies carry no unsubscribe link; list sends do
-    expect(mailjetCalls[0].Messages[0].Headers).toBeUndefined();
-    expect(mailjetCalls[0].Messages[0].HTMLPart).not.toContain("/unsubscribe");
+    // Copies carry their own unsubscribe link, like list sends
+    expect(mailjetCalls[0].Messages[0].Headers?.["List-Unsubscribe"]).toBeTruthy();
+    expect(mailjetCalls[0].Messages[0].HTMLPart).toContain("/unsubscribe");
     expect(mailjetCalls[0].Messages[0].HTMLPart).not.toContain("approved Dine At Night vendor");
     // (copies and the list go in separate calls)
     expect(mailjetCalls[1].Messages[0].Headers?.["List-Unsubscribe"]).toBeTruthy();
@@ -203,6 +203,17 @@ describe("queued campaigns", () => {
     expect(campaign(id).status).toBe("done");
     expect(campaign(id).recipientCount).toBe(8);
     expect(everyoneSent().sort()).toEqual([...list, "sponsor@brand.com"].sort());
+  });
+
+  it("vendor campaigns carry the vendor note and an unsubscribe link, and skip vendors who unsubscribed", async () => {
+    fake.store.set("suppressed_emails/gone@x.com", { reason: "unsubscribed" });
+    const { id } = await sender.createCampaign({ ...base, audience: "vendors", emails: ["v@x.com", "gone@x.com"] }, DAY1);
+    await run(id, DAY1);
+    expect(everyoneSent()).toEqual(["v@x.com"]);
+    const [msg] = mailjetCalls[0].Messages;
+    expect(msg.Headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(msg.HTMLPart).toContain("approved Dine At Night vendor");
+    expect(msg.HTMLPart).toContain(">Unsubscribe</a>");
   });
 
   it("without Mailjet keys, sends through Resend only, within its cap", async () => {

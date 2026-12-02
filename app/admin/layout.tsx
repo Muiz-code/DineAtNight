@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { logAdminAction, adminDisplayName } from "@/lib/adminLog";
 import { lastSessionRenewal, renewAdminSession } from "@/lib/adminSessionClient";
+import Toaster from "./_components/Toaster";
 
 /** Renew the admin cookie when it was last renewed over an hour ago (it lasts 24h). */
 const SESSION_RENEW_MS = 60 * 60 * 1000;
@@ -161,7 +162,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const moreSections = SECTIONS.filter((s) => !MOBILE_PRIMARY.includes(s.key));
   const moreActive = !!current && !MOBILE_PRIMARY.includes(current.key);
 
-  if (pathname === "/admin/login") return <>{children}</>;
+  if (pathname === "/admin/login") return <>{children}<Toaster /></>;
 
   if (configError) {
     return (
@@ -439,6 +440,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Action results (saved, sent, failed) slide in here: see _components/toastStore.ts */}
+      <Toaster />
     </div>
   );
 }

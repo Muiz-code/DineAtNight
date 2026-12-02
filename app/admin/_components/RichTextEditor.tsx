@@ -8,6 +8,7 @@ import {
   Bold, Italic, Heading2, Heading3, List, ListOrdered, Quote, Link2, Unlink, ImagePlus, Undo2, Redo2,
 } from "lucide-react";
 import { UploadProblem } from "@/lib/emailUploads";
+import { toast } from "./toastStore";
 
 /**
  * Rich text editor for admin-written emails (Tiptap). Bold, italic, two
@@ -134,7 +135,7 @@ export default function RichTextEditor({
         if (err instanceof UploadProblem) setError(err.message);
         else {
           console.error("[RichTextEditor] image upload failed:", err);
-          setError("The picture couldn't be uploaded. Please try again.");
+          toast.error("The picture couldn't be uploaded. Please try again.");
         }
       } finally {
         changeUploads(-1);

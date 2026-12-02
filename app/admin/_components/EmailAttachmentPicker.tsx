@@ -12,6 +12,7 @@ import {
   type EmailAttachment,
 } from "@/lib/emailAttachments";
 import { deleteEmailAttachment, uploadEmailAttachment } from "@/lib/emailUploads";
+import { toast } from "./toastStore";
 
 /**
  * Pick files to attach to an admin-written email. Each file is uploaded to
@@ -64,7 +65,7 @@ export default function EmailAttachmentPicker({
           latest.current = [...latest.current, uploaded];
         } catch (err) {
           console.error("[EmailAttachmentPicker] upload failed:", err);
-          setError(`"${file.name}" couldn't be uploaded. Please try again.`);
+          toast.error(`"${file.name}" couldn't be uploaded. Please try again.`);
         } finally {
           setPendingList((p) => p.filter((x) => x.id !== id));
         }

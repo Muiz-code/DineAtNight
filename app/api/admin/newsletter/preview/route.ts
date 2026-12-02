@@ -31,7 +31,8 @@ export async function POST(req: NextRequest) {
     body: str("body"),
     linkUrl: str("linkUrl"),
     linkLabel: str("linkLabel"),
-    unsubscribeUrl: body.audience === "vendors" ? null : `${APP_URL}/unsubscribe`,
+    unsubscribeUrl: `${APP_URL}/unsubscribe`,
+    audience: body.audience === "vendors" ? "vendors" : "subscribers",
   });
   return NextResponse.json({ html, text });
 }

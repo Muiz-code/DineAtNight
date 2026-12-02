@@ -15,6 +15,7 @@ import { NO_EVENT, eventKey, vendorEventGroups, vendorEventKeys } from "@/lib/ve
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
 import MultiImageUpload from "@/app/_components/MultiImageUpload";
 import { MENU_MAX_SIDE } from "@/lib/shrinkImage";
+import { toast } from "@/app/admin/_components/toastStore";
 import {
   getAllVendors,
   getAllEvents,
@@ -179,6 +180,7 @@ function DrawerImageCarousel({
 export default function AdminVendorsPage() {
   const [vendors, setVendors] = useState<DanVendor[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("pending");
 
   // Detail drawer
@@ -252,8 +254,13 @@ export default function AdminVendorsPage() {
 
   const load = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       setVendors(await getAllVendors());
+    } catch (err) {
+      console.error("[vendors] failed to load vendors:", err);
+      setLoadError(true);
+      toast.error("Couldn't load vendors", { description: "Refresh the page. If it keeps happening, contact the site developer." });
     } finally {
       setLoading(false);
     }
@@ -452,6 +459,13 @@ export default function AdminVendorsPage() {
       if (detailVendor && ids.includes(detailVendor.id!))
         setDetailVendor({ ...detailVendor, published });
       setSelectedIds([]);
+      const who = targets.length === 1 ? targets[0].brandName : `${targets.length} vendors`;
+      toast.success(published ? "Published" : "Hidden from the site", {
+        description: published ? `${who} now show${targets.length === 1 ? "s" : ""} on the public site.` : `${who} no longer show${targets.length === 1 ? "s" : ""} on the public site.`,
+      });
+    } catch (err) {
+      console.error("[vendors] publish/hide failed:", err);
+      toast.error(published ? "Couldn't publish. Please try again." : "Couldn't hide from the site. Please try again.");
     } finally {
       setPublishing(false);
     }
@@ -468,7 +482,14 @@ export default function AdminVendorsPage() {
   const confirmDecline = async () => {
     if (!declineTarget) return;
     setDeclining(true);
-    await updateVendorStatus(declineTarget.id!, "declined", declineReason);
+    try {
+      await updateVendorStatus(declineTarget.id!, "declined", declineReason);
+    } catch (err) {
+      console.error("[vendors] decline failed:", err);
+      toast.error("Couldn't decline this vendor. Please try again.");
+      setDeclining(false);
+      return;
+    }
     await logAdminAction("DECLINE_VENDOR", `Declined vendor "${declineTarget.brandName}"${declineReason ? ` — Reason: ${declineReason}` : ""}`, { type: "vendor", id: declineTarget.id, name: declineTarget.brandName });
     const updated = {
       ...declineTarget,
@@ -480,23 +501,40 @@ export default function AdminVendorsPage() {
       prev.map((x) => (x.id === declineTarget.id ? updated : x)),
     );
     if (detailVendor?.id === declineTarget.id) setDetailVendor(updated);
-    sendVendorEmail("declined", declineTarget, declineReason);
+    const declined = declineTarget;
+    toast.success("Vendor declined", { description: `${declined.brandName} will get an email.` });
+    sendVendorEmail("declined", declined, declineReason).then((res) => {
+      if (!res.ok) toast.error("Declined, but the email didn't send", { description: `${declined.brandName} wasn't told. ${res.error ?? "Please email them yourself."}` });
+    });
     setDeclineTarget(null);
     setDeclining(false);
   };
 
   const handleResubmit = async (v: DanVendor) => {
-    await updateVendorStatus(v.id!, "pending");
+    try {
+      await updateVendorStatus(v.id!, "pending");
+    } catch (err) {
+      console.error("[vendors] move to pending failed:", err);
+      toast.error("Couldn't move this vendor back to pending. Please try again.");
+      return;
+    }
     const updated = { ...v, status: "pending" as const, published: false, declineReason: "" };
     setVendors((prev) => prev.map((x) => (x.id === v.id ? updated : x)));
     if (detailVendor?.id === v.id) setDetailVendor(updated);
     setActiveTab("pending");
+    toast.success("Moved back to pending", { description: v.brandName });
   };
 
   /** Pinned vendors always show first on the public site (until unpinned or deleted). */
   const togglePin = async (v: DanVendor) => {
     const pinned = !v.pinned;
-    await updateVendor(v.id!, { pinned });
+    try {
+      await updateVendor(v.id!, { pinned });
+    } catch (err) {
+      console.error("[vendors] pin/unpin failed:", err);
+      toast.error(pinned ? "Couldn't pin this vendor. Please try again." : "Couldn't unpin this vendor. Please try again.");
+      return;
+    }
     await logAdminAction(
       pinned ? "PIN_VENDOR" : "UNPIN_VENDOR",
       `${pinned ? "Pinned" : "Unpinned"} vendor "${v.brandName}"`,
@@ -504,6 +542,9 @@ export default function AdminVendorsPage() {
     );
     setVendors((prev) => prev.map((x) => (x.id === v.id ? { ...x, pinned } : x)));
     if (detailVendor?.id === v.id) setDetailVendor({ ...v, pinned });
+    toast.success(pinned ? "Vendor pinned" : "Vendor unpinned", {
+      description: pinned ? `${v.brandName} shows first on the public site.` : v.brandName,
+    });
   };
 
   const openRevoke = (v: DanVendor) => {
@@ -516,7 +557,14 @@ export default function AdminVendorsPage() {
     if (!revokeTarget) return;
     setRevoking(true);
     const reason = revokeReason.trim() || "Approval revoked by admin";
-    await updateVendorStatus(revokeTarget.id!, "declined", reason);
+    try {
+      await updateVendorStatus(revokeTarget.id!, "declined", reason);
+    } catch (err) {
+      console.error("[vendors] revoke failed:", err);
+      toast.error("Couldn't revoke this approval. Please try again.");
+      setRevoking(false);
+      return;
+    }
     await logAdminAction("REVOKE_VENDOR", `Revoked approval for vendor "${revokeTarget.brandName}" — Reason: ${reason}`, { type: "vendor", id: revokeTarget.id, name: revokeTarget.brandName });
     const updated = {
       ...revokeTarget,
@@ -528,7 +576,11 @@ export default function AdminVendorsPage() {
       prev.map((x) => (x.id === revokeTarget.id ? updated : x)),
     );
     if (detailVendor?.id === revokeTarget.id) setDetailVendor(updated);
-    sendVendorEmail("declined", revokeTarget, reason);
+    const revoked = revokeTarget;
+    toast.success("Approval revoked", { description: `${revoked.brandName} is off the site and will get an email.` });
+    sendVendorEmail("declined", revoked, reason).then((res) => {
+      if (!res.ok) toast.error("Revoked, but the email didn't send", { description: `${revoked.brandName} wasn't told. ${res.error ?? "Please email them yourself."}` });
+    });
     setRevokeTarget(null);
     setRevoking(false);
   };
@@ -542,6 +594,10 @@ export default function AdminVendorsPage() {
       setVendors((prev) => prev.filter((x) => x.id !== deleteTarget.id));
       if (detailVendor?.id === deleteTarget.id) setDetailVendor(null);
       setDeleteTarget(null);
+      toast.success("Vendor deleted", { description: deleteTarget.brandName });
+    } catch (err) {
+      console.error("[vendors] delete failed:", err);
+      toast.error("Couldn't delete this vendor. Please try again.");
     } finally {
       setDeleting(false);
     }
@@ -629,6 +685,10 @@ export default function AdminVendorsPage() {
       setForm(EMPTY_FORM);
       setEventInput("");
       setShowOtherInput(false);
+      toast.success(editTarget ? "Vendor saved" : "Vendor added", { description: form.brandName });
+    } catch (err) {
+      console.error("[vendors] save failed:", err);
+      toast.error(editTarget ? "Couldn't save the vendor. Please try again." : "Couldn't add the vendor. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -656,6 +716,17 @@ export default function AdminVendorsPage() {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="w-10 h-10 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (loadError && vendors.length === 0) {
+    return (
+      <div className="max-w-5xl mx-auto text-center py-16 space-y-3">
+        <p className="text-gray-500 text-sm">Vendors couldn&apos;t be loaded.</p>
+        <button onClick={load} className="px-4 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
+          Try again
+        </button>
       </div>
     );
   }

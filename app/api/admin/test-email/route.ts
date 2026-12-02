@@ -198,7 +198,7 @@ async function sendTemplate(template: Template, to: string, guestEmails: string[
         categories: ["Food", "Drinks"],
       });
     case "vendor-broadcast":
-      // Same template as "Email Vendors" on the Email List page (no unsubscribe link)
+      // Same template as "Email Vendors" on the Email List page (vendor note + unsubscribe link)
       return sendBroadcastEmail({
         email: to,
         audience: "vendors",

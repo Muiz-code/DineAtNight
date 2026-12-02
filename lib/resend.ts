@@ -44,6 +44,45 @@ export async function generateUnsubscribeUrl(email: string): Promise<string> {
   return `${APP_URL}/api/unsubscribe?email=${encodeURIComponent(normalized)}&token=${token}`;
 }
 
+/**
+ * The recipient's unsubscribe link for an email that must go out regardless
+ * (tickets, orders, vendor decisions): never throws, so a signing problem
+ * can't stop the email — it falls back to the plain /unsubscribe page.
+ */
+async function unsubscribeLinkFor(email: string): Promise<string> {
+  try {
+    return await generateUnsubscribeUrl(email);
+  } catch (err) {
+    console.error("[resend] couldn't make the unsubscribe link:", err);
+    return `${APP_URL}/unsubscribe`;
+  }
+}
+
+/**
+ * Footer wording under every email to a customer or vendor (emails to the
+ * admin team leave it out). Unsubscribing only stops newsletters and updates:
+ * /api/unsubscribe adds the address to suppressed_emails, which only the Email
+ * List and the campaign queue read — tickets, orders and vendor emails still go.
+ */
+export const UNSUBSCRIBE_PROMPT = "Don't want our newsletters or updates?";
+export const STILL_GET_NOTE = "You'll still get emails about your tickets, orders and applications.";
+
+type Unsubscribe = {
+  url: string;
+  /** Tickets, orders, vendor decisions…: says what keeps coming after unsubscribing */
+  transactional: boolean;
+};
+
+function unsubscribeFooterHtml({ url, transactional }: Unsubscribe): string {
+  return `<p style="margin:10px 0 0;color:#808080;font-size:10px;line-height:1.6;">
+                ${escapeHtml(UNSUBSCRIBE_PROMPT)} <a href="${escapeHtml(url)}" style="color:#808080;text-decoration:underline;">Unsubscribe</a>${transactional ? `<br/>${escapeHtml(STILL_GET_NOTE)}` : ""}
+              </p>`;
+}
+
+function unsubscribeFooterText({ url, transactional }: Unsubscribe): string {
+  return `\n\n---\n${UNSUBSCRIBE_PROMPT} Unsubscribe: ${url}${transactional ? `\n${STILL_GET_NOTE}` : ""}`;
+}
+
 // ── HTML escaping ─────────────────────────────────────────────────────────────
 // Every user-supplied value must pass through here before going into email HTML.
 export function escapeHtml(value: string): string {
@@ -67,8 +106,11 @@ function escapeFields<T extends object>(data: T): T {
 }
 
 // ── Base HTML wrapper ─────────────────────────────────────────────────────────
-/** `preheader` is the inbox preview line shown after the subject (hidden in the email itself). */
-function baseEmail(accent: string, body: string, preheader?: string): string {
+/**
+ * `preheader` is the inbox preview line shown after the subject (hidden in the email itself).
+ * `unsubscribe` adds the unsubscribe line to the footer — every email to a customer or vendor.
+ */
+function baseEmail(accent: string, body: string, preheader?: string, unsubscribe?: Unsubscribe): string {
   const glow = accent === "#00FF41"
     ? "rgba(0,255,65,0.4)"
     : accent === "#FF3333"
@@ -114,6 +156,7 @@ ${preheader ? `  <div style="display:none;max-height:0;overflow:hidden;opacity:0
               <p style="margin:0;color:#808080;font-size:10px;">
                 <a href="${APP_URL}" style="color:#808080;text-decoration:none;">${APP_URL.replace("https://", "")}</a>
               </p>
+              ${unsubscribe ? unsubscribeFooterHtml(unsubscribe) : ""}
             </td>
           </tr>
 
@@ -190,20 +233,23 @@ async function send(opts: {
   html: string;
   text: string;
   headers?: Record<string, string>;
+  /** The same link baseEmail put in the footer: adds it to the plain text, plus the List-Unsubscribe headers */
+  unsubscribe?: Unsubscribe;
 }): Promise<boolean> {
   const resend = getResend();
   if (!resend) {
     console.error("[resend] RESEND_API_KEY is not set — email not sent:", opts.subject);
     return false;
   }
+  const headers = opts.headers ?? (opts.unsubscribe ? broadcastHeaders(opts.unsubscribe.url) : undefined);
   try {
     const { error } = await resend.emails.send({
       from: FROM,
       to: opts.to,
       subject: opts.subject,
       html: opts.html,
-      text: opts.text,
-      ...(opts.headers ? { headers: opts.headers } : {}),
+      text: opts.unsubscribe ? opts.text + unsubscribeFooterText(opts.unsubscribe) : opts.text,
+      ...(headers ? { headers } : {}),
     });
     if (error) {
       console.error("[resend] send error:", error);
@@ -219,6 +265,7 @@ async function send(opts: {
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ADMIN NOTIFICATIONS
+// Sent only to the team inbox (RESEND_ADMIN_EMAIL), so no unsubscribe line.
 // ══════════════════════════════════════════════════════════════════════════════
 
 export async function notifyAdminContact(data: {
@@ -328,6 +375,7 @@ export async function sendContactConfirmationEmail(data: {
   topic: string;
 }): Promise<boolean> {
   const h = escapeFields(data);
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
   const html = baseEmail("#FFFF00", `
     ${heading("We got your message", "#FFFF00")}
     <p style="margin:0 0 24px;color:#888;font-size:14px;line-height:1.7;">
@@ -340,13 +388,14 @@ export async function sendContactConfirmationEmail(data: {
       </p>
     </div>
     ${ctaButton(`${APP_URL}`, "Visit Dine At Night", "#FFFF00")}
-  `);
+  `, undefined, unsubscribe);
 
   return send({
     to: data.email,
     subject: `We got your message — Dine At Night`,
     html,
     text: `Hi ${data.name}, we received your message about "${data.topic}" and will reply within 24–48 hours.`,
+    unsubscribe,
   });
 }
 
@@ -369,6 +418,7 @@ export async function sendTicketConfirmationEmail(data: {
 }): Promise<boolean> {
   const h = escapeFields(data);
   const isGuest = !!data.sentBy;
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
   const guests = (data.guests ?? []).map((g) => ({ name: escapeHtml(g.name), email: escapeHtml(g.email) }));
   const amountNaira = (h.amount / 100).toLocaleString("en-NG", {
     style: "currency",
@@ -417,7 +467,7 @@ export async function sendTicketConfirmationEmail(data: {
       Screenshot or save your ticket. Present the QR code at the entrance.<br/>
       See you under the neon lights!
     </p>
-  `);
+  `, undefined, unsubscribe);
 
   return send({
     to: data.email,
@@ -426,6 +476,7 @@ export async function sendTicketConfirmationEmail(data: {
       : `Your Ticket — ${data.eventTitle} | Dine At Night`,
     html,
     text: `Hi ${data.name}, ${isGuest ? `${data.sentBy} got you a ticket for ${data.eventTitle}.` : `your ticket for ${data.eventTitle} is confirmed.`}\nReference: ${data.reference}\nView ticket: ${APP_URL}/tickets/${data.reference}${data.guests?.length ? `\nTickets were also emailed to: ${data.guests.map((g) => `${g.name} (${g.email})`).join(", ")}` : ""}`,
+    unsubscribe,
   });
 }
 
@@ -436,6 +487,7 @@ export async function sendVendorAppliedEmail(data: {
   categories?: string[];
 }): Promise<boolean> {
   const h = escapeFields(data);
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
   const html = baseEmail("#FFFF00", `
     ${heading("Application Received", "#FFFF00")}
     <p style="margin:0 0 24px;color:#888;font-size:14px;line-height:1.7;">
@@ -463,13 +515,14 @@ export async function sendVendorAppliedEmail(data: {
     <p style="margin:24px 0 0;color:#808080;font-size:12px;text-align:center;">
       Follow us for updates: <a href="https://instagram.com/dineatnight" style="color:#FFFF00;text-decoration:none;">@dineatnight</a>
     </p>
-  `);
+  `, undefined, unsubscribe);
 
   return send({
     to: data.email,
     subject: `Application Received — ${data.brandName} | Dine At Night`,
     html,
     text: `Hi ${data.ownerName}, your application for ${data.brandName} has been received. We'll reach out closer to the event date.`,
+    unsubscribe,
   });
 }
 
@@ -482,6 +535,8 @@ type ApprovalEmailData = {
   eventTitle?: string;
   eventDate?: string; // ISO date string
   venue?: string;
+  /** The vendor's own link; the admin preview leaves it out and shows the plain /unsubscribe page */
+  unsubscribeUrl?: string;
 };
 
 /**
@@ -502,6 +557,7 @@ export function renderVendorApprovalEmail(data: Omit<ApprovalEmailData, "email">
   };
   const accent = "#00FF41";
   const preview = renderLine(data.template.preview, vars);
+  const unsubscribe = { url: data.unsubscribeUrl ?? `${APP_URL}/unsubscribe`, transactional: true };
   const html = baseEmail(
     accent,
     `
@@ -510,13 +566,20 @@ export function renderVendorApprovalEmail(data: Omit<ApprovalEmailData, "email">
     <p style="margin:24px 0 0;color:#808080;font-size:11px;line-height:1.6;">To make sure our emails reach you, please add ${escapeHtml(FROM_EMAIL)} to your contacts. If this landed in spam or promotions, mark it “Not spam”.</p>
   `,
     preview ? escapeHtml(preview) : undefined,
+    unsubscribe,
   );
-  return { subject: renderLine(data.template.subject, vars), html, text: renderBodyText(data.template.body, vars) };
+  return {
+    subject: renderLine(data.template.subject, vars),
+    html,
+    text: renderBodyText(data.template.body, vars) + unsubscribeFooterText(unsubscribe),
+  };
 }
 
 export async function sendVendorApprovalEmail(data: ApprovalEmailData): Promise<boolean> {
-  const { subject, html, text } = renderVendorApprovalEmail(data);
-  return send({ to: data.email, subject, html, text });
+  const unsubscribeUrl = await unsubscribeLinkFor(data.email);
+  const { subject, html, text } = renderVendorApprovalEmail({ ...data, unsubscribeUrl });
+  // The text already ends with the unsubscribe line, so only the headers are added here
+  return send({ to: data.email, subject, html, text, headers: broadcastHeaders(unsubscribeUrl) });
 }
 
 /** Decline / revoke emails. (Approvals use sendVendorApprovalEmail.) */
@@ -531,6 +594,7 @@ export async function sendVendorStatusEmail(data: {
   const isDeclined = h.status === "declined";
   const accent = isDeclined ? "#FF3333" : "#FFFF00";
   const statusLabel = isDeclined ? "Application Update" : "Approval Revoked";
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
 
   const bodyContent = isDeclined ? `
     <p style="margin:0 0 20px;color:#888;font-size:14px;line-height:1.7;">
@@ -561,7 +625,7 @@ export async function sendVendorStatusEmail(data: {
   const html = baseEmail(accent, `
     ${heading(statusLabel, accent)}
     ${bodyContent}
-  `);
+  `, undefined, unsubscribe);
 
   return send({
     to: data.email,
@@ -572,11 +636,13 @@ export async function sendVendorStatusEmail(data: {
     text: isDeclined
       ? `Hi ${data.ownerName}, unfortunately ${data.brandName} was not selected for this edition.`
       : `Hi ${data.ownerName}, the approval for ${data.brandName} has been revoked.${data.reason ? " Reason: " + data.reason : ""}`,
+    unsubscribe,
   });
 }
 
 export async function sendNewsletterWelcomeEmail(email: string): Promise<boolean> {
-  const unsubUrl = await generateUnsubscribeUrl(email);
+  // A newsletter email, so no "you'll still get your tickets" line
+  const unsubscribe = { url: await unsubscribeLinkFor(email), transactional: false };
 
   const html = baseEmail("#FFFF00", `
     <div style="text-align:center;margin-bottom:28px;">
@@ -607,24 +673,17 @@ export async function sendNewsletterWelcomeEmail(email: string): Promise<boolean
     <p style="margin:32px 0 4px;color:#555;font-size:13px;text-align:center;line-height:1.8;">
       Stay hungry. Stay out late.
     </p>
-    <p style="margin:0 0 24px;color:#FFFF00;font-size:13px;font-weight:700;text-align:center;letter-spacing:0.1em;">
+    <p style="margin:0;color:#FFFF00;font-size:13px;font-weight:700;text-align:center;letter-spacing:0.1em;">
       — Dine At Night
     </p>
-
-    <p style="margin:0;text-align:center;">
-      <a href="${unsubUrl}" style="color:#808080;font-size:10px;text-decoration:underline;">Unsubscribe</a>
-    </p>
-  `);
+  `, undefined, unsubscribe);
 
   return send({
     to: email,
     subject: `Welcome to Dine At Night`,
     html,
-    text: `You're on the Dine At Night list! You'll be first to know about events, tickets, and vendor reveals.\n\nSee upcoming events: ${APP_URL}/event\n\nStay hungry. Stay out late.\n— Dine At Night\n\nUnsubscribe: ${unsubUrl}`,
-    headers: {
-      "List-Unsubscribe": `<${unsubUrl}>`,
-      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-    },
+    text: `You're on the Dine At Night list! You'll be first to know about events, tickets, and vendor reveals.\n\nSee upcoming events: ${APP_URL}/event\n\nStay hungry. Stay out late.\n— Dine At Night`,
+    unsubscribe,
   });
 }
 
@@ -658,6 +717,7 @@ export async function sendOrderStatusEmail(data: {
   };
 
   const cfg = configs[h.deliveryStatus];
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
 
   const html = baseEmail(cfg.accent, `
     <div style="text-align:center;margin-bottom:24px;">
@@ -680,13 +740,14 @@ export async function sendOrderStatusEmail(data: {
     ${h.deliveryStatus === "returned"
       ? ctaButton(`${APP_URL}/contact`, "Contact Support", cfg.accent)
       : ctaButton(`${APP_URL}/shop`, "Shop More →", cfg.accent)}
-  `);
+  `, undefined, unsubscribe);
 
   return send({
     to: data.email,
     subject: `Order ${cfg.title} — ${data.reference} | Dine At Night`,
     html,
     text: `Hi ${data.name}, your order ${data.reference} status: ${cfg.title}. ${cfg.message}${data.note ? " Note: " + data.note : ""}`,
+    unsubscribe,
   });
 }
 
@@ -694,7 +755,7 @@ export async function sendOrderStatusEmail(data: {
 /**
  * One copy of the email admins compose on /admin/subscribers. The real send
  * batches through /api/admin/newsletter; this single-recipient version is for
- * test samples. Vendor sends carry no unsubscribe link (see broadcastEmail.ts).
+ * test samples. Every audience gets the recipient's unsubscribe link.
  */
 export async function sendBroadcastEmail(data: {
   email: string;
@@ -706,7 +767,7 @@ export async function sendBroadcastEmail(data: {
   linkLabel?: string;
   audience: "subscribers" | "vendors";
 }): Promise<boolean> {
-  const unsubscribeUrl = data.audience === "vendors" ? null : await generateUnsubscribeUrl(data.email);
+  const unsubscribeUrl = await generateUnsubscribeUrl(data.email);
   const { html, text } = renderBroadcastEmail({
     subject: data.subject,
     bodyHtml: data.bodyHtml,
@@ -714,6 +775,7 @@ export async function sendBroadcastEmail(data: {
     linkUrl: data.linkUrl,
     linkLabel: data.linkLabel,
     unsubscribeUrl,
+    audience: data.audience,
   });
   return send({ to: data.email, subject: data.subject, html, text, headers: broadcastHeaders(unsubscribeUrl) });
 }

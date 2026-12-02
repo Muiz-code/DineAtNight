@@ -69,6 +69,10 @@ Two internal strings are allowed because nobody reads them on screen:
 | "Emails can't be sent right now. Please contact the site developer." (Email List) | `[newsletter/campaigns]`, `[newsletterSender]` | Neither `RESEND_API_KEY` nor `MAILJET_API_KEY` + `MAILJET_SECRET_KEY` is set. |
 | "Mailjet wasn't accepting emails…" (Sent tab counter) | `[mailjet] call refused, status …` | 401: wrong `MAILJET_API_KEY`/`MAILJET_SECRET_KEY`. 403 or per-message sender errors: the sender domain isn't validated in Mailjet. 429: over Mailjet's plan limit. |
 | A queued email stays "Scheduled" for days | `[cron/newsletters]` (or nothing at all) | No log at 07:00–08:00 UTC: the cron job isn't deployed (`vercel.json`). `CRON_SECRET is not set`: add it in Vercel and redeploy. |
+| "This unsubscribe link isn't working…" (`/unsubscribe`) | — | The link's token didn't match: `SESSION_SECRET` was changed since the email went out (old links stop working), or the link was cut or edited. |
+| "We couldn't unsubscribe you just now…" (`/unsubscribe`) | `[unsubscribe]` | The Firestore write failed — usually `FIREBASE_SERVICE_ACCOUNT` missing/invalid. |
+| An email's Unsubscribe link goes to the plain `/unsubscribe` page | `[resend] couldn't make the unsubscribe link` (or nothing) | `SESSION_SECRET` isn't set, so no personal link could be signed. The email still went out. |
+| Email links/footer show the wrong domain (e.g. `dine-at-night.vercel.app`) | — | `NEXT_PUBLIC_APP_URL` in Vercel. It's baked in at build time: change it, then redeploy. |
 | "…may not have arrived" on the Sent tab counter | `[mailjet] no response` / `[newsletterSender] … failed` with no status code | A provider call timed out or the function was cut off mid-call. Those people are deliberately never resent. |
 
 ## Environment setup gotchas
