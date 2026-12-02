@@ -31,6 +31,12 @@ export interface CouponCampaign {
   codeCount: number; // number of code documents (1 for "shared")
   maxUsesTotal: number; // unique: codeCount; shared: the use limit
   tiers: string[]; // ticket types it works for; empty = every type
+  /**
+   * Unique codes per ticket type, e.g. { "VIP": 10, "Night Market Pass": 10, "": 0 }
+   * ("" = any type). Each code also records its own `tier`, which is what checkout
+   * checks; this is the summary shown in the admin. Absent on older campaigns.
+   */
+  tierCounts?: Record<string, number>;
   expiresAt: number | null; // ms; null = never expires
   active: boolean;
   redeemedCount: number;
@@ -51,6 +57,8 @@ export interface CouponCodeDoc {
   campaignId: string;
   number: number; // 1…codeCount — "code #17 of 40"
   maxUses: number; // 1 for unique codes
+  /** Unique codes: the one ticket type this code is for. Absent/null = any type the campaign allows. */
+  tier?: string | null;
   redeemed: number;
   holds: Record<string, number>; // ticket reference → hold expiry (ms)
   redemptions: CouponRedemption[];
@@ -120,10 +128,38 @@ export function couponProblem(
   if (campaign.tiers.length && ctx.ticketType !== undefined && !campaign.tiers.includes(ctx.ticketType)) {
     return `This code only works for ${campaign.tiers.join(", ")} tickets.`;
   }
+  if (code.tier && ctx.ticketType !== undefined && ctx.ticketType !== code.tier) {
+    return `This code is for ${code.tier} tickets. Choose ${code.tier} to use it.`;
+  }
   if (usesLeft(code, ctx.now, ctx.excludeReference) <= 0) {
     return code.maxUses > 1 ? "This code has reached its limit." : "This code has already been used.";
   }
   return null;
+}
+
+/** Key for codes that work on any ticket type in tierCounts. */
+export const ANY_TIER = "";
+
+/** How many codes are set to each ticket type ("" = any type). */
+export function countByTier(codes: Pick<CouponCodeDoc, "tier">[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of codes) {
+    const k = c.tier ?? ANY_TIER;
+    out[k] = (out[k] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** "VIP ×10 · Night Market Pass ×10" — or the campaign's ticket types, or "Any ticket type". */
+export function tierSummary(c: Pick<CouponCampaign, "tiers" | "tierCounts">): string {
+  const counts = Object.entries(c.tierCounts ?? {}).filter(([, n]) => n > 0);
+  if (counts.length && !(counts.length === 1 && counts[0][0] === ANY_TIER)) {
+    return counts
+      .sort(([a], [b]) => (a === ANY_TIER ? 1 : b === ANY_TIER ? -1 : 0))
+      .map(([t, n]) => `${t === ANY_TIER ? "Any type" : t} ×${n}`)
+      .join(" · ");
+  }
+  return c.tiers.length ? c.tiers.join(", ") : "Any ticket type";
 }
 
 /** End of a calendar day ("2026-12-16") in Lagos time, as ms — coupon "valid until" dates. */

@@ -60,17 +60,21 @@ export function createFakeFirestore(seed: Record<string, Data> = {}) {
   type Query = { where: (field: string, op: string, value: unknown) => Query; get: () => Promise<{ docs: ReturnType<typeof snapshot>[] }> };
   const queryRef = (collection: string, filters: [string, unknown][] = []): Query => ({
     where: (field, _op, value) => queryRef(collection, [...filters, [field, value]]),
-    get: async () => ({ docs: [...store.entries()].filter(([path, data]) => path.startsWith(collection + "/") && filters.every(([field,value]) => data[field] === value)).map(([path,data]) => snapshot(path.slice(collection.length+1),data)) }),
+    get: async () => ({ docs: [...store.entries()].filter(([path, data]) => path.startsWith(collection + "/") && filters.every(([field,value]) => data[field] === value)).map(([path,data]) => { const id = path.slice(collection.length+1); return { ...snapshot(id,data), ref: docRef(collection, id) }; }) }),
   });
   let queue = Promise.resolve();
   const db = {
     collection: (collection: string) => ({
       ...queryRef(collection),
-      doc: (id: string) => docRef(collection, id),
+      // doc() with no id gets a new random id, like Firestore
+      doc: (id?: string) => docRef(collection, id ?? `auto${Math.random().toString(36).slice(2, 12)}`),
       get: async () => ({
         docs: [...store.entries()]
           .filter(([path]) => path.startsWith(`${collection}/`))
-          .map(([path, data]) => snapshot(path.slice(collection.length + 1), data)),
+          .map(([path, data]) => {
+            const id = path.slice(collection.length + 1);
+            return { ...snapshot(id, data), ref: docRef(collection, id) };
+          }),
       }),
     }),
     getAll: (...refs: DocRef[]) => Promise.all(refs.map((r) => r.get())),

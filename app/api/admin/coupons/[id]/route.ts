@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminEmail } from "@/lib/session";
-import { getCouponCampaign, updateCouponCampaign } from "@/lib/couponAdmin";
+import { assignCodeTiers, getCouponCampaign, updateCouponCampaign } from "@/lib/couponAdmin";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -18,7 +18,10 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   }
 }
 
-/** PATCH /api/admin/coupons/:id — { name?, active?, expiresAt? }. Admin-only. */
+/**
+ * PATCH /api/admin/coupons/:id — { name?, active?, expiresAt? }, or { tierCounts }
+ * to share out the unused codes between ticket types. Admin-only.
+ */
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   if (!(await getAdminEmail(req))) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   const { id } = await params;
@@ -29,6 +32,10 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
   try {
+    if (body.tierCounts !== undefined) {
+      const tierCounts = await assignCodeTiers(id, body.tierCounts);
+      return NextResponse.json({ ok: true, tierCounts });
+    }
     await updateCouponCampaign(id, { name: body.name, active: body.active, expiresAt: body.expiresAt });
     return NextResponse.json({ ok: true });
   } catch (err) {

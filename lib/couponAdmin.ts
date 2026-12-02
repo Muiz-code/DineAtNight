@@ -7,7 +7,16 @@
 import crypto from "crypto";
 import { adminDb } from "./firebase-admin";
 import type { DanEvent } from "./firestore";
-import { couponKey, isCouponKey, type CouponCampaign, type CouponCodeDoc, type CouponKind } from "./coupons";
+import {
+  ANY_TIER,
+  countByTier,
+  couponKey,
+  isCouponKey,
+  liveHolds,
+  type CouponCampaign,
+  type CouponCodeDoc,
+  type CouponKind,
+} from "./coupons";
 
 /** One transaction creates the campaign and all its codes (Firestore allows 500 writes). */
 export const MAX_UNIQUE_CODES = 400;
@@ -32,8 +41,30 @@ export type NewCampaignInput = {
   sharedCode?: unknown; // shared code, as typed by the admin
   maxUses?: unknown; // shared code use limit
   tiers?: unknown;
+  /** Unique codes only: how many codes for each ticket type ("" = any type). Replaces codeCount. */
+  tierCounts?: unknown;
   expiresAt?: unknown; // ms or null
 };
+
+/**
+ * { "VIP": "10", "Night Market Pass": 10, "": 0 } → { VIP: 10, "Night Market Pass": 10 }.
+ * Null when not given. Types must be on the event ("" = any type).
+ */
+function parseTierCounts(input: unknown, eventTiers: string[]): Record<string, number> | null {
+  if (input == null) return null;
+  if (typeof input !== "object" || Array.isArray(input)) fail("The number of codes for each ticket type is invalid.");
+  const out: Record<string, number> = {};
+  for (const [tier, raw] of Object.entries(input as Record<string, unknown>)) {
+    const n = raw === "" || raw == null ? 0 : Number(raw);
+    if (!Number.isInteger(n) || n < 0) fail("Enter a whole number of codes for each ticket type.");
+    if (n === 0) continue;
+    if (tier !== ANY_TIER && !eventTiers.includes(tier)) fail(`"${tier}" isn't a ticket type on this event any more.`);
+    out[tier] = n;
+  }
+  return out;
+}
+
+const total = (counts: Record<string, number>) => Object.values(counts).reduce((a, b) => a + b, 0);
 
 // A function declaration (not an arrow) so TypeScript narrows after `if (...) fail(...)`
 function fail(message: string): never {
@@ -65,8 +96,16 @@ export async function createCouponCampaign(input: NewCampaignInput, createdBy: s
   let codes: { key: string; code: string }[];
   let maxUsesTotal: number;
   let maxUsesPerCode: number;
+  // Unique codes split by ticket type: each code's `tier` (null = any type), in order
+  let tierCounts: Record<string, number> | null = null;
+  let codeTiers: (string | null)[] = [];
   if (kind === "unique") {
-    const count = Number(input.codeCount);
+    tierCounts = parseTierCounts(input.tierCounts, eventTiers);
+    if (tierCounts && total(tierCounts) === 0) fail("Enter how many codes each ticket type gets.");
+    if (tierCounts) {
+      codeTiers = Object.entries(tierCounts).flatMap(([t, n]) => Array<string | null>(n).fill(t === ANY_TIER ? null : t));
+    }
+    const count = tierCounts ? total(tierCounts) : Number(input.codeCount);
     if (!Number.isInteger(count) || count < 1 || count > MAX_UNIQUE_CODES) fail(`Number of codes must be from 1 to ${MAX_UNIQUE_CODES}.`);
     const set = new Map<string, string>();
     while (set.size < count) {
@@ -96,7 +135,10 @@ export async function createCouponCampaign(input: NewCampaignInput, createdBy: s
     kind: kind as CouponKind,
     codeCount: codes.length,
     maxUsesTotal,
-    tiers,
+    // Split by ticket type: the campaign accepts the types it has codes for (all, if
+    // some codes are for any type); each code's own `tier` narrows it further
+    tiers: tierCounts ? (tierCounts[ANY_TIER] ? [] : Object.keys(tierCounts)) : tiers,
+    ...(tierCounts ? { tierCounts } : {}),
     expiresAt,
     active: true,
     redeemedCount: 0,
@@ -118,6 +160,7 @@ export async function createCouponCampaign(input: NewCampaignInput, createdBy: s
         campaignId: campaignRef.id,
         number: i + 1,
         maxUses: maxUsesPerCode,
+        ...(tierCounts ? { tier: codeTiers[i] ?? null } : {}),
         redeemed: 0,
         holds: {},
         redemptions: [],
@@ -149,6 +192,67 @@ export async function getCouponCampaign(id: string): Promise<{ campaign: CouponC
  * Pause/resume, rename or change the expiry. The percentage off and the codes
  * are fixed once created, so every ticket's coupon record stays accurate.
  */
+/**
+ * Share out a campaign's UNUSED codes between ticket types, e.g. { VIP: 10, "Night
+ * Market Pass": 10 }. Unused = never redeemed and not held at checkout right now.
+ * Codes already on a wanted type keep it, so as few codes as possible change; unused
+ * codes left over work for any type the campaign allows. Used codes never change.
+ * Returns the new count per type ("" = any type).
+ */
+export async function assignCodeTiers(id: string, input: unknown): Promise<Record<string, number>> {
+  if (!id || id.includes("/")) fail("That campaign no longer exists.");
+  const db = adminDb();
+  const campaignRef = db.collection("coupon_campaigns").doc(id);
+  return db.runTransaction(async (tx) => {
+    const campaignSnap = await tx.get(campaignRef);
+    if (!campaignSnap.exists) fail("That campaign no longer exists.");
+    const campaign = campaignSnap.data() as CouponCampaign;
+    if (campaign.kind !== "unique") fail("A shared code can't be split between ticket types. Create a campaign with unique codes instead.");
+    const eventSnap = await tx.get(db.collection("events").doc(campaign.eventId));
+    const eventTiers = ((eventSnap.data() as DanEvent | undefined)?.ticketTypes ?? []).map((t) => t.name);
+    const wanted = parseTierCounts(input, eventTiers) ?? {};
+    delete wanted[ANY_TIER]; // whatever isn't given a type works for any type
+    const allowed = campaign.tiers.length ? campaign.tiers : eventTiers;
+    for (const t of Object.keys(wanted)) {
+      if (!allowed.includes(t)) fail(`This campaign only works for ${allowed.join(", ")} tickets.`);
+    }
+
+    const codeSnaps = await tx.get(db.collection("coupon_codes").where("campaignId", "==", id));
+    const now = Date.now();
+    const codes = codeSnaps.docs.map((d) => ({ ref: d.ref, data: d.data() as CouponCodeDoc }));
+    const free = codes
+      .filter((c) => c.data.redeemed === 0 && Object.keys(liveHolds(c.data.holds ?? {}, now)).length === 0)
+      .sort((a, b) => a.data.number - b.data.number);
+    if (total(wanted) > free.length) {
+      fail(`Only ${free.length} code${free.length === 1 ? " is" : "s are"} unused, so you can share out at most ${free.length}.`);
+    }
+
+    // Keep codes already on a wanted type, then fill each type from the rest in order
+    const next = new Map<(typeof free)[number], string | null>();
+    const left = { ...wanted };
+    for (const c of free) {
+      const t = c.data.tier ?? null;
+      if (t && (left[t] ?? 0) > 0) {
+        next.set(c, t);
+        left[t]--;
+      }
+    }
+    const rest = free.filter((c) => !next.has(c));
+    for (const [t, n] of Object.entries(left)) {
+      for (let i = 0; i < n; i++) next.set(rest.shift()!, t);
+    }
+    for (const c of rest) next.set(c, null);
+
+    for (const [c, t] of next) {
+      if ((c.data.tier ?? null) !== t) tx.update(c.ref, { tier: t });
+    }
+    // Used and held codes keep their type; unused ones take the new one
+    const tierCounts = countByTier(codes.map((c) => ({ tier: next.has(c) ? next.get(c) : (c.data.tier ?? null) })));
+    tx.update(campaignRef, { tierCounts });
+    return tierCounts;
+  });
+}
+
 export async function updateCouponCampaign(id: string, input: { name?: unknown; active?: unknown; expiresAt?: unknown }): Promise<void> {
   const update: Partial<CouponCampaign> = {};
   if (input.name !== undefined) {

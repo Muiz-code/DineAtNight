@@ -265,3 +265,71 @@ describe("createCouponCampaign", () => {
     await expect(createCouponCampaign({ name: "Shared", eventId: "ev", percentOff: 20, kind: "shared", sharedCode: "dan-aaaa22", maxUses: 10 }, "a")).rejects.toThrow(/already used/);
   });
 });
+
+describe("codes for a particular ticket type", () => {
+  beforeEach(() => seed());
+  const { assignCodeTiersP } = { assignCodeTiersP: import("@/lib/couponAdmin").then((m) => m.assignCodeTiers) };
+  const codesOf = (id: string) =>
+    [...fake.store.entries()]
+      .filter(([p, d]) => p.startsWith("coupon_codes/") && d.campaignId === id)
+      .map(([path, d]) => ({ path, ...(d as Record<string, unknown>) }) as Record<string, unknown> & { path: string })
+      .sort((a, b) => Number(a.number) - Number(b.number));
+
+  it("a code for VIP is refused on another ticket type, in plain words", () => {
+    const vip = code({ tier: "VIP" });
+    expect(couponProblem(campaign(), vip, { eventId: "ev", ticketType: "VIP", now: 0 })).toBeNull();
+    expect(couponProblem(campaign(), vip, { eventId: "ev", ticketType: "Night Market Pass", now: 0 })).toBe(
+      "This code is for VIP tickets. Choose VIP to use it.",
+    );
+    // older codes without a type keep working on any type
+    expect(couponProblem(campaign(), code(), { eventId: "ev", ticketType: "VIP", now: 0 })).toBeNull();
+  });
+
+  it("creates codes split between ticket types", async () => {
+    const c = await createCouponCampaign(
+      { name: "Yousend", eventId: "ev", percentOff: 100, kind: "unique", tierCounts: { VIP: 3, "Night Market Pass": "2", "": 1 }, expiresAt: null },
+      "admin@x.com",
+    );
+    expect(c.codeCount).toBe(6);
+    expect(c.tierCounts).toEqual({ VIP: 3, "Night Market Pass": 2, "": 1 });
+    expect(c.tiers).toEqual([]); // some codes are for any type
+    const tiers = codesOf(c.id!).map((d) => d.tier);
+    expect(tiers.filter((t) => t === "VIP")).toHaveLength(3);
+    expect(tiers.filter((t) => t === "Night Market Pass")).toHaveLength(2);
+    expect(tiers.filter((t) => t === null)).toHaveLength(1);
+  });
+
+  it("only VIP and Night Market codes: the campaign accepts just those types", async () => {
+    const c = await createCouponCampaign({ name: "Split", eventId: "ev", percentOff: 50, kind: "unique", tierCounts: { VIP: 1, "Night Market Pass": 1 } }, "a");
+    expect(c.tiers.sort()).toEqual(["Night Market Pass", "VIP"]);
+  });
+
+  it("checks the numbers", async () => {
+    const base = { name: "X campaign", eventId: "ev", percentOff: 100, kind: "unique" };
+    await expect(createCouponCampaign({ ...base, tierCounts: { VIP: 0 } }, "a")).rejects.toThrow(/how many codes each ticket type/);
+    await expect(createCouponCampaign({ ...base, tierCounts: { Gold: 2 } }, "a")).rejects.toThrow(/isn't a ticket type/);
+    await expect(createCouponCampaign({ ...base, tierCounts: { VIP: -1 } }, "a")).rejects.toThrow(/whole number/);
+    await expect(createCouponCampaign({ ...base, tierCounts: { VIP: 401 } }, "a")).rejects.toThrow(/1 to 400/);
+  });
+
+  it("shares out an existing campaign's UNUSED codes; used ones never change", async () => {
+    const assignCodeTiers = await assignCodeTiersP;
+    const c = await createCouponCampaign({ name: "Yousend", eventId: "ev", percentOff: 100, kind: "unique", codeCount: 6 }, "a");
+    const first = codesOf(c.id!)[0];
+    fake.store.set(first.path, { ...(fake.store.get(first.path) as object), redeemed: 1 }); // code #1 already used
+
+    const counts = await assignCodeTiers(c.id!, { VIP: 2, "Night Market Pass": "2" });
+    expect(counts).toEqual({ "": 2, VIP: 2, "Night Market Pass": 2 });
+    const after = codesOf(c.id!);
+    expect(after[0].tier).toBeUndefined(); // the used code is untouched
+    expect(after.slice(1).map((d) => d.tier ?? null)).toEqual(["VIP", "VIP", "Night Market Pass", "Night Market Pass", null]);
+    expect((get(`coupon_campaigns/${c.id}`) as Record<string, unknown>).tierCounts).toEqual(counts);
+
+    // Doing it again keeps codes already on a type where it can
+    await assignCodeTiers(c.id!, { VIP: 1, "Night Market Pass": 2 });
+    expect(codesOf(c.id!).slice(1).map((d) => d.tier ?? null)).toEqual(["VIP", null, "Night Market Pass", "Night Market Pass", null]);
+
+    await expect(assignCodeTiers(c.id!, { VIP: 6 })).rejects.toThrow(/Only 5 codes are unused/);
+    await expect(assignCodeTiers(c.id!, { Gold: 1 })).rejects.toThrow(/isn't a ticket type/);
+  });
+});

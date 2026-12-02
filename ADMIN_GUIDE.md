@@ -202,7 +202,9 @@ Use coupon codes for sponsor promos (e.g. "Naira card holders get a free ticket"
    - 3 tickets at ₦5,000 with a 100% code: the buyer pays **₦10,000** and gets 3 tickets
    - 3 tickets at ₦5,000 with a 50% code: the buyer pays **₦12,500**
    The percentage can't be changed after the codes are created.
-4. **Works for which ticket types?** Pick types to limit the code (e.g. only Night Market Pass, so it can't be used for VIP). Pick none to allow every type.
+4. **Ticket types:**
+   - **Unique codes:** enter **how many codes each ticket type gets**, e.g. VIP 10 and Night Market Pass 30. Each code then only works for its own type (choosing another type at checkout shows *"This code is for VIP tickets"*). Use the **Any ticket type** row for codes that work on every type.
+   - **One shared code:** pick which types it works for, or none for every type.
 5. **Codes:**
    - **Unique codes** (best for sponsors): e.g. 40 different codes like `DAN-7KQ2X9`, each works once
    - **One shared code**: one code for everyone (e.g. `NAIRACARD`) with a total number of uses
@@ -210,7 +212,11 @@ Use coupon codes for sponsor promos (e.g. "Naira card holders get a free ticket"
 
 ### Sending codes to a sponsor
 
-Open the campaign, then **Copy codes** or **Export** (Excel with code number, code and status). Send the list to the sponsor, who gives one code to each person.
+Open the campaign, then **Copy codes** or **Export** (Excel with code number, code, **ticket type** and status). Send the list to the sponsor, who gives one code to each person.
+
+### Changing which ticket types the codes are for
+
+Open the campaign and click **Assign to ticket types**. Enter how many of the **unused** codes each type should get; the rest work for any type. Codes already used never change, and codes already on a type keep it where possible, so as few codes as possible change. If the sponsor already has the list, send them the new Export so they know which codes are for which type.
 
 ### Tracking
 

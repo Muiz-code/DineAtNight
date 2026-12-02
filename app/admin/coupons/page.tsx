@@ -6,7 +6,7 @@ import { ArrowLeft, Copy, Download, Pause, Play, Plus, TicketPercent, X } from "
 import * as XLSX from "xlsx";
 import { getAllEvents, type DanEvent } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
-import { endOfLagosDay, liveHolds, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
+import { endOfLagosDay, liveHolds, tierSummary, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
 import { adminFetch } from "@/lib/adminSessionClient";
 
 const inputCls =
@@ -35,6 +35,8 @@ const EMPTY = {
   sharedCode: "",
   maxUses: "40",
   tiers: [] as string[],
+  /** Unique codes: how many each ticket type gets ("" = any type), as typed */
+  tierCounts: {} as Record<string, string>,
   noExpiry: true,
   expiryDate: "",
 };
@@ -57,6 +59,10 @@ export default function AdminCouponsPage() {
   const [openLoading, setOpenLoading] = useState(false);
   const [actionError, setActionError] = useState("");
   const [copied, setCopied] = useState(false);
+  // "Assign to ticket types" on an open campaign: unused codes per type, as typed
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignCounts, setAssignCounts] = useState<Record<string, string>>({});
+  const [assigning, setAssigning] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -96,6 +102,10 @@ export default function AdminCouponsPage() {
 
   const selectedEvent = events.find((e) => e.id === form.eventId);
   const eventTiers = selectedEvent?.ticketTypes ?? [];
+  // Unique codes on an event with ticket types are split per type; otherwise one number
+  const splitByTier = form.kind === "unique" && eventTiers.length > 0;
+  const tierTotal = Object.values(form.tierCounts).reduce((n, v) => n + (Number(v) || 0), 0);
+  const codeTotal = splitByTier ? tierTotal : Number(form.codeCount) || 0;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +115,7 @@ export default function AdminCouponsPage() {
       expiresAt = endOfLagosDay(form.expiryDate);
       if (expiresAt === null) return setFormError("Choose an expiry date, or tick No expiry.");
     }
+    if (splitByTier && tierTotal < 1) return setFormError("Enter how many codes each ticket type gets.");
     setSaving(true);
     try {
       const res = await adminFetch("/api/admin/coupons", {
@@ -115,8 +126,11 @@ export default function AdminCouponsPage() {
           eventId: form.eventId,
           percentOff: Number(form.percentOff),
           kind: form.kind,
-          ...(form.kind === "unique" ? { codeCount: Number(form.codeCount) } : { sharedCode: form.sharedCode, maxUses: Number(form.maxUses) }),
-          tiers: form.tiers,
+          ...(form.kind === "shared"
+            ? { sharedCode: form.sharedCode, maxUses: Number(form.maxUses), tiers: form.tiers }
+            : splitByTier
+              ? { tierCounts: Object.fromEntries(Object.entries(form.tierCounts).map(([t, v]) => [t, Number(v) || 0])) }
+              : { codeCount: Number(form.codeCount) }),
           expiresAt,
         }),
       });
@@ -128,7 +142,7 @@ export default function AdminCouponsPage() {
       const c = data.campaign as CouponCampaign;
       await logAdminAction(
         "CREATE_COUPON_CAMPAIGN",
-        `Created coupon campaign "${c.name}" — ${c.percentOff}% off, ${c.kind === "unique" ? `${c.codeCount} unique codes` : `shared code, ${c.maxUsesTotal} uses`}`,
+        `Created coupon campaign "${c.name}" — ${c.percentOff}% off, ${c.kind === "unique" ? `${c.codeCount} unique codes (${tierSummary(c)})` : `shared code, ${c.maxUsesTotal} uses`}`,
         { type: "coupon", id: c.id, name: c.name },
       );
       setCreating(false);
@@ -165,9 +179,37 @@ export default function AdminCouponsPage() {
     }
   };
 
+  const saveAssignment = async (c: CouponCampaign) => {
+    setAssigning(true);
+    setActionError("");
+    const tierCounts = Object.fromEntries(Object.entries(assignCounts).map(([t, v]) => [t, Number(v) || 0]));
+    try {
+      const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tierCounts }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error ?? "Couldn't save the ticket types. Please try again.");
+        return;
+      }
+      const summary = tierSummary({ tiers: c.tiers, tierCounts: data.tierCounts });
+      await logAdminAction("UPDATE_COUPON_CAMPAIGN", `Shared out the codes of "${c.name}" between ticket types: ${summary}`, { type: "coupon", id: c.id, name: c.name });
+      setAssignOpen(false);
+      await load();
+      await openCampaign(c.id!);
+    } catch (err) {
+      console.error("[admin/coupons] assign tiers failed:", err);
+      setActionError("Network error. Please check your connection and try again.");
+    } finally {
+      setAssigning(false);
+    }
+  };
+
   const exportCodes = (c: CouponCampaign, codes: CouponCodeDoc[]) => {
     const rows = codes.flatMap((code) => {
-      const base = { "#": code.number, Code: code.code, "% off": c.percentOff };
+      const base = { "#": code.number, Code: code.code, "Ticket type": code.tier ?? (c.tiers.length ? c.tiers.join(" / ") : "Any"), "% off": c.percentOff };
       if (!code.redemptions?.length) return [{ ...base, Status: "Unused", "Used by": "", Email: "", "Ticket reference": "", "Used at": "" }];
       return code.redemptions.map((r) => ({
         ...base,
@@ -195,6 +237,19 @@ export default function AdminCouponsPage() {
     const { campaign: c, codes } = open;
     const st = statusOf(c);
     const now = Date.now();
+    // For "Assign to ticket types": the types this campaign can use, and its unused codes
+    const campaignEvent = events.find((e) => e.id === c.eventId);
+    const assignable = c.tiers.length ? c.tiers : (campaignEvent?.ticketTypes ?? []).map((t) => t.name);
+    const unusedCount = codes.filter((code) => code.redeemed === 0 && !Object.keys(liveHolds(code.holds, now)).length).length;
+    const assignTotal = Object.values(assignCounts).reduce((n, v) => n + (Number(v) || 0), 0);
+    const openAssign = () => {
+      const current: Record<string, string> = {};
+      for (const code of codes) {
+        if (code.redeemed === 0 && code.tier) current[code.tier] = String((Number(current[code.tier]) || 0) + 1);
+      }
+      setAssignCounts(current);
+      setAssignOpen(true);
+    };
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         <button onClick={() => setOpen(null)} className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500 hover:text-white">
@@ -204,7 +259,7 @@ export default function AdminCouponsPage() {
           <div>
             <h1 className="text-2xl font-bold uppercase tracking-widest text-white">{c.name}</h1>
             <p className="text-gray-500 text-xs mt-1">
-              {c.eventTitle} · {c.percentOff}% off one ticket · {c.tiers.length ? c.tiers.join(", ") : "Any ticket type"} ·{" "}
+              {c.eventTitle} · {c.percentOff}% off one ticket · {tierSummary(c)} ·{" "}
               {c.expiresAt ? `Valid until ${dateLabel(c.expiresAt)}` : "No expiry"}
             </p>
           </div>
@@ -263,10 +318,80 @@ export default function AdminCouponsPage() {
         </div>
         {actionError && <p className="text-[#FF3333] text-sm">{actionError}</p>}
 
+        {/* Ticket types: which codes work for which type (unique codes only) */}
+        {c.kind === "unique" && assignable.length > 0 && (
+          <div className="rounded-xl border border-white/8 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <p className="text-[10px] text-gray-500 uppercase tracking-widest">Ticket types</p>
+                <p className="text-sm text-gray-200 mt-0.5">{tierSummary(c)}</p>
+              </div>
+              {!assignOpen && (
+                <button
+                  onClick={openAssign}
+                  disabled={unusedCount === 0}
+                  className="px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] disabled:opacity-30"
+                >
+                  Assign to ticket types
+                </button>
+              )}
+            </div>
+            {assignOpen && (
+              <div className="space-y-2">
+                <p className="text-gray-500 text-xs">
+                  Share out the {unusedCount} unused code{unusedCount === 1 ? "" : "s"}. Codes already used stay as they are.
+                  Any left over work for {c.tiers.length ? c.tiers.join(", ") : "any ticket type"}.
+                </p>
+                <div className="rounded-lg border border-white/8 divide-y divide-white/5">
+                  {assignable.map((t) => (
+                    <label key={t} className="flex items-center gap-3 px-3 py-2">
+                      <span className="flex-1 text-sm text-gray-200">{t}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max={unusedCount}
+                        inputMode="numeric"
+                        value={assignCounts[t] ?? ""}
+                        placeholder="0"
+                        aria-label={`Codes for ${t}`}
+                        onChange={(e) => setAssignCounts({ ...assignCounts, [t]: e.target.value })}
+                        className={`${inputCls} w-24 py-1.5! text-right`}
+                      />
+                    </label>
+                  ))}
+                  <div className="flex items-center gap-3 px-3 py-2 text-sm">
+                    <span className="flex-1 text-gray-500">Any ticket type (the rest)</span>
+                    <span className={`w-24 text-right ${assignTotal > unusedCount ? "text-[#FF3333]" : "text-gray-300"}`}>
+                      {Math.max(0, unusedCount - assignTotal)}
+                    </span>
+                  </div>
+                </div>
+                {assignTotal > unusedCount && (
+                  <p className="text-[#FF3333] text-xs">That&apos;s {assignTotal} codes, but only {unusedCount} are unused.</p>
+                )}
+                <div className="flex gap-2 justify-end">
+                  <button onClick={() => setAssignOpen(false)} disabled={assigning} className="px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:text-white">
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => saveAssignment(c)}
+                    disabled={assigning || assignTotal > unusedCount}
+                    className="px-4 py-2 rounded-lg text-black text-xs font-bold uppercase tracking-widest disabled:opacity-40"
+                    style={{ background: "#FFFF00" }}
+                  >
+                    {assigning ? "Saving…" : "Save ticket types"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="rounded-xl border border-white/8 overflow-hidden">
-          <div className="grid grid-cols-[3rem_1fr_1.2fr_1fr] gap-3 px-4 py-2.5 border-b border-white/8 text-[10px] text-gray-500 uppercase tracking-widest">
+          <div className="grid grid-cols-[3rem_1fr_1fr_1.2fr_1fr] gap-3 px-4 py-2.5 border-b border-white/8 text-[10px] text-gray-500 uppercase tracking-widest">
             <span>#</span>
             <span>Code</span>
+            <span>Ticket type</span>
             <span>Used by</span>
             <span>Status</span>
           </div>
@@ -275,9 +400,10 @@ export default function AdminCouponsPage() {
             const last = code.redemptions?.[code.redemptions.length - 1];
             const used = code.redeemed > 0;
             return (
-              <div key={code.code} className="grid grid-cols-[3rem_1fr_1.2fr_1fr] gap-3 px-4 py-3 border-b border-white/5 last:border-0 text-sm items-center">
+              <div key={code.code} className="grid grid-cols-[3rem_1fr_1fr_1.2fr_1fr] gap-3 px-4 py-3 border-b border-white/5 last:border-0 text-sm items-center">
                 <span className="text-gray-600 font-mono text-xs">{code.number}</span>
                 <span className="text-white font-mono">{code.code}</span>
+                <span className="text-xs text-gray-400 truncate">{code.tier ?? (c.tiers.length ? c.tiers.join(", ") : "Any")}</span>
                 <span className="min-w-0">
                   {last ? (
                     <>
@@ -359,7 +485,7 @@ export default function AdminCouponsPage() {
                 <div className="flex-1 min-w-0">
                   <p className="text-white text-sm font-medium truncate">{c.name}</p>
                   <p className="text-gray-600 text-xs truncate">
-                    {c.eventTitle} · {c.percentOff}% off · {c.kind === "unique" ? `${c.codeCount} codes` : "shared code"} ·{" "}
+                    {c.eventTitle} · {c.percentOff}% off · {c.kind === "unique" ? `${c.codeCount} codes (${tierSummary(c)})` : "shared code"} ·{" "}
                     {c.expiresAt ? `until ${dateLabel(c.expiresAt)}` : "no expiry"}
                   </p>
                 </div>
@@ -404,7 +530,7 @@ export default function AdminCouponsPage() {
                 <select
                   required
                   value={form.eventId}
-                  onChange={(e) => setForm({ ...form, eventId: e.target.value, tiers: [] })}
+                  onChange={(e) => setForm({ ...form, eventId: e.target.value, tiers: [], tierCounts: {} })}
                   className={`${inputCls} bg-[#0a0a0a] cursor-pointer`}
                 >
                   <option value="">Choose an event</option>
@@ -430,7 +556,7 @@ export default function AdminCouponsPage() {
                 </p>
               </div>
 
-              {eventTiers.length > 0 && (
+              {form.kind === "shared" && eventTiers.length > 0 && (
                 <div>
                   <label className={labelCls}>Works for which ticket types?</label>
                   <div className="flex flex-wrap gap-2">
@@ -475,7 +601,35 @@ export default function AdminCouponsPage() {
                 </div>
               </div>
 
-              {form.kind === "unique" ? (
+              {splitByTier ? (
+                <div>
+                  <label className={labelCls}>How many codes for each ticket type? *</label>
+                  <div className="rounded-xl border border-white/8 divide-y divide-white/5">
+                    {[...eventTiers.map((t) => ({ key: t.name, label: t.name, hint: `₦${t.price.toLocaleString()}` })), { key: "", label: "Any ticket type", hint: "works on every type" }].map((row) => (
+                      <label key={row.key || "any"} className="flex items-center gap-3 px-3 py-2">
+                        <span className="flex-1 min-w-0 text-sm text-gray-200 truncate">
+                          {row.label} <span className="text-gray-600 text-xs">· {row.hint}</span>
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="400"
+                          inputMode="numeric"
+                          value={form.tierCounts[row.key] ?? ""}
+                          placeholder="0"
+                          aria-label={`Codes for ${row.label}`}
+                          onChange={(e) => setForm({ ...form, tierCounts: { ...form.tierCounts, [row.key]: e.target.value } })}
+                          className={`${inputCls} w-24 py-1.5! text-right`}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-gray-600 text-xs mt-1.5">
+                    {tierTotal} code{tierTotal === 1 ? "" : "s"} in total. Each code only works for its ticket type, so you
+                    can hand the right codes to each group. You can change this later for codes nobody has used.
+                  </p>
+                </div>
+              ) : form.kind === "unique" ? (
                 <div>
                   <label className={labelCls}>How many codes? *</label>
                   <input required type="number" min="1" max="400" value={form.codeCount} onChange={(e) => setForm({ ...form, codeCount: e.target.value })} className={`${inputCls} w-28`} />
@@ -515,7 +669,7 @@ export default function AdminCouponsPage() {
                 className="w-full py-3 rounded-full font-bold uppercase tracking-widest text-sm text-black disabled:opacity-40"
                 style={{ background: "#FFFF00", boxShadow: "0 0 20px rgba(255,255,0,0.3)" }}
               >
-                {saving ? "Creating…" : form.kind === "unique" ? `Create ${form.codeCount || 0} codes` : "Create code"}
+                {saving ? "Creating…" : form.kind === "unique" ? `Create ${codeTotal} code${codeTotal === 1 ? "" : "s"}` : "Create code"}
               </button>
             </motion.form>
           </motion.div>
