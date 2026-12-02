@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import {
   collection, getDocs, orderBy, query, where,
-  doc, deleteDoc, writeBatch, addDoc, setDoc, updateDoc, serverTimestamp, Timestamp,
+  doc, deleteDoc, writeBatch, setDoc, serverTimestamp, Timestamp,
+  type DocumentData,
 } from "firebase/firestore";
 import { db, getAuthClient } from "@/lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
@@ -15,8 +16,11 @@ import * as XLSX from "xlsx";
 import RichTextEditor from "@/app/admin/_components/RichTextEditor";
 import EmailAttachmentPicker from "@/app/admin/_components/EmailAttachmentPicker";
 import EmailPreviewModal, { type BroadcastPreviewInput } from "@/app/admin/_components/EmailPreviewModal";
-import { MAX_RECIPIENTS_WITH_ATTACHMENTS, formatBytes, type EmailAttachment } from "@/lib/emailAttachments";
+import CampaignCounter, { type CampaignAction, type CampaignInfo } from "@/app/admin/_components/CampaignCounter";
+import { formatBytes, type EmailAttachment } from "@/lib/emailAttachments";
+import { MAX_COPY_RECIPIENTS, copyListProblem, parseCopyList } from "@/lib/emailCopies";
 import { attachmentDownloadUrl, uploadEmailImage } from "@/lib/emailUploads";
+import { estimateQueue, isActiveStatus, readProgress, type CampaignStatus } from "@/lib/newsletterQueue";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface SubscriberRow { id: string; email: string; subscribedAt?: string; source: "newsletter" }
@@ -39,11 +43,23 @@ interface SentNewsletter {
   linkLabel?: string;
   sentAt: Timestamp;
   recipientCount: number;
+  /** Older sends: who got it. Queued campaigns: everyone it's for (sent or still queued). */
   recipients: string[];
+  /** False when a campaign's recipients couldn't be loaded (Resend to new is then held back) */
+  recipientsLoaded: boolean;
+  /** "Send a copy to" addresses that got a copy (not on the list; never resent) */
+  copiedTo?: string[];
   audience: Audience;
+  /**
+   * Queued campaigns (sent by the server, lib/newsletterSender.ts) — absent on
+   * older sends, which the page sent itself and saved here.
+   */
+  campaign?: CampaignInfo;
+  /** "Resend to new": the Sent item this went out again for */
+  resendOf?: string;
 }
 
-/** What the page sends to /api/admin/newsletter, apart from the recipients */
+/** What the page sends to the newsletter routes, apart from the recipients */
 interface SendPayload {
   subject: string;
   bodyHtml?: string;
@@ -54,64 +70,82 @@ interface SendPayload {
   attachments: EmailAttachment[];
 }
 
-type SendOutcome = {
-  delivered: string[];
-  failed: number;
-  /** Sanitized body as the server sent it (from the first successful request) */
-  stored: { bodyHtml: string; text: string } | null;
-  /** Plain-language reason the send stopped early, if it did */
-  error: string;
-};
+type ApiResult = { ok: boolean; error?: string; message?: string; status?: CampaignStatus | null };
 
-/** Recipients per request: one email at a time with attachments (Resend can't batch them), else batches of 50 */
-const CHUNK_PLAIN = 500;
-
-async function postNewsletter(payload: SendPayload & { emails: string[]; test?: boolean }) {
+/** Calls an admin route with JSON. Never throws: failures come back as a plain-language `error`. */
+async function callApi(url: string, method: "GET" | "POST" | "DELETE", body?: object): Promise<ApiResult & Record<string, unknown>> {
   try {
-    const res = await fetch("/api/admin/newsletter", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    const res = await fetch(url, {
+      method,
+      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     });
-    // A crashed route replies with an HTML error page, not JSON
+    // A crashed or timed-out route replies with an HTML error page, not JSON
     const data = await res.json().catch(() => null);
     if (!data) {
-      console.error("[subscribers] newsletter route returned no JSON, status", res.status);
-      return { ok: false as const, error: "Something went wrong sending the email. Please try again." };
+      console.error(`[subscribers] ${url} returned no JSON, status`, res.status);
+      return { ok: false, error: "Something went wrong. Refresh the page — the Sent tab shows what was sent." };
     }
-    return data.ok ? data : { ok: false as const, error: (data.error as string) ?? "Failed to send." };
+    return data.ok ? data : { ok: false, error: (data.error as string) ?? "That didn't work. Please try again." };
   } catch {
-    return { ok: false as const, error: "Network error. Try again." };
+    return { ok: false, error: "Network error. Refresh the page — the Sent tab shows what was sent." };
   }
 }
 
-/** Sends to everyone in request-sized groups and adds up the results. Stops at the first group that fails. */
-async function sendInChunks(emails: string[], payload: SendPayload, onProgress: (done: number) => void): Promise<SendOutcome> {
-  const size = payload.attachments.length > 0 ? MAX_RECIPIENTS_WITH_ATTACHMENTS : CHUNK_PLAIN;
-  const out: SendOutcome = { delivered: [], failed: 0, stored: null, error: "" };
-  for (let i = 0; i < emails.length; i += size) {
-    onProgress(i);
-    const data = await postNewsletter({ ...payload, emails: emails.slice(i, i + size) });
-    if (!data.ok) {
-      out.error = data.error;
-      break;
-    }
-    out.delivered.push(...(data.recipients as string[]));
-    out.failed += data.failed ?? 0;
-    out.stored ??= { bodyHtml: data.bodyHtml, text: data.text };
-  }
-  onProgress(emails.length);
-  return out;
+/** A `newsletters` doc as a Sent item */
+function toSentItem(id: string, data: DocumentData): SentNewsletter {
+  const isCampaign = data.campaign === true;
+  const progress = readProgress(data.progress);
+  return {
+    id,
+    subject: data.subject,
+    body: data.body ?? "",
+    bodyHtml: typeof data.bodyHtml === "string" && data.bodyHtml ? data.bodyHtml : undefined,
+    attachments: Array.isArray(data.attachments) ? data.attachments : [],
+    linkUrl: data.linkUrl,
+    linkLabel: data.linkLabel,
+    sentAt: data.sentAt,
+    recipientCount: isCampaign ? progress.sent : data.recipientCount ?? 0,
+    recipients: isCampaign ? [] : data.recipients ?? [],
+    recipientsLoaded: !isCampaign,
+    copiedTo: Array.isArray(data.copiedTo) && data.copiedTo.length ? data.copiedTo : undefined,
+    audience: data.audience === "vendors" ? "vendors" : "subscribers",
+    resendOf: typeof data.resendOf === "string" ? data.resendOf : undefined,
+    campaign: isCampaign
+      ? {
+          status: (["sending", "scheduled", "paused", "cancelled", "done"] as const).includes(data.status) ? data.status : "scheduled",
+          progress,
+          lastError: typeof data.lastError === "string" ? data.lastError : "",
+          nextRunAt: typeof data.nextRunAt === "number" ? data.nextRunAt : null,
+          createdAtMs: typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
+          leaseUntil: typeof data.leaseUntil === "number" ? data.leaseUntil : 0,
+        }
+      : undefined,
+  };
 }
 
-/** Message for the result banner */
-function outcomeMessage(o: SendOutcome, total: number, verb: "Sent" | "Resent", who: string): string {
-  const n = o.delivered.length;
-  const sentPart = `${verb} to ${n} ${who}${n !== 1 ? "s" : ""}`;
-  if (!o.error && o.failed === 0) return `${sentPart}.`;
-  if (n === 0) return o.error || "Failed to send.";
-  const missed = total - n;
-  return `${sentPart}; ${missed} didn't get it${o.error ? ` (${o.error})` : ""}. Use Resend on the Sent tab to try them again.`;
+/** Sent history, with each queued campaign's recipients (stored in chunks) for "Resend to new" */
+async function loadSent(): Promise<SentNewsletter[] | null> {
+  const snap = await getDocs(query(collection(db, "newsletters"), orderBy("sentAt", "desc"))).catch((err) => {
+    console.error("[subscribers] failed to load sent history:", err);
+    return null;
+  });
+  if (!snap) return null;
+  const list = snap.docs.map((d) => toSentItem(d.id, d.data()));
+  await Promise.all(
+    list.filter((n) => n.campaign).map(async (n) => {
+      try {
+        const chunks = await getDocs(query(collection(db, "newsletter_recipients"), where("campaignId", "==", n.id)));
+        n.recipients = chunks.docs
+          .map((c) => c.data())
+          .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+          .flatMap((c) => (Array.isArray(c.emails) ? (c.emails as string[]) : []));
+        n.recipientsLoaded = true;
+      } catch (err) {
+        console.error(`[subscribers] couldn't load the recipients of ${n.id}:`, err);
+      }
+    }),
+  );
+  return list;
 }
 
 // ── Site pages the admin can link to ─────────────────────────────────────────
@@ -155,8 +189,8 @@ export default function SubscribersPage() {
   const [linkChoice, setLinkChoice] = useState(""); // path or "__custom__" or ""
   const [customUrl, setCustomUrl] = useState("");
   const [sending, setSending]     = useState(false);
-  const [progress, setProgress]   = useState(0);
   const [sendResult, setSendResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [copyText, setCopyText]     = useState(""); // "Send a copy to" (lib/emailCopies.ts)
 
   // test send (one "[TEST]" copy) and preview
   const [testTo, setTestTo]         = useState("");
@@ -167,14 +201,42 @@ export default function SubscribersPage() {
   // resend
   const [resendItem, setResendItem] = useState<SentNewsletter | null>(null);
   const [resending, setResending]   = useState(false);
-  const [resendProgress, setResendProgress] = useState(0);
   const [resendResult, setResendResult] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // sent history expand
   const [expanded, setExpanded] = useState<string | null>(null);
   const [attachmentError, setAttachmentError] = useState("");
 
+  // queued campaigns (lib/newsletterQueue.ts): today's allowance and Sent tab actions
+  const [quota, setQuota]                 = useState<{ leftToday: number; perDay: number } | null>(null);
+  const [now, setNow]                     = useState(0); // when the Sent list was loaded (ms)
+  const [campaignBusy, setCampaignBusy]   = useState<string | null>(null);
+  const [campaignMsg, setCampaignMsg]     = useState<{ id: string; ok: boolean; msg: string } | null>(null);
+
   useEffect(() => { fetchData(); }, []);
+
+  const loadQuota = async () => {
+    const data = await callApi("/api/admin/newsletter/campaigns", "GET");
+    const q = data.ok ? (data.quota as { leftToday: number; perDay: number } | undefined) : undefined;
+    setQuota(q ? { leftToday: q.leftToday, perDay: q.perDay } : null);
+  };
+
+  /** Reloads the Sent tab (progress of queued campaigns) and today's allowance */
+  const refreshSent = async () => {
+    const [list] = await Promise.all([loadSent(), loadQuota()]);
+    if (list) setSent(list);
+    setNow(Date.now());
+  };
+
+  // While a campaign is going out on the server, keep its counter moving
+  const sendingSomewhere = tab === "sent" && sent.some((n) => (n.campaign?.leaseUntil ?? 0) > now);
+  useEffect(() => {
+    if (!sendingSomewhere) return;
+    const timer = setInterval(() => { refreshSent(); }, 15_000);
+    return () => clearInterval(timer);
+    // refreshSent only reads module-level loaders and state setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sendingSomewhere]);
 
   // Test sends default to the signed-in admin
   useEffect(() => {
@@ -185,10 +247,10 @@ export default function SubscribersPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [subSnap, ticketSnap, sentSnap, suppressedSnap, vendorSnap] = await Promise.all([
+      const [subSnap, ticketSnap, sentList, suppressedSnap, vendorSnap] = await Promise.all([
         getDocs(query(collection(db, "subscribers"), orderBy("subscribedAt", "desc"))).catch(() => null),
         getDocs(collection(db, "tickets")),
-        getDocs(query(collection(db, "newsletters"), orderBy("sentAt", "desc"))).catch(() => null),
+        loadSent(),
         getDocs(collection(db, "suppressed_emails")).catch(() => null),
         getDocs(query(collection(db, "vendors"), where("status", "==", "approved"))).catch((err) => {
           console.error("[subscribers] failed to load approved vendors:", err);
@@ -232,30 +294,14 @@ export default function SubscribersPage() {
       });
       vendorList.sort((a, b) => a.brandName.localeCompare(b.brandName));
 
-      const sentList: SentNewsletter[] = [];
-      sentSnap?.forEach((d) => {
-        const data = d.data();
-        sentList.push({
-          id: d.id,
-          subject: data.subject,
-          body: data.body ?? "",
-          bodyHtml: typeof data.bodyHtml === "string" && data.bodyHtml ? data.bodyHtml : undefined,
-          attachments: Array.isArray(data.attachments) ? data.attachments : [],
-          linkUrl: data.linkUrl,
-          linkLabel: data.linkLabel,
-          sentAt: data.sentAt,
-          recipientCount: data.recipientCount ?? 0,
-          recipients: data.recipients ?? [],
-          audience: data.audience === "vendors" ? "vendors" : "subscribers",
-        });
-      });
-
       setRows([...subs, ...ticketEmails]);
       setVendors(vendorList);
-      setSent(sentList);
+      setSent(sentList ?? []);
+      setNow(Date.now());
     } finally {
       setLoading(false);
     }
+    loadQuota();
   };
 
   // ── Derived ───────────────────────────────────────────────────────────────
@@ -272,12 +318,32 @@ export default function SubscribersPage() {
   const ticketCount     = new Set(rows.filter((r) => r.source === "ticket").map((r) => r.email)).size;
   const composeAudience: Audience = isVendorTab ? "vendors" : "subscribers";
 
-  /** Everyone currently in a send's audience who wasn't in the original send. */
+  /** The original send and every "Resend to new" of it */
+  const familyOf = (item: SentNewsletter) => {
+    const root = item.resendOf ?? item.id;
+    return { root, items: sent.filter((n) => n.id === root || n.resendOf === root) };
+  };
+
+  /**
+   * Everyone currently in a send's audience who wasn't in the original send or
+   * any resend of it (queued campaigns count everyone they're for, sent or not).
+   * The server checks this again before queueing.
+   */
   const newRecipientsFor = (item: SentNewsletter) => {
+    const { items } = familyOf(item);
+    if (items.some((n) => !n.recipientsLoaded)) return []; // couldn't load who it went to: don't guess
     const pool = item.audience === "vendors" ? vendorEmails : Array.from(new Set(rows.map((r) => r.email)));
-    const originalSet = new Set(item.recipients.map((e) => e.toLowerCase()));
+    const originalSet = new Set(items.flatMap((n) => n.recipients).map((e) => e.toLowerCase()));
     return pool.filter((e) => !originalSet.has(e.toLowerCase()));
   };
+
+  /** "Next run: 190 · about 2 days left" for every waiting campaign, oldest first */
+  const estimates = estimateQueue(
+    sent.flatMap((n) => n.campaign
+      ? [{ id: n.id, createdAtMs: n.campaign.createdAtMs, active: isActiveStatus(n.campaign.status), remaining: n.campaign.progress.pending + n.campaign.progress.copiesPending }]
+      : []),
+    quota?.perDay ?? 0,
+  );
 
   const resolvedLink = linkChoice === "__custom__" ? customUrl.trim() : linkChoice ? `${APP_URL}${linkChoice}` : "";
   const resolvedLabel = linkChoice === "__custom__" ? "Visit" : SITE_LINKS.find((l) => l.path === linkChoice)?.label ?? "";
@@ -333,18 +399,32 @@ export default function SubscribersPage() {
     } finally { setClearing(false); }
   };
 
-  const handleDeleteSent = async (id: string) => {
-    setDeletingSent(id);
+  const handleDeleteSent = async (item: SentNewsletter) => {
+    setDeletingSent(item.id);
     try {
-      await deleteDoc(doc(db, "newsletters", id));
-      setSent((prev) => prev.filter((n) => n.id !== id));
-      if (expanded === id) setExpanded(null);
+      if (item.campaign) {
+        // Queued campaigns (and their recipient lists) are deleted by the server
+        const data = await callApi(`/api/admin/newsletter/campaigns/${item.id}`, "DELETE");
+        if (!data.ok) {
+          setCampaignMsg({ id: item.id, ok: false, msg: data.error ?? "This email couldn't be deleted." });
+          return;
+        }
+      } else {
+        await deleteDoc(doc(db, "newsletters", item.id));
+      }
+      setSent((prev) => prev.filter((n) => n.id !== item.id));
+      if (expanded === item.id) setExpanded(null);
+    } catch (err) {
+      console.error("[subscribers] couldn't delete sent newsletter:", err);
+      setCampaignMsg({ id: item.id, ok: false, msg: "This email couldn't be deleted. Please try again." });
     } finally { setDeletingSent(null); }
   };
 
   const hasBody     = bodyHtml !== "";
   const uploadsBusy = imageUploading || attachUploading;
-  const canSend     = !!subject.trim() && hasBody && !uploadsBusy;
+  const copyList    = parseCopyList(copyText, uniqueEmails);
+  const copyProblem = copyListProblem(copyList);
+  const canSend     = !!subject.trim() && hasBody && !uploadsBusy && !copyProblem;
 
   const composePayload = (): SendPayload => ({
     subject: subject.trim(),
@@ -355,7 +435,7 @@ export default function SubscribersPage() {
     attachments,
   });
 
-  /** A Sent item as it was sent. Old items are plain text (`body`); the route handles both. */
+  /** A Sent item as it was sent. Old items are plain text (`body`); the routes handle both. */
   const itemPayload = (item: SentNewsletter): SendPayload => ({
     subject: item.subject,
     ...(item.bodyHtml ? { bodyHtml: item.bodyHtml } : { body: item.body }),
@@ -365,6 +445,11 @@ export default function SubscribersPage() {
     attachments: item.attachments,
   });
 
+  /**
+   * Queues the email on the server (lib/newsletterSender.ts), which sends
+   * today's portion straight away — copies first, then the list — and the rest
+   * on the following days. Shows e.g. "Sent 260 now · 280 scheduled for tomorrow."
+   */
   const handleSend = async () => {
     if (!canSend) return;
     if (uniqueEmails.length === 0) {
@@ -373,35 +458,20 @@ export default function SubscribersPage() {
     }
     setSending(true);
     setSendResult(null);
-    setProgress(0);
-    const payload = composePayload();
-    const outcome = await sendInChunks(uniqueEmails, payload, setProgress);
-    let msg = outcomeMessage(outcome, uniqueEmails.length, "Sent", isVendorTab ? "vendor" : "recipient");
-
-    if (outcome.delivered.length > 0 && outcome.stored) {
-      // Save to Firestore sent history — the sanitized body the server sent, plus its plain text for display
-      const record = {
-        subject: payload.subject,
-        body: outcome.stored.text,
-        bodyHtml: outcome.stored.bodyHtml,
-        attachments: payload.attachments,
-        ...(resolvedLink ? { linkUrl: resolvedLink, linkLabel: resolvedLabel } : {}),
-        recipientCount: outcome.delivered.length,
-        recipients: outcome.delivered,
-        audience: composeAudience,
-      };
-      try {
-        const docRef = await addDoc(collection(db, "newsletters"), { ...record, sentAt: serverTimestamp() });
-        setSent((prev) => [{ id: docRef.id, ...record, sentAt: Timestamp.now() }, ...prev]);
-      } catch (err) {
-        console.error("[subscribers] couldn't save sent newsletter to history:", err);
-        msg += " It couldn't be saved to the Sent tab, so Resend won't be available for it.";
-      }
-      setSubject(""); setBodyHtml(""); setEditorKey((k) => k + 1); setAttachments([]);
+    const data = await callApi("/api/admin/newsletter/campaigns", "POST", {
+      ...composePayload(),
+      emails: uniqueEmails,
+      copies: copyList.emails,
+    });
+    if (data.ok) {
+      setSubject(""); setBodyHtml(""); setEditorKey((k) => k + 1); setAttachments([]); setCopyText("");
       setLinkChoice(""); setCustomUrl(""); setTestResult(null);
     }
-    setSendResult({ ok: outcome.delivered.length > 0 && !outcome.error && outcome.failed === 0, msg });
+    setSendResult(data.ok
+      ? { ok: data.status !== "paused", msg: data.message ?? "Queued. The Sent tab shows how it's going." }
+      : { ok: false, msg: data.error ?? "Failed to send." });
     setSending(false);
+    await refreshSent();
   };
 
   const handleTestSend = async () => {
@@ -412,40 +482,43 @@ export default function SubscribersPage() {
     }
     setTesting(true);
     setTestResult(null);
-    const data = await postNewsletter({ ...composePayload(), emails: [to], test: true });
-    setTestResult(data.ok ? { ok: true, msg: `Test sent to ${to}.` } : { ok: false, msg: data.error });
+    const data = await callApi("/api/admin/newsletter", "POST", { ...composePayload(), emails: [to], test: true });
+    setTestResult(data.ok ? { ok: true, msg: `Test sent to ${to}.` } : { ok: false, msg: data.error ?? "The test couldn't be sent." });
     setTesting(false);
   };
 
+  /** "Resend to new": a new queued campaign for the people who joined since */
   const handleResend = async () => {
     if (!resendItem) return;
     setResending(true);
     setResendResult(null);
-    setResendProgress(0);
-    // Only send to emails NOT in the original recipients (same audience as the original)
+    // Only send to emails NOT in the original send or its resends (same audience as the original)
     const newEmails = newRecipientsFor(resendItem);
     if (newEmails.length === 0) {
       setResendResult({ ok: false, msg: "No new recipients since this newsletter was sent." });
       setResending(false);
       return;
     }
-    const outcome = await sendInChunks(newEmails, itemPayload(resendItem), setResendProgress);
-    if (outcome.delivered.length > 0) {
-      // Update saved recipients list, so the same people aren't sent it again next time
-      const updated = [...resendItem.recipients, ...outcome.delivered];
-      try {
-        await updateDoc(doc(db, "newsletters", resendItem.id), { recipients: updated, recipientCount: updated.length });
-      } catch (err) {
-        console.error("[subscribers] couldn't update sent newsletter recipients:", err);
-      }
-      setSent((prev) => prev.map((n) => n.id === resendItem.id ? { ...n, recipients: updated, recipientCount: updated.length } : n));
-      setResendItem((prev) => prev && { ...prev, recipients: updated, recipientCount: updated.length });
-    }
-    setResendResult({
-      ok: outcome.delivered.length > 0 && !outcome.error && outcome.failed === 0,
-      msg: outcomeMessage(outcome, newEmails.length, "Resent", `new ${resendItem.audience === "vendors" ? "vendor" : "recipient"}`),
+    const data = await callApi("/api/admin/newsletter/campaigns", "POST", {
+      ...itemPayload(resendItem),
+      emails: newEmails,
+      resendOf: familyOf(resendItem).root,
     });
+    setResendResult(data.ok
+      ? { ok: true, msg: `${data.message ?? "Queued."} It's listed on the Sent tab as its own email.` }
+      : { ok: false, msg: data.error ?? "Failed to send." });
     setResending(false);
+    await refreshSent();
+  };
+
+  /** Pause / Resume / Cancel remaining / Send more now on a queued campaign */
+  const handleCampaignAction = async (item: SentNewsletter, action: CampaignAction) => {
+    setCampaignBusy(item.id);
+    setCampaignMsg(null);
+    const data = await callApi(`/api/admin/newsletter/campaigns/${item.id}`, "POST", { action });
+    setCampaignMsg({ id: item.id, ok: data.ok, msg: data.ok ? data.message ?? "Done." : data.error ?? "That didn't work." });
+    setCampaignBusy(null);
+    await refreshSent();
   };
 
   const openAttachment = async (a: EmailAttachment) => {
@@ -468,7 +541,10 @@ export default function SubscribersPage() {
   const openResend = (item: SentNewsletter) => {
     const newCount = newRecipientsFor(item).length;
     setResendItem(item);
-    setResendResult(newCount === 0 ? { ok: false, msg: "No new recipients." } : null);
+    const unknown = familyOf(item).items.some((n) => !n.recipientsLoaded);
+    setResendResult(unknown
+      ? { ok: false, msg: "Couldn't load who this was sent to, so it can't be resent yet. Refresh the page and try again." }
+      : newCount === 0 ? { ok: false, msg: "No new recipients." } : null);
   };
 
   const TABS: { key: Tab; label: string }[] = [
@@ -563,6 +639,31 @@ export default function SubscribersPage() {
                 <EmailAttachmentPicker value={attachments} onChange={setAttachments} onUploadingChange={setAttachUploading} disabled={sending} />
               </div>
 
+              {/* Send a copy to (CC) */}
+              <div>
+                <label htmlFor="copy-to" className="text-[10px] text-gray-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
+                  <Mail className="w-3 h-3" /> Send a copy to (optional)
+                </label>
+                <input
+                  id="copy-to"
+                  value={copyText}
+                  onChange={(e) => setCopyText(e.target.value)}
+                  placeholder="sponsor@brand.com, team@dineatnight.com"
+                  disabled={sending}
+                  className={inputCls}
+                />
+                {copyProblem ? (
+                  <p className="text-[#FF3333] text-xs mt-1.5">{copyProblem}</p>
+                ) : (
+                  <p className="text-gray-600 text-xs mt-1.5">
+                    {copyList.emails.length
+                      ? `${copyList.emails.length} ${copyList.emails.length === 1 ? "person gets" : "people get"} one copy each. `
+                      : ""}
+                    Like CC, but each person gets their own copy, so nobody sees anyone else&apos;s address. Up to {MAX_COPY_RECIPIENTS}, separated by commas.
+                  </p>
+                )}
+              </div>
+
               {/* Link picker */}
               <div>
                 <label className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
@@ -645,19 +746,17 @@ export default function SubscribersPage() {
                 {sending ? (
                   <span className="flex items-center justify-center gap-2">
                     <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
-                    {attachments.length > 0 || uniqueEmails.length > CHUNK_PLAIN
-                      ? `Sending ${Math.min(progress, uniqueEmails.length)} of ${uniqueEmails.length}…`
-                      : "Sending…"}
+                    Sending today&apos;s emails…
                   </span>
                 ) : uploadsBusy
                   ? "Waiting for uploads…"
                   : `Send to ${uniqueEmails.length} ${isVendorTab ? "vendor" : "recipient"}${uniqueEmails.length !== 1 ? "s" : ""} →`}
               </button>
-              {sending && attachments.length > 0 && (
-                <p className="text-gray-600 text-xs text-center">
-                  Emails with attachments go one at a time (about {Math.max(1, Math.ceil(uniqueEmails.length / 60))} min for this list). Keep this page open until it finishes.
-                </p>
-              )}
+              <p className="text-gray-600 text-xs text-center">
+                {sending
+                  ? "This can take a few minutes, longer with attachments. Keep this page open until it finishes."
+                  : <>Up to {quota && quota.perDay > 0 ? quota.perDay.toLocaleString("en-NG") : "260"} emails go out a day (the free email plans&apos; limit). &quot;Send a copy to&quot; goes first; whoever doesn&apos;t fit today is sent automatically the next morning. Follow it on the Sent tab.</>}
+              </p>
             </motion.div>
           </motion.div>
         )}
@@ -728,9 +827,7 @@ export default function SubscribersPage() {
                 {resending ? (
                   <span className="flex items-center justify-center gap-2">
                     <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
-                    {resendItem.attachments.length > 0
-                      ? `Sending ${Math.min(resendProgress, newRecipientsFor(resendItem).length)} of ${newRecipientsFor(resendItem).length}…`
-                      : "Sending…"}
+                    Sending…
                   </span>
                 ) : resendItem.audience === "vendors" ? "Resend to New Vendors →" : "Resend to New Users →"}
               </button>
@@ -844,7 +941,10 @@ export default function SubscribersPage() {
                           <Clock className="w-3 h-3" />
                           {item.sentAt?.toDate?.()?.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" }) ?? "—"}
                         </span>
-                        <span className="text-gray-600 text-xs">{item.recipientCount} sent</span>
+                        <span className="text-gray-600 text-xs">
+                          {item.campaign ? `${item.recipientCount}/${item.campaign.progress.total} sent` : `${item.recipientCount} sent`}
+                        </span>
+                        {item.resendOf && <span className="text-gray-600 text-xs">· resend to new</span>}
                         {item.audience === "vendors" && (
                           <span className="text-[9px] uppercase tracking-widest font-bold px-2 py-0.5 rounded-full" style={{ color: "#FF9F1C", background: "rgba(255,159,28,0.1)" }}>
                             Vendors
@@ -870,7 +970,7 @@ export default function SubscribersPage() {
                         <RotateCcw className="w-3 h-3" />Resend
                       </button>
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleDeleteSent(item.id); }}
+                        onClick={(e) => { e.stopPropagation(); handleDeleteSent(item); }}
                         disabled={deletingSent === item.id}
                         className="w-7 h-7 rounded-lg flex items-center justify-center text-gray-700 hover:text-[#FF3333] transition-all"
                         title="Delete"
@@ -883,6 +983,24 @@ export default function SubscribersPage() {
                     </div>
                   </div>
 
+                  {/* Queued campaign: counter and actions (lib/newsletterQueue.ts) */}
+                  {item.campaign && (
+                    <div className="px-5 pb-4">
+                      <CampaignCounter
+                        info={item.campaign}
+                        estimate={estimates[item.id]}
+                        leftToday={quota?.leftToday ?? null}
+                        now={now}
+                        busy={campaignBusy === item.id}
+                        message={campaignMsg?.id === item.id ? campaignMsg : null}
+                        onAction={(action) => handleCampaignAction(item, action)}
+                      />
+                    </div>
+                  )}
+                  {!item.campaign && campaignMsg?.id === item.id && (
+                    <p className="px-5 pb-4 text-xs" style={{ color: campaignMsg.ok ? "#00FF41" : "#FF3333" }}>{campaignMsg.msg}</p>
+                  )}
+
                   {/* Expanded body */}
                   <AnimatePresence>
                     {isExpanded && (
@@ -893,6 +1011,13 @@ export default function SubscribersPage() {
                       >
                         <div className="px-5 pb-5 pt-0 space-y-3 border-t border-white/5">
                           <p className="text-gray-400 text-sm leading-relaxed whitespace-pre-line pt-4">{item.body}</p>
+                          {item.copiedTo && item.copiedTo.length > 0 && (
+                            <div className="flex items-start gap-2 text-xs">
+                              <Mail className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: "#FFFF00" }} />
+                              <span className="text-gray-500 shrink-0">Copy sent to:</span>
+                              <span className="text-gray-400 break-all">{item.copiedTo.join(", ")}</span>
+                            </div>
+                          )}
                           {item.linkUrl && (
                             <div className="flex items-center gap-2 text-xs">
                               <Link2 className="w-3.5 h-3.5 shrink-0" style={{ color: "#FFFF00" }} />
@@ -928,7 +1053,7 @@ export default function SubscribersPage() {
                             <Eye className="w-3 h-3" />Preview email
                           </button>
                           <div className="pt-1">
-                            <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-2">Recipients ({item.recipientCount})</p>
+                            <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-2">{item.campaign ? `Recipients (${item.recipients.length || item.campaign.progress.total}, sent or queued)` : `Recipients (${item.recipientCount})`}</p>
                             <p className="text-gray-700 text-xs leading-relaxed break-all">
                               {item.recipients.slice(0, 20).join(", ")}{item.recipients.length > 20 ? ` … +${item.recipients.length - 20} more` : ""}
                             </p>

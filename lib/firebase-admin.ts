@@ -103,6 +103,21 @@ export async function getStorageFileInfo(
   };
 }
 
+/**
+ * The bytes of a file in Firebase Storage, or null if it doesn't exist.
+ * Read-only. Mailjet needs attachments inside the request (Base64), unlike
+ * Resend, which fetches them by URL — see lib/newsletterSender.ts.
+ */
+export async function downloadStorageFile(path: string): Promise<Buffer | null> {
+  const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+  if (!bucketName) throw new Error("NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET is not set");
+  const file = getStorage(getAdminApp()).bucket(bucketName).file(path);
+  const [exists] = await file.exists();
+  if (!exists) return null;
+  const [contents] = await file.download();
+  return contents;
+}
+
 /** Keeps the Firebase display name in step with the name given in ADMIN_EMAILS. */
 export async function setDisplayName(uid: string, displayName: string): Promise<void> {
   await getAuth(getAdminApp()).updateUser(uid, { displayName });

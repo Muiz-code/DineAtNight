@@ -21,6 +21,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { logAdminAction, adminDisplayName } from "@/lib/adminLog";
+import { lastSessionRenewal, renewAdminSession } from "@/lib/adminSessionClient";
+
+/** Renew the admin cookie when it was last renewed over an hour ago (it lasts 24h). */
+const SESSION_RENEW_MS = 60 * 60 * 1000;
 
 /* ── Navigation ────────────────────────────────────────────────
    Each section is a sidebar item; its tabs render as the tab bar
@@ -108,25 +112,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       if (pathname === "/admin/login") { setChecking(false); return; }
       // proxy.ts handles the server-side block before any page renders.
       // Here we only sync Firebase Auth state for the client-side shell.
-      if (!user) { router.replace("/admin/login"); return; }
-      // Firestore/Storage rules require the `admin` custom claim. Admins signed
-      // in before it existed (or after ADMIN_EMAILS changed) get it synced here
-      // without having to sign out and back in.
+      if (!user) { router.replace(`/admin/login?next=${encodeURIComponent(pathname)}`); return; }
+      // Renew the 24h admin cookie from the Firebase sign-in (at most hourly per
+      // tab), so an admin who stays signed in is never bounced to the login form
+      // when the cookie runs out. The same call syncs the `admin` custom claim that
+      // Firestore/Storage rules require, for admins signed in before it existed.
       try {
         const { claims } = await user.getIdTokenResult();
-        if (claims.admin !== true) {
-          const res = await fetch("/api/admin/session", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ idToken: await user.getIdToken() }),
-          });
-          if (res.ok && (await res.json()).refreshToken) {
-            await user.getIdToken(true);
-            await user.reload();
-          }
+        if (claims.admin !== true || Date.now() - lastSessionRenewal() > SESSION_RENEW_MS) {
+          await renewAdminSession(user);
         }
       } catch (err) {
-        console.warn("[admin] Could not sync admin claim:", err);
+        console.warn("[admin] Could not renew the admin session:", err);
       }
       setFirstName(adminDisplayName(auth.currentUser ?? user).split(" ")[0]);
       setAuthed(true);
@@ -134,6 +131,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     });
     return () => unsub();
   }, [pathname, router]);
+
+  // A tab left open for days: renew every 6 hours, and when the admin comes back to it
+  useEffect(() => {
+    const renew = () => {
+      const user = getAuthClient()?.currentUser;
+      if (user && Date.now() - lastSessionRenewal() > SESSION_RENEW_MS) void renewAdminSession(user);
+    };
+    const timer = setInterval(renew, 6 * 60 * 60 * 1000);
+    const onVisible = () => { if (document.visibilityState === "visible") renew(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   const handleSignOut = async () => {
     const auth = getAuthClient();

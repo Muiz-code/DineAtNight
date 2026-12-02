@@ -19,6 +19,7 @@ import {
 } from "./vendorEmailTemplates";
 import { hmacHex } from "./session";
 import { renderBroadcastEmail, broadcastHeaders } from "./broadcastEmail";
+import { recordEmailSent } from "./emailQuota";
 
 // Created on first send: the SDK throws when the key is missing, which would
 // otherwise crash every route that imports this file (e.g. a local .env.local
@@ -181,6 +182,8 @@ function formatOrdinalDate(iso: string): string {
 }
 
 // ── send helper ───────────────────────────────────────────────────────────────
+// Every email here (tickets, vendors, contact, tests) counts towards Resend's
+// free daily allowance, which queued newsletters share (lib/emailQuota.ts).
 async function send(opts: {
   to: string | string[];
   subject: string;
@@ -206,6 +209,7 @@ async function send(opts: {
       console.error("[resend] send error:", error);
       return false;
     }
+    await recordEmailSent("resend", Array.isArray(opts.to) ? opts.to.length : 1);
     return true;
   } catch (err) {
     console.error("[resend] unexpected error:", err);

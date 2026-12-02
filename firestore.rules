@@ -118,6 +118,10 @@ service cloud.firestore {
     match /rate_limits/{id} {
       allow read, write: if false;
     }
+    // Emails each provider sent per day/month (lib/emailQuota.ts)
+    match /email_quota/{id} {
+      allow read, write: if false;
+    }
     // Coupon codes are read and written only by the server (/api/admin/coupons,
     // checkout). Even admins go through the API, so the codes can't be edited
     // around the redemption checks.
@@ -135,8 +139,20 @@ service cloud.firestore {
     match /suppressed_emails/{email} {
       allow read, write: if isAdmin();
     }
+    // Sent history. Queued campaigns (`campaign: true`, lib/newsletterSender.ts)
+    // are created, changed and deleted only by the server, so the send
+    // progress and the lease that stops double sends can't be edited around.
+    // Older sends saved by the page stay editable by admins.
     match /newsletters/{id} {
-      allow read, write: if isAdmin();
+      allow read: if isAdmin();
+      allow create: if isAdmin() && !("campaign" in request.resource.data);
+      allow update, delete: if isAdmin() && !("campaign" in resource.data);
+    }
+    // A queued campaign's recipients, in chunks (lib/newsletterQueue.ts).
+    // Admins may read them (the Sent tab's "Resend to new"); only the server writes.
+    match /newsletter_recipients/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
     match /deleted_events/{id} {
       allow read, write: if isAdmin();

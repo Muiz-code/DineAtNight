@@ -7,6 +7,7 @@ import * as XLSX from "xlsx";
 import { getAllEvents, type DanEvent } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
 import { endOfLagosDay, liveHolds, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
+import { adminFetch } from "@/lib/adminSessionClient";
 
 const inputCls =
   "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
@@ -61,7 +62,7 @@ export default function AdminCouponsPage() {
     setLoading(true);
     setLoadError("");
     try {
-      const [res, evs] = await Promise.all([fetch("/api/admin/coupons", { cache: "no-store" }), getAllEvents()]);
+      const [res, evs] = await Promise.all([adminFetch("/api/admin/coupons", { cache: "no-store" }), getAllEvents()]);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error);
       setCampaigns(data.campaigns ?? []);
@@ -81,7 +82,7 @@ export default function AdminCouponsPage() {
     setOpenLoading(true);
     setActionError("");
     try {
-      const res = await fetch(`/api/admin/coupons/${encodeURIComponent(id)}`, { cache: "no-store" });
+      const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(id)}`, { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error);
       setOpen(data);
@@ -106,7 +107,7 @@ export default function AdminCouponsPage() {
     }
     setSaving(true);
     try {
-      const res = await fetch("/api/admin/coupons", {
+      const res = await adminFetch("/api/admin/coupons", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -145,7 +146,7 @@ export default function AdminCouponsPage() {
   const patch = async (c: CouponCampaign, body: { active?: boolean; expiresAt?: number | null }, logText: string) => {
     setActionError("");
     try {
-      const res = await fetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, {
+      const res = await adminFetch(`/api/admin/coupons/${encodeURIComponent(c.id!)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

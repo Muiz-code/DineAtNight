@@ -66,6 +66,10 @@ Two internal strings are allowed because nobody reads them on screen:
 | "This email still has text to fill in: […]" (vendor email) | — | Intended: the Email Templates draft still has `[bracketed]` gaps. Fill them in. |
 | "The attachments couldn't be checked right now…" (Email List) | `[newsletter]` | The server couldn't look the file up in Storage: `FIREBASE_SERVICE_ACCOUNT` or `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` missing or for another project. |
 | "…couldn't be uploaded" for a picture or attachment (Email List) | browser console `[RichTextEditor]` / `[EmailAttachmentPicker]` | `storage/unauthorized`: the `/newsletters` rules in `storage.rules` aren't deployed, or the admin claim is stale (sign out and in). |
+| "Emails can't be sent right now. Please contact the site developer." (Email List) | `[newsletter/campaigns]`, `[newsletterSender]` | Neither `RESEND_API_KEY` nor `MAILJET_API_KEY` + `MAILJET_SECRET_KEY` is set. |
+| "Mailjet wasn't accepting emails…" (Sent tab counter) | `[mailjet] call refused, status …` | 401: wrong `MAILJET_API_KEY`/`MAILJET_SECRET_KEY`. 403 or per-message sender errors: the sender domain isn't validated in Mailjet. 429: over Mailjet's plan limit. |
+| A queued email stays "Scheduled" for days | `[cron/newsletters]` (or nothing at all) | No log at 07:00–08:00 UTC: the cron job isn't deployed (`vercel.json`). `CRON_SECRET is not set`: add it in Vercel and redeploy. |
+| "…may not have arrived" on the Sent tab counter | `[mailjet] no response` / `[newsletterSender] … failed` with no status code | A provider call timed out or the function was cut off mid-call. Those people are deliberately never resent. |
 
 ## Environment setup gotchas
 

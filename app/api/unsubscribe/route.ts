@@ -1,16 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
+import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { verifyHmacHex } from "@/lib/session";
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL ?? "https://dineatnight.com").replace(/\/$/, "");
 
-/** Deletes the subscriber if the HMAC token matches. Returns the outcome status. */
+/**
+ * Unsubscribes the address if the HMAC token matches. Returns the outcome status.
+ *
+ * Deleting the `subscribers` doc only covers newsletter sign-ups: ticket buyers are
+ * on the email list without one, so the address is also added to
+ * `suppressed_emails` — the list the Email List page and the campaign queue
+ * (lib/newsletterSender.ts) leave out, including campaigns already sending.
+ */
 async function unsubscribe(email: string, token: string): Promise<"success" | "invalid" | "error"> {
   if (!email || !token) return "invalid";
   const normalized = email.toLowerCase().trim();
   if (!(await verifyHmacHex(normalized, token))) return "invalid";
   try {
-    await adminDb().collection("subscribers").doc(normalized).delete();
+    const db = adminDb();
+    const batch = db.batch();
+    batch.delete(db.collection("subscribers").doc(normalized));
+    batch.set(
+      db.collection("suppressed_emails").doc(normalized),
+      { suppressedAt: FieldValue.serverTimestamp(), reason: "unsubscribed" },
+      { merge: true },
+    );
+    await batch.commit();
     return "success";
   } catch (err) {
     console.error("[unsubscribe]", err);

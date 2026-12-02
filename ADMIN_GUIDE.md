@@ -611,11 +611,25 @@ Click **Clear All** (appears when on the Newsletter or All tab) → confirm in t
    - **Subject** — email subject line (also shown as the big heading in the email)
    - **Message** — write it in the editor. The toolbar has **bold**, *italic*, a heading and a small heading, bulleted and numbered lists, a quote, links, pictures, and undo/redo
    - **Attachments (optional)** — documents to attach to the email (see below)
+   - **Send a copy to (optional)** — like CC: up to 20 extra people (e.g. a sponsor or the team), separated by commas. Each gets **one** copy of their own, so nobody sees anyone else’s address and nobody gets it twice. Copies always go out **first**, before anyone on the list. Their copy has no unsubscribe link (they aren’t on the list), they aren’t added to the list, and **Resend** on the Sent tab never sends them another copy. The Sent tab shows who got a copy.
    - **Page Link (optional)** — choose a site page to add a button (Events, Vendors, Gallery, Shop, About, Contact, or a custom URL)
 3. Click **Preview** to see the email exactly as it will arrive (switch between desktop and phone width)
 4. Optional but recommended: type your address next to **Send test** and click it. You get one copy marked **[TEST]**, with the pictures and attachments, to check in Gmail, Outlook or Apple Mail
-5. Click **Send to X recipients →**
-6. On success, the newsletter is saved to **Sent history**
+5. Click **Send to X recipients →** and keep the page open while it says *Sending today's emails…* (a few minutes at most)
+6. The message underneath says what happened, e.g. **Sent 260 now · 280 scheduled for tomorrow.** The email is on the **Sent** tab straight away, with a counter showing how it's going
+
+#### How many go out a day (queued sending)
+
+The free email plans only allow so many emails a day, so a big list goes out over several days, automatically:
+
+- **About 260 a day:** up to **190 through Mailjet** first, then up to **70 through Resend**. Resend's free plan allows 100 a day *in total*, and ticket confirmations, vendor emails and tests use it too — so newsletters stop at 70 to leave about 30 a day for tickets. On a very busy ticket day newsletters get fewer.
+- **Order:** "Send a copy to" people first, then the list in order. If two newsletters are waiting, the older one finishes first.
+- **The rest is queued.** Every morning at about **8 AM Lagos time** (somewhere between 8 and 9) the site sends the next day's worth, until everyone has it. You don't need to do anything or keep the page open.
+- **Nobody gets it twice**, even if you click *Send more now* while the morning run is going.
+- **Unsubscribes are respected.** If someone unsubscribes, or you remove them from the list, before their turn, they're skipped.
+- Each day's allowance resets at 1 AM Lagos time.
+
+If Mailjet isn't set up (the technical team adds its keys), everything goes through Resend: about 70 a day.
 
 Every email uses the same Dine At Night layout: logo at the top, your subject as the heading, your message, the button, a "Stay hungry. Stay out late." strip and the footer. You don't need to add any of that yourself.
 
@@ -639,18 +653,44 @@ Select some text and click the **link** button, then type a web address (`dineat
 - Allowed: PDF, Word (.doc, .docx), Excel (.xls, .xlsx, .csv), PowerPoint (.ppt, .pptx), text (.txt, .rtf, .odt, .ods) and pictures (.jpg, .png, .gif, .webp). Zip files and programs aren't allowed — email providers block them.
 - Files upload straight away; wait for each to finish (the send button says *Waiting for uploads…* until they have). Click **×** to remove one.
 - Why 10 MB: attachments grow by about a third inside an email, so 10 MB arrives as about 13.5 MB — inside Gmail's 25 MB and most work email limits. For anything bigger, upload it somewhere (e.g. Google Drive) and put a link in the message instead.
-- **Emails with attachments take longer to send** — they go out one at a time (about a minute for every 60 people; the button shows *Sending 25 of 300…*). Keep the page open until it finishes. If it stops part-way, the message says how many got it; open the **Sent** tab and use **Resend** to send to the rest.
+- **Emails with attachments take longer to send.** Today's portion can take a few minutes; whatever doesn't fit in that time or in today's allowance carries on automatically, like any queued email.
 - Attachments are private: only admins can open them on the site. Recipients get their own copy in the email.
 
 ### Sent History
 
 The **Sent** tab shows all newsletters you've sent:
-- Subject, date, recipient count
+- Subject, date, how many it's been sent to (e.g. *260/540 sent*)
 - "+X new" badge if new contacts have joined since it was sent
 - A paperclip and number if it had attachments
 - **Expand** a sent item to see the message text, link, attachments (click one to open it), recipient list, and **Preview email** to see it as it was sent
-- **Resend to New Users** — sends the same newsletter, with the same pictures and attachments, only to contacts who weren't in the original send (or who didn't get it because the send stopped part-way). Newsletters sent before the editor existed still resend as they were, in the current layout
-- **Delete** — removes the sent record (does not unsend the email)
+- **Resend to New Users** — sends the same newsletter, with the same pictures and attachments, only to contacts who weren't in the original send or an earlier resend of it. It's queued like a new email (same daily limits) and appears on the Sent tab as its own item, marked *resend to new*. Newsletters sent before the editor existed still resend as they were, in the current layout
+- **Delete** — removes the sent record (does not unsend the email). Deleting a queued email also stops the rest of it; if it's sending right now, pause it and wait a minute first
+
+#### The counter on queued emails
+
+Every email sent since queued sending started shows a counter under its title:
+
+| It shows | Meaning |
+|---|---|
+| **Sending / Sending now** | Going out right now, or more can still go today |
+| **Scheduled** | Today's allowance is used up; the rest goes with the next morning's run |
+| **Paused / Cancelled / Done** | Waiting for you / stopped for good / everyone has it |
+| **Sent 260 / 540** and the bar | List recipients sent so far, out of everyone it's for |
+| **2 of 2 copies sent** | The "Send a copy to" people |
+| **280 remaining** | Still to go (copies included) |
+| **Next run tomorrow around 8 AM: 190 · about 2 days left** | How many the next morning's run will send, and roughly when it'll be finished. If an older email is still going out, this one waits its turn |
+| **Sent through Mailjet 190 · Resend 70** | Which service sent them |
+| **skipped (unsubscribed or removed)** | They unsubscribed or were removed before their turn |
+| **being tried again / couldn't be delivered** | The email service refused them; they're tried again on later runs, up to 3 times, then given up |
+| **may not have arrived** | A send was interrupted with no answer. To be safe, they're never sent it again |
+| Orange text | The last problem, in plain words (e.g. an attachment was deleted, so the email is paused) |
+
+Buttons:
+- **Pause** — nothing more goes out until you click **Resume** (Resume also sends what today's allowance allows, straight away)
+- **Send more now (N)** — shown when today's allowance still has room (e.g. a quiet ticket day, or after a send was cut short). Sends up to N now instead of waiting for the morning
+- **Cancel remaining** — asks first, then stops for good. People who already got it keep it
+
+Older items (sent before queued sending) have no counter and work as before.
 
 ---
 
@@ -716,6 +756,8 @@ The **Sent** tab shows all newsletters you've sent:
 | Pictures without a description | Outlook hides pictures until the reader allows them — the description is all they see |
 | Using "Clear All" carelessly | Permanently deletes all subscribers — irreversible |
 | Sending to suppressed emails | The system filters these out automatically; no action needed |
+| Several big newsletters on the same day | They share the same ~260 a day, oldest first — the later ones wait |
+| A newsletter on a big ticket-sales day | Tickets and newsletters share Resend's 100 a day; the newsletter gets fewer that day, so it finishes later |
 
 ### Shop
 | Action | Why to Avoid |
@@ -793,8 +835,15 @@ The Firebase environment variables are missing from Vercel. Add all `NEXT_PUBLIC
 ### Newsletter send returns "Unauthorised"
 The `SESSION_SECRET` env var may be missing in Vercel. Add it and redeploy.
 
+### "Today's email allowance is used up"
+Nothing is wrong — the day's free emails have gone. The rest goes out automatically with the next morning's run (around 8 AM Lagos). The counter on the Sent tab shows how many are left.
+
+### A queued email isn't moving
+- Check its counter for orange text: it says why (for example, a deleted attachment pauses the email until you send it again with the file attached).
+- If it stays "Scheduled" for more than a day, the morning run may not be set up — contact the site developer (they'll check `CRON_SECRET` and the cron job in Vercel).
+
 ### Newsletter emails going to spam
-- Ensure the sending domain is verified in the Resend dashboard
+- Ensure the sending domain is verified in the Resend dashboard **and** in Mailjet (both send newsletters)
 - The `List-Unsubscribe` header is added automatically — this helps over time
 - New domains take 2–4 weeks to build inbox reputation
 

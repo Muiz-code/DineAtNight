@@ -70,6 +70,13 @@ export interface BroadcastEmailInput {
    * they got it instead.
    */
   unsubscribeUrl: string | null;
+  /**
+   * Who the email is for. Defaults to vendors when there's no unsubscribe link.
+   * "Send a copy to" copies of a newsletter pass "subscribers" with no link:
+   * the copy looks like the newsletter, without the unsubscribe link or the
+   * vendor note.
+   */
+  audience?: "subscribers" | "vendors";
 }
 
 /** Headers for a newsletter send (Gmail one-click unsubscribe). Vendor sends get none. */
@@ -99,11 +106,11 @@ function safeLink(url: string | undefined): string {
   return /^https?:\/\/[^\s"<>]+$/i.test(u) ? u : "";
 }
 
-export function renderBroadcastEmail({ subject, bodyHtml, body, linkUrl, linkLabel, unsubscribeUrl }: BroadcastEmailInput): {
+export function renderBroadcastEmail({ subject, bodyHtml, body, linkUrl, linkLabel, unsubscribeUrl, audience }: BroadcastEmailInput): {
   html: string;
   text: string;
 } {
-  const forVendors = unsubscribeUrl === null;
+  const forVendors = audience ? audience === "vendors" : unsubscribeUrl === null;
   const content = prepareBroadcastBody({ bodyHtml, body });
   const sub = escapeHtmlText(subject);
   const link = safeLink(linkUrl);
@@ -210,7 +217,7 @@ export function renderBroadcastEmail({ subject, bodyHtml, body, linkUrl, linkLab
 
   const text =
     `${subject}\n\n${content.text}${link ? `\n\n${linkLabel?.trim() || "View"}: ${link}` : ""}\n\nStay hungry. Stay out late.\n— Dine At Night\n\n---\nDine At Night · ${APP_URL}` +
-    (unsubscribeUrl ? `\n\nUnsubscribe: ${unsubscribeUrl}` : `\n\n${VENDOR_FOOTER_NOTE}`);
+    (unsubscribeUrl ? `\n\nUnsubscribe: ${unsubscribeUrl}` : forVendors ? `\n\n${VENDOR_FOOTER_NOTE}` : "");
 
   return { html, text };
 }

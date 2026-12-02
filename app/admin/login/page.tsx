@@ -1,12 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { useEffect, useState } from "react";
+import { onAuthStateChanged, signInWithEmailAndPassword } from "firebase/auth";
 import { getAuthClient } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Eye, EyeOff } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
+import { renewAdminSession, safeAdminNext } from "@/lib/adminSessionClient";
+
+/** The admin page that sent us here (proxy.ts adds ?next=), read in the browser only. */
+function nextPage(): string {
+  return safeAdminNext(new URLSearchParams(window.location.search).get("next"));
+}
 
 export default function AdminLoginPage() {
   const [email, setEmail] = useState("");
@@ -14,7 +20,38 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  // True while checking whether Firebase still has this admin signed in
+  const [resuming, setResuming] = useState(true);
   const router = useRouter();
+
+  // Usually only the 24h admin cookie has expired while Firebase still has the admin signed
+  // in. Then renew the cookie and carry on to the page they wanted, without the form.
+  useEffect(() => {
+    const auth = getAuthClient();
+    if (!auth) {
+      const t = setTimeout(() => setResuming(false), 0);
+      return () => clearTimeout(t);
+    }
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      unsub();
+      if (!user) {
+        setResuming(false);
+        return;
+      }
+      const renewed = await renewAdminSession(user);
+      if (renewed.ok) {
+        router.replace(nextPage());
+        return;
+      }
+      if (renewed.status === 403) {
+        // Signed in with an account that isn't (or is no longer) an admin
+        await auth.signOut();
+        setError("This account doesn't have admin access. Ask the site owner to add you.");
+      }
+      setResuming(false);
+    });
+    return () => unsub();
+  }, [router]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,7 +99,8 @@ export default function AdminLoginPage() {
         await cred.user.reload();
       }
       await logAdminAction("LOGIN", `Signed in to admin panel`);
-      router.push("/admin");
+      // Back to the page that asked them to sign in (e.g. Coupons), else the dashboard
+      router.push(nextPage());
     } catch {
       setError("Invalid email or password.");
     } finally {
@@ -102,6 +140,12 @@ export default function AdminLoginPage() {
           </h1>
           <p className="text-gray-600 text-xs mb-8 tracking-wide">Dine At Night — restricted area</p>
 
+          {resuming ? (
+            <div className="flex items-center gap-3 py-6 text-sm text-gray-400" role="status">
+              <span className="w-5 h-5 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+              Signing you back in…
+            </div>
+          ) : (
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">Email</label>
@@ -165,6 +209,7 @@ export default function AdminLoginPage() {
               ) : "Sign In"}
             </motion.button>
           </form>
+          )}
         </div>
       </motion.div>
     </div>

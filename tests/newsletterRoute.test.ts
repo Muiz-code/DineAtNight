@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { createFakeFirestore } from "./fakeFirestore";
 
 // ── Mocks ───────────────────────────────────────────────────────────────────
 const resendApi = vi.hoisted(() => ({
@@ -41,8 +42,14 @@ const base = {
   audience: "subscribers",
 };
 
+let fake = createFakeFirestore();
+const today = () => new Date().toISOString().slice(0, 10);
+
 beforeEach(() => {
   vi.clearAllMocks();
+  // Today's email allowance (lib/emailQuota.ts) lives in Firestore
+  fake = createFakeFirestore();
+  fbAdmin.adminDb.mockImplementation(() => fake.db);
   session.getAdminEmail.mockResolvedValue("admin@dineatnight.com");
   resendApi.send.mockResolvedValue({ data: { id: "e1" }, error: null });
   resendApi.batchSend.mockResolvedValue({ data: { data: [] }, error: null });
@@ -172,6 +179,33 @@ describe("POST /api/admin/newsletter", () => {
   });
 });
 
+describe("today's allowance (lib/emailQuota.ts)", () => {
+  it("list sends take from Resend's newsletter allowance, and give back what failed", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    resendApi.send
+      .mockResolvedValueOnce({ data: null, error: { message: "rate limited" } })
+      .mockResolvedValueOnce({ data: { id: "e2" }, error: null });
+    await send(request({ ...base, attachments: [PDF] }));
+    expect(fake.store.get(`email_quota/resend-${today()}`)).toMatchObject({ sent: 1, newsletter: 1 });
+    log.mockRestore();
+  });
+
+  it("refuses a list send once today's allowance is used up, sending nothing", async () => {
+    fake.store.set(`email_quota/resend-${today()}`, { sent: 70, newsletter: 70 });
+    const res = await send(request(base));
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toMatch(/allowance is used up/);
+    expect(resendApi.batchSend).not.toHaveBeenCalled();
+    expect(fake.store.get(`email_quota/resend-${today()}`)).toMatchObject({ sent: 70, newsletter: 70 });
+  });
+
+  it("test sends still go, and are counted like ticket emails", async () => {
+    fake.store.set(`email_quota/resend-${today()}`, { sent: 70, newsletter: 70 });
+    expect((await send(request({ ...base, emails: ["me@x.com"], test: true }))).status).toBe(200);
+    expect(fake.store.get(`email_quota/resend-${today()}`)).toMatchObject({ sent: 71, newsletter: 70 });
+  });
+});
+
 describe("POST /api/admin/newsletter/preview", () => {
   it("renders the sanitized email without sending", async () => {
     const res = await preview(request(base, "http://localhost/api/admin/newsletter/preview"));
@@ -180,6 +214,29 @@ describe("POST /api/admin/newsletter/preview", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("Unsubscribe");
     expect(resendApi.send).not.toHaveBeenCalled();
+    expect(resendApi.batchSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("Send a copy to", () => {
+  it("copies go out one each, without the unsubscribe link or list headers", async () => {
+    const res = await send(request({ ...base, emails: ["sponsor@brand.com"], copy: true }));
+    const data = await res.json();
+    expect(data).toMatchObject({ ok: true, sent: 1, recipients: ["sponsor@brand.com"] });
+    const [messages] = resendApi.batchSend.mock.calls[0];
+    expect(messages).toHaveLength(1);
+    expect(messages[0].headers).toBeUndefined();
+    expect(messages[0].html).not.toContain("/unsubscribe");
+    expect(messages[0].html).not.toContain("approved Dine At Night vendor");
+    // …whereas the same email to the list carries it
+    await send(request(base));
+    const [listMessages] = resendApi.batchSend.mock.calls[1];
+    expect(listMessages[0].html).toContain("/unsubscribe");
+  });
+
+  it("refuses more copies than the limit", async () => {
+    const emails = Array.from({ length: 21 }, (_, i) => `p${i}@x.com`);
+    expect((await send(request({ ...base, emails, copy: true }))).status).toBe(400);
     expect(resendApi.batchSend).not.toHaveBeenCalled();
   });
 });

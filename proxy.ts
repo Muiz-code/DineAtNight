@@ -19,14 +19,19 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // The login page brings the admin back here afterwards (or straight away, without
+  // the form, when Firebase still has them signed in — see app/admin/login/page.tsx)
+  const loginUrl = new URL("/admin/login", request.url);
+  loginUrl.searchParams.set("next", pathname + request.nextUrl.search);
+
   const cookieValue = request.cookies.get(ADMIN_COOKIE)?.value;
   if (!cookieValue) {
-    return NextResponse.redirect(new URL("/admin/login", request.url));
+    return NextResponse.redirect(loginUrl);
   }
 
   if (!(await verifySessionValue(cookieValue))) {
     // Cookie exists but is invalid, expired, forged or no longer allowlisted — clear it and redirect
-    const res = NextResponse.redirect(new URL("/admin/login", request.url));
+    const res = NextResponse.redirect(loginUrl);
     res.cookies.delete(ADMIN_COOKIE);
     return res;
   }

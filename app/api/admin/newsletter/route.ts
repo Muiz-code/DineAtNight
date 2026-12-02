@@ -6,6 +6,8 @@ import { broadcastHeaders, prepareBroadcastBody, renderBroadcastEmail } from "@/
 import { isEmptyEmailHtml } from "@/lib/emailHtml";
 import { MAX_RECIPIENTS_WITH_ATTACHMENTS, parseAttachments } from "@/lib/emailAttachments";
 import { resolveAttachments, type ResendAttachment } from "@/lib/broadcastAttachments";
+import { MAX_COPY_RECIPIENTS } from "@/lib/emailCopies";
+import { recordEmailSent, releaseNewsletterQuota, reserveNewsletterQuota, type QuotaReservation } from "@/lib/emailQuota";
 
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL ?? "hello@dineatnight.com";
 const FROM = `Dine At Night <${FROM_EMAIL}>`;
@@ -20,11 +22,19 @@ const pause = () => new Promise((r) => setTimeout(r, SEND_GAP_MS));
 
 /**
  * POST /api/admin/newsletter
- *   { emails, subject, bodyHtml?, body?, linkUrl?, linkLabel?, audience, attachments?, test? }
+ *   { emails, subject, bodyHtml?, body?, linkUrl?, linkLabel?, audience, attachments?, test?, copy? }
+ * Sends straight away through Resend, in the browser's request. The Email
+ * List page now uses it only for "Send test"; real sends are queued through
+ * /api/admin/newsletter/campaigns (lib/newsletterSender.ts). List and copy
+ * sends here still take from today's newsletter allowance on Resend
+ * (lib/emailQuota.ts) and are refused when it's used up; tests just count.
+ *
  * Sends the email written on /admin/subscribers. `bodyHtml` is the rich text
  * (sanitized here); `body` is the plain text of older sends, used when there's
  * no bodyHtml. `attachments` are storage paths the browser already uploaded.
  * `test: true` sends one "[TEST]" copy to the one address given.
+ * `copy: true` sends the "Send a copy to" addresses one copy each (up to
+ * MAX_COPY_RECIPIENTS), with no unsubscribe link or list headers.
  *
  * → { ok, sent, failed, recipients (the addresses that were sent to),
  *     bodyHtml, text, attachments } — the page saves these to Sent history,
@@ -52,6 +62,9 @@ export async function POST(req: NextRequest) {
     const { emails, subject, bodyHtml, body, linkUrl, linkLabel, audience } = payload;
     const isVendorSend = audience === "vendors";
     const isTest = payload.test === true;
+    // "Send a copy to" (lib/emailCopies.ts): one copy each, without an unsubscribe
+    // link, because these people aren't on the mailing list
+    const isCopy = payload.copy === true;
 
     if (!Array.isArray(emails) || emails.length === 0)
       return NextResponse.json({ error: "No recipients" }, { status: 400 });
@@ -68,6 +81,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No valid email addresses" }, { status: 400 });
     if (isTest && validEmails.length !== 1)
       return NextResponse.json({ error: "Enter one email address for the test." }, { status: 400 });
+    if (isCopy && validEmails.length > MAX_COPY_RECIPIENTS)
+      return NextResponse.json({ error: `You can send copies to up to ${MAX_COPY_RECIPIENTS} people at a time.` }, { status: 400 });
 
     const parsed = parseAttachments(payload.attachments);
     if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
@@ -88,16 +103,35 @@ export async function POST(req: NextRequest) {
     const link = typeof linkUrl === "string" && linkUrl ? linkUrl : undefined;
     const label = typeof linkLabel === "string" && linkLabel ? linkLabel : undefined;
 
+    // Today's newsletter allowance on Resend: all of it, or nothing is sent
+    let reservation: QuotaReservation | null = null;
+    if (!isTest) {
+      try {
+        reservation = await reserveNewsletterQuota("resend", validEmails.length);
+      } catch (err) {
+        console.error("[newsletter] couldn't check today's email allowance:", err);
+        return NextResponse.json({ error: "Emails can't be sent right now. Please try again in a few minutes." }, { status: 500 });
+      }
+      if (reservation.granted < validEmails.length) {
+        await releaseNewsletterQuota(reservation, reservation.granted);
+        return NextResponse.json(
+          { error: "Today's email allowance is used up. Send it from the Email List page, where the rest is queued for tomorrow." },
+          { status: 429 },
+        );
+      }
+    }
+
     // Pre-generate per-recipient unsubscribe URLs (async HMAC) — newsletter sends only
     const emailData = await Promise.all(
       validEmails.map(async (to) => {
-        const unsubUrl = isVendorSend ? null : await generateUnsubscribeUrl(to);
+        const unsubUrl = isVendorSend || isCopy ? null : await generateUnsubscribeUrl(to);
         const { html, text } = renderBroadcastEmail({
           subject: sub,
           bodyHtml: content.html,
           linkUrl: link,
           linkLabel: label,
           unsubscribeUrl: unsubUrl,
+          audience: isVendorSend ? "vendors" : "subscribers",
         });
         return { to, html, text, headers: broadcastHeaders(unsubUrl) };
       })
@@ -152,6 +186,9 @@ export async function POST(req: NextRequest) {
         }
       }
     }
+
+    if (reservation) await releaseNewsletterQuota(reservation, validEmails.length - delivered.length);
+    else await recordEmailSent("resend", delivered.length);
 
     if (delivered.length === 0) {
       return NextResponse.json({ error: "Email provider rejected the send. Nothing was delivered." }, { status: 502 });

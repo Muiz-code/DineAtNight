@@ -102,6 +102,12 @@ Changes in Vercel only apply after a **redeploy**.
 | `RESEND_API_KEY` | **Yes** | Resend API key. |
 | `RESEND_FROM_EMAIL` | No | Sender, default `hello@dineatnight.com` (domain must be verified in Resend). |
 | `RESEND_ADMIN_EMAIL` | No | Inbox for admin notifications, default `hello@dineatnight.com`. |
+| `MAILJET_API_KEY`, `MAILJET_SECRET_KEY` | No (recommended) | Mailjet → Account settings → API keys. Newsletters go through Mailjet first, then Resend ([section 9](#9-email-resend)). Unset = newsletters use Resend only (about 70 a day). |
+| `MAILJET_FROM_EMAIL` | No | Newsletter sender on Mailjet; defaults to `RESEND_FROM_EMAIL`, then `hello@dineatnight.com`. The domain must be validated in Mailjet (SPF + DKIM). |
+| `MAILJET_DAILY_LIMIT` | No | Newsletter emails a day through Mailjet, default `190` (free plan: 200/day). |
+| `RESEND_NEWSLETTER_DAILY_LIMIT` | No | Newsletter emails a day through Resend, default `70` — leaves ~30 of Resend's free 100/day for ticket, vendor and contact emails. |
+| `RESEND_DAILY_LIMIT`, `RESEND_MONTHLY_LIMIT`, `MAILJET_MONTHLY_LIMIT` | No | Plan totals the counters respect: defaults `100`, `3000`, `6000` (free plans). Raise them after upgrading a plan. |
+| `CRON_SECRET` | **Yes** for queued newsletters | 16+ random characters. Vercel sends it as `Authorization: Bearer …` to `/api/cron/newsletters`; without it queued newsletters never continue on the next day. |
 | `CHECKIN_WEBHOOK_URL`, `CHECKIN_WEBHOOK_SECRET` | No | Enable the check-in push feed ([section 10](#10-check-in-integration)). |
 | `CHECKIN_API_KEY` | No | Enables the check-in pull API ([section 10](#10-check-in-integration)). |
 
@@ -292,17 +298,18 @@ when adding templates.
 | Ticket paid | Ticket confirmation with link to the QR page (sent once) |
 | Merch delivery status change (admin) | Order status email (`/api/emails/order-status`) |
 | Newsletter subscribe | Welcome email with one-click unsubscribe |
-| Admin newsletter | Batched (50/request), per-recipient unsubscribe link |
+| Admin newsletter / vendor email | Queued on the server; Mailjet then Resend within daily caps (below) |
 
-**Admin-written emails** (Email List page → `/api/admin/newsletter`):
+**Admin-written emails** (Email List page → `/api/admin/newsletter/campaigns`; `/api/admin/newsletter` now only does "Send test" for the page):
 
 - The body is HTML from a Tiptap editor (`app/admin/_components/RichTextEditor.tsx`).
   The server sanitizes it with `sanitize-html` (`lib/emailHtml.ts`: allowlisted
   tags, links only http(s)/mailto, images only https — no base64), inlines the
-  styles, and builds the plain-text part from it. The route returns the sanitized
-  HTML + text and the page stores those in `newsletters` (`bodyHtml`, `body` =
-  plain text, `attachments`). Old docs have only a plain-text `body`; the route
-  still accepts `body` alone, so "Resend to new" works for them.
+  styles, and builds the plain-text part from it. The campaign doc in
+  `newsletters` stores the sanitized `bodyHtml`, `body` (= plain text) and
+  `attachments`. Old docs (saved by the page before queued sending) have only a
+  plain-text `body`; the routes still accept `body` alone, so "Resend to new"
+  works for them.
 - Pictures and attachments are uploaded from the browser to Storage
   (`newsletters/images/`, public; `newsletters/attachments/`, admin-only) —
   never through the route (Vercel's 4.5 MB body limit). The route gets storage
@@ -314,13 +321,80 @@ when adding templates.
   (≈13.5 MB once encoded, under Gmail's 25 MB / Resend's 40 MB). Pictures are
   shrunk to 1200px JPEG/PNG (`shrinkImage(…, { forEmail: true })`; Outlook can't
   show WebP).
-- Resend's batch endpoint can't carry attachments, so those sends go one email
-  at a time, 600 ms apart, and the page sends 25 recipients per request
-  (`MAX_RECIPIENTS_WITH_ATTACHMENTS`; route `maxDuration` 60 s). Without
-  attachments it's 500 per request, batched 50 at a time.
-- `/api/admin/newsletter/preview` renders without sending; `test: true` on the
-  send route sends one "[TEST]" copy. Test Emails has a "Newsletter — message to
-  the email list" sample.
+- `/api/admin/newsletter/preview` renders without sending; `test: true` on
+  `/api/admin/newsletter` sends one "[TEST]" copy (counted on Resend, never
+  capped). Test Emails has a "Newsletter — message to the email list" sample.
+  List/copy sends through `/api/admin/newsletter` still work for API callers
+  but take Resend's newsletter allowance and are refused (429) when it's gone.
+
+### Queued newsletters (Mailjet + Resend, daily caps)
+
+Free plans: **Mailjet** 200/day, 6,000/month; **Resend** 100/day, 3,000/month,
+shared with ticket emails. So sending lives on the server and spreads over days:
+
+- `POST /api/admin/newsletter/campaigns` validates (as before), stores a
+  campaign (`createCampaign`, `lib/newsletterSender.ts`) and sends today's
+  portion in the same request (`runCampaign`, `maxDuration` 300 s — the Hobby
+  maximum; runs stop starting sends after `RUN_BUDGET_MS` = 240 s). Reply:
+  `{ sentNow, copiesSentNow, status, progress, message }`, e.g. *"Sent 260 now ·
+  280 scheduled for tomorrow."*
+- **Order:** "Send a copy to" addresses (`copies`) first, then the list in
+  order, then retries. Each group goes through **Mailjet** while it has today's
+  allowance (`MAILJET_DAILY_LIMIT`, 190), then **Resend**
+  (`RESEND_NEWSLETTER_DAILY_LIMIT`, 70). Mailjet not configured → Resend only.
+- **Quota** (`lib/emailQuota.ts`): `email_quota/{provider}-{YYYY-MM-DD}` and
+  `…-{YYYY-MM}` (UTC — both providers reset at UTC midnight), fields `sent` (all
+  emails) and `newsletter`. Newsletters **reserve** in a transaction before each
+  provider call and **release** what was refused or not tried. Every Resend email
+  from `lib/resend.ts` (tickets, vendors, contact, tests) is **recorded** after
+  it's sent (never blocks the email). Resend newsletter allowance = min(70 −
+  newsletters today, 100 − all today, 3,000 − all this month − today's unused
+  ticket room).
+- **Cron:** `vercel.json` runs `GET /api/cron/newsletters` at `0 7 * * *`
+  (07:00 UTC = 08:00 Lagos; Hobby allows once a day and fires anywhere in that
+  hour). It checks `Authorization: Bearer $CRON_SECRET` (timing-safe; 500 if
+  unset) and runs `processQueue`: every `active` campaign, oldest
+  (`createdAtMs`) first. If a run gets near its time limit with allowance left,
+  `continueQueueSoon` (`lib/newsletterContinue.ts`) calls the cron route again
+  from `after()` (`?hop=n`, at most 8 hops); otherwise the rest waits for the
+  next day or "Send more now".
+- **Never twice:** a run takes a **lease** on the campaign (`leaseId`,
+  `leaseUntil` = now + 6 min, in a transaction); overlapping runs skip it
+  ("busy"). Recipients are marked `c` before the provider call and `m`/`r`
+  after; a run that died mid-call leaves `c`, which the next run turns into `u`
+  ("may have arrived") and never resends. Resend calls also send an
+  `Idempotency-Key` (campaign + position). No-answer errors (network/timeout)
+  are `u`; provider-wide refusals (401/403/429/5xx, Mailjet with no per-message
+  results) put the group back untried and switch provider for the run;
+  per-message refusals count as a try (`f1`, `f2`, then `F` after
+  `MAX_ATTEMPTS` = 3, on later runs).
+- **Unsubscribes:** before each group, list recipients in `suppressed_emails`
+  are skipped (`x`); for the subscriber audience, anyone who was in
+  `subscribers` when the campaign was created (`subscribed` positions in the
+  chunk) and isn't any more (the unsubscribe link deletes the doc) is skipped too.
+  Ticket buyers who were never subscribers can only be skipped via
+  `suppressed_emails`.
+- **Attachments:** Resend gets `{ filename, path: downloadUrl }` one email at a
+  time (600 ms apart, groups of 5). Mailjet needs the bytes: the run downloads
+  each file once (`downloadStorageFile`) and sends Base64 `Attachments`; per
+  call it packs as many messages as fit in 14 MB (`mailjetMessagesPerCall`;
+  Mailjet allows 50 messages a call and 15 MB a message), so 10 MB of files means
+  one message per call. Without attachments: Mailjet 50 per call, Resend batches
+  of 50 (`batchValidation: "permissive"`, per-message errors).
+- **Mailjet sender** (`lib/mailjet.ts`): plain `fetch` to
+  `https://api.mailjet.com/v3.1/send`, Basic auth, same HTML/text, `Headers`
+  with `List-Unsubscribe` + `List-Unsubscribe-Post` for subscriber sends (none
+  for vendor sends and copies), `CustomID` = `{campaign}-{chunk}-{pos}`.
+- Actions: `POST /api/admin/newsletter/campaigns/:id` `{ action: pause | resume |
+  cancel | send-now }` (resume and send-now also send now), `DELETE` removes the
+  campaign and its chunks (refused while leased). `GET
+  /api/admin/newsletter/campaigns` returns today's allowance for the counter.
+- "Resend to new" posts a new campaign with `resendOf` = the original's id; the
+  server leaves out everyone the original and its earlier resends were for
+  (`familyRecipients`).
+- **Testing:** `tests/newsletterQueue.test.ts` (fake Firestore, mocked Resend,
+  Mailjet via a `fetch` stub). Never point a local run at the live project —
+  `.env.local` is the live Firebase.
 
 Unsubscribe links carry `HMAC(email)`; `/api/unsubscribe` supports GET (link
 click) and POST (RFC 8058 one-click, required by Gmail/Yahoo bulk-sender rules).
@@ -347,7 +421,10 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | Route | Method | Auth | Purpose |
 |---|---|---|---|
 | `/api/admin/session` | POST / DELETE | Firebase ID token | Admin login (claim + cookie) / logout |
-| `/api/admin/newsletter` | POST | Admin cookie | Send newsletter / vendor email (rich text, attachments) |
+| `/api/admin/newsletter` | POST | Admin cookie | "Send test" (and direct Resend sends for API callers, capped) |
+| `/api/admin/newsletter/campaigns` | GET / POST | Admin cookie | Today's allowance / queue a newsletter or vendor email and send today's portion |
+| `/api/admin/newsletter/campaigns/:id` | POST / DELETE | Admin cookie | Pause, resume, cancel, send more now / delete a queued campaign |
+| `/api/cron/newsletters` | GET | Bearer `CRON_SECRET` (Vercel Cron) | Daily run of queued newsletters |
 | `/api/admin/newsletter/preview` | POST | Admin cookie | Render that email without sending |
 | `/api/emails/vendor-status` | POST | Admin cookie | Vendor status email |
 | `/api/emails/order-status` | POST | Admin cookie | Merch delivery email (recipient read from the order) |
@@ -381,7 +458,10 @@ Rate limits live in `lib/constants.ts` and use the `rate_limits` collection
 | `gallery` | auto | Admin | Public |
 | `testimonials` | auto | Public create (pending); admin | Public |
 | `subscribers` | email | Server | Admin |
-| `newsletters`, `suppressed_emails`, `admin_logs`, `deleted_events`, `deleted_products` | — | Admin | Admin |
+| `newsletters` | auto | Server for queued campaigns (`campaign: true`); admin for older sends | Admin |
+| `newsletter_recipients` | `{campaignId}_{n}` | Server | Admin (Sent tab) |
+| `email_quota` | `{provider}-{YYYY-MM-DD}` / `{provider}-{YYYY-MM}` | Server | Server |
+| `suppressed_emails`, `admin_logs`, `deleted_events`, `deleted_products` | — | Admin | Admin |
 | `rate_limits` | key:window | Server | Server |
 | `coupon_campaigns` | auto | Server (`/api/admin/coupons`) | Admin, via API only |
 | `coupon_codes` | code, upper case, letters/digits only | Server (create, hold, redeem) | Admin, via API only |
@@ -396,6 +476,17 @@ Tier entry windows: `ticketTypes[].entryStart/entryEnd` ("HH:MM", Lagos), event
 `entryGraceMinutes` and `allowEntryOverride`. Checked at the gate in
 `confirmTicketScan` (`lib/scanners.ts`) with `lib/entryWindow.ts`; overrides are
 recorded as `tickets.entryOverride`. The external check-in API/webhook doesn't enforce them.
+
+Queued newsletter campaigns (`lib/newsletterQueue.ts`): the `newsletters` doc holds
+the content, `status` (sending / scheduled / paused / cancelled / done), `active`
+(true while sending or scheduled — the cron's query), `progress` (total, sent,
+copies, per-provider, skipped, failed, uncertain, pending, retrying), `copies` +
+`copyState` + `copiedTo`, `lastError` (plain words), `nextRunAt`, `createdAtMs`,
+`chunkCount`, the lease (`leaseId`, `leaseUntil`) and `resendOf`. `recipientCount`
+mirrors `progress.sent` for the Sent tab. Recipients live in `newsletter_recipients`
+chunks of 500 (`emails`, `subscribed` positions, `state` map position → code):
+a Firestore doc is capped at 1 MiB and about one write a second, so one doc per
+500 (~30 KB) keeps any list size fine and each send rewrites only its chunk.
 
 Amounts: `tickets.amount` is **kobo**; `products.price`, `merch_orders.total` and
 event ticket prices are **naira**.
@@ -419,6 +510,14 @@ fields or the `admin` claim will reject the old code's requests.
 
 Remember that **rules are not filters**: a client query must be constrained so
 that every possible result is readable, or the whole query is denied.
+
+Queued newsletters added rules: `newsletters` docs with `campaign: true` can't be
+created, changed or deleted from the browser (the server owns their progress and
+lease); `newsletter_recipients` is admin-read-only; `email_quota` is server-only.
+Deploy them with this change: until they are, the Sent tab can't read queued
+campaigns' recipients (the old rules deny unknown collections), so "Resend to
+new" is held back for those items. Sending itself uses the Admin SDK and is
+unaffected.
 
 ---
 
@@ -464,7 +563,8 @@ Checklist for a new environment or after big changes:
 - [ ] Rules deployed (section 13) — after the code
 - [ ] Paystack Live Webhook URL set (section 7)
 - [ ] Firebase Auth public sign-up disabled
-- [ ] Resend sending domain verified
+- [ ] Resend sending domain verified; Mailjet sender domain validated (SPF + DKIM) if Mailjet keys are set
+- [ ] `CRON_SECRET` set, and the cron job shows under Vercel → Settings → Cron Jobs after deploying
 - [ ] `npm run build` passes locally
 
 ---
