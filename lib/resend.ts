@@ -1077,6 +1077,82 @@ export async function sendOrderStatusEmail(data: OrderStatusData): Promise<boole
   return send({ to: data.email, ...renderOrderStatusEmail(data, fields, unsubscribe), unsubscribe });
 }
 
+// ── Unfinished checkout reminder ──────────────────────────────────────────────
+
+export type CheckoutReminderData = {
+  name: string;
+  email: string;
+  eventTitle: string;
+  /** "17th December" */
+  eventDateLabel?: string;
+  venue?: string;
+  ticketType?: string;
+  quantity: number;
+};
+
+/** Sent by an admin to someone who started a checkout and never paid (lib/checkoutReminder.ts). */
+export function renderCheckoutReminderEmail(
+  data: Omit<CheckoutReminderData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
+  const key = "ticket_checkout_reminder";
+  const accent = "#FFFF00";
+  const vars = pickVars(key, {
+    name: data.name,
+    eventTitle: data.eventTitle,
+    eventDate: data.eventDateLabel,
+    venue: data.venue,
+    ticketType: data.ticketType,
+    quantity: String(data.quantity),
+  });
+  const buyUrl = `${APP_URL}/event`;
+  const picked = `${data.quantity}× ${escapeHtml(data.ticketType || "Ticket")}`;
+  const html = baseEmail(accent, `
+    <div style="text-align:center;margin-bottom:28px;">
+      ${headingHtml(fields, vars, accent)}
+      ${renderTextHtml(fields.intro, vars, { paragraph: "margin:12px 0 0;color:#888;font-size:14px;line-height:1.7;", accent })}
+    </div>
+
+    <div style="background:#0a0a0a;border:1px solid #FFFF0025;border-radius:12px;overflow:hidden;">
+      <div style="height:3px;background:linear-gradient(90deg,transparent,#FFFF00,transparent);"></div>
+      <div style="padding:20px 28px;">
+        <table width="100%" cellpadding="0" cellspacing="0" border="0">
+          ${detailRow("Event", escapeHtml(data.eventTitle))}
+          ${data.eventDateLabel ? detailRow("Date", escapeHtml(data.eventDateLabel)) : ""}
+          ${data.venue ? detailRow("Venue", escapeHtml(data.venue)) : ""}
+          ${detailRow("You picked", picked)}
+        </table>
+      </div>
+    </div>
+
+    ${ctaButton(buyUrl, "Complete My Purchase →", accent)}
+    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:28px 0 0;color:#808080;font-size:13px;line-height:1.7;text-align:center;", nextParagraph: "margin:8px 0 0;color:#808080;font-size:13px;line-height:1.7;text-align:center;", accent })}
+  `, preheaderFor(fields, vars), unsubscribe);
+
+  return {
+    subject: renderLine(fields.subject, vars),
+    html,
+    text: joinText(
+      renderLine(fields.heading, vars),
+      plain(fields, "intro", vars),
+      `You picked: ${data.quantity}× ${data.ticketType || "Ticket"} for ${data.eventTitle}${data.eventDateLabel ? `, ${data.eventDateLabel}` : ""}.`,
+      `Complete your purchase: ${buyUrl}`,
+      plain(fields, "outro", vars),
+    ),
+  };
+}
+
+/** The reminder exactly as `data.email` would get it (saved wording), without sending — for the admin's preview. */
+export const previewCheckoutReminderEmail = (data: Omit<CheckoutReminderData, "email">, fields: SiteEmailFields): Rendered =>
+  renderCheckoutReminderEmail(data, fields, previewUnsubscribe(true));
+
+export async function sendCheckoutReminderEmail(data: CheckoutReminderData): Promise<boolean> {
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const fields = await getSiteEmailFields("ticket_checkout_reminder");
+  return send({ to: data.email, ...renderCheckoutReminderEmail(data, fields, unsubscribe), unsubscribe });
+}
+
 // ── Admin preview ─────────────────────────────────────────────────────────────
 
 const SAMPLE_TICKET = {
@@ -1168,6 +1244,19 @@ export function renderSiteEmailPreview(key: SiteEmailKey, fields: SiteEmailField
       );
     case "contact_confirmation":
       return renderContactConfirmationEmail({ name: "Ada Okafor", topic: "General enquiry" }, fields, u);
+    case "ticket_checkout_reminder":
+      return renderCheckoutReminderEmail(
+        {
+          name: SAMPLE_TICKET.name,
+          eventTitle: SAMPLE_TICKET.eventTitle,
+          eventDateLabel: SAMPLE_TICKET.eventDateLabel,
+          venue: SAMPLE_TICKET.venue,
+          ticketType: SAMPLE_TICKET.ticketType,
+          quantity: SAMPLE_TICKET.quantity,
+        },
+        fields,
+        u,
+      );
   }
 }
 

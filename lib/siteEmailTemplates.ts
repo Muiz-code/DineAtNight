@@ -37,6 +37,7 @@ export const SITE_EMAIL_KEYS = [
   "ticket_confirmation",
   "ticket_guest",
   "ticket_staff_pass",
+  "ticket_checkout_reminder",
   "newsletter_welcome",
   "order_dispatched",
   "order_delivered",
@@ -396,6 +397,40 @@ export const SITE_EMAILS: SiteEmailDef[] = [
       intro: "Hi {name}, here's your staff pass for **{brandName}** at {eventTitle}.",
       outro:
         "Your name is on this pass. Bring a photo ID with the same name: security checks it at the gate.\nScreenshot or save your pass and show the QR code at the entrance.",
+    },
+  },
+  {
+    key: "ticket_checkout_reminder",
+    group: "Tickets",
+    label: "Unfinished checkout reminder",
+    sentWhen: "When you press Remind on an unfinished checkout (Tickets → Pending). Only for people who haven't bought since.",
+    fields: [
+      SUBJECT,
+      PREVIEW,
+      HEADING,
+      { key: "intro", label: "Text above the box", kind: "text", rows: 3 },
+      { key: "outro", label: "Text below the button", kind: "text", rows: 4, hint: "Leave blank for none." },
+    ],
+    placeholders: [
+      { key: "name", description: "Their name, as typed at checkout" },
+      { key: "eventTitle", description: "Event name" },
+      { key: "eventDate", description: "Event date, e.g. 17th December (blank if unknown)" },
+      { key: "venue", description: "Event venue (blank if unknown)" },
+      { key: "ticketType", description: "The ticket type they picked, e.g. VIP (blank for single-price events)" },
+      { key: "quantity", description: "How many tickets they picked" },
+    ],
+    fixed: [
+      "The box with what they picked: event, date, ticket type and number of tickets",
+      "The Complete My Purchase button (opens the ticket page to pay)",
+      FOOTER_FIXED,
+    ],
+    defaults: {
+      subject: "Your {eventTitle} tickets are waiting | Dine At Night",
+      preview: "You didn't finish checking out. Pick up where you left off.",
+      heading: "Still coming?",
+      intro:
+        "Hi {name}, you started getting tickets for **{eventTitle}** but didn't finish paying, so no ticket was issued and you weren't charged.",
+      outro: "Tickets are selling, so grab yours while they last.\nHad trouble paying? Email contact@dineatnight.com and we'll help.",
     },
   },
 

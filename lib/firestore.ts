@@ -142,6 +142,9 @@ export interface DanTicket {
   entryOverride?: { reason: "early" | "late"; by: string; at: number };
   paymentReview?: boolean; // payment received, but no admission issued
   paymentReviewReason?: string;
+  // Unfinished checkout: when an admin last emailed them to come back (lib/checkoutReminder.ts)
+  reminderSentAt?: number;
+  reminderSentBy?: string;
   // On a guest's ticket: the buyer's ticket it was split from.
   parentReference?: string;
   purchasedBy?: string;

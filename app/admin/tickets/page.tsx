@@ -5,11 +5,12 @@ import { collection, getDocs, onSnapshot, query, where } from "firebase/firestor
 import { db } from "@/lib/firebase";
 import type { DanEvent, DanTicket } from "@/lib/firestore";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail, IdCardLanyard, Search } from "lucide-react";
+import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail, IdCardLanyard, Search, Send } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import { ticketAvailability, ticketKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
 import TicketOrders from "../_components/TicketOrders";
+import CheckoutReminderDialog from "../_components/CheckoutReminderDialog";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
 import * as XLSX from "xlsx";
 
@@ -108,6 +109,7 @@ export default function AdminTicketsPage() {
   const [view, setView] = useState<"tickets" | "orders">("tickets");
   const [now, setNow] = useState(() => Date.now());
   const [resendTarget, setResendTarget] = useState<DanTicket | null>(null);
+  const [remindTarget, setRemindTarget] = useState<DanTicket | null>(null);
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [loadingTickets, setLoadingTickets] = useState(false);
   const [error, setError] = useState("");
@@ -206,6 +208,8 @@ export default function AdminTicketsPage() {
     const at = (buyerOf(t)?.purchasedAt ?? t.purchasedAt)?.seconds ?? 0;
     if (key && at > (lastPaidByEmail.get(key) ?? -1)) lastPaidByEmail.set(key, at);
   }
+  // Has a paid ticket for this event under the same email (no reminder then)
+  const hasPaidTicket = (t: DanTicket) => lastPaidByEmail.has(t.email?.trim().toLowerCase() ?? "");
   const paidOnAnotherTry = (t: DanTicket) => (lastPaidByEmail.get(t.email?.trim().toLowerCase() ?? "") ?? -1) >= (t.purchasedAt?.seconds ?? 0);
 
   // Derived display + pagination
@@ -665,6 +669,23 @@ export default function AdminTicketsPage() {
                                     <StatusCell t={t} bought={bought} paidLater={t.status === "pending" && paidOnAnotherTry(t)} now={now} />
                                   </td>
                                   <td className="px-4 sm:px-5 py-3 text-right">
+                                    {t.status === "pending" && !hasPaidTicket(t) && (t.reservationExpiresAt ?? 0) <= now && (
+                                      <div className="inline-flex flex-col items-end gap-1">
+                                        <button
+                                          onClick={() => setRemindTarget(t)}
+                                          title="Email them a reminder to finish buying (you see the email first)"
+                                          aria-label={`Remind ${t.name} to finish buying`}
+                                          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11px] border border-[#FFFF00]/30 text-[#FFFF00] bg-[#FFFF00]/5 hover:bg-[#FFFF00]/10 transition-colors"
+                                        >
+                                          <Send className="w-3.5 h-3.5" /> <span className="hidden sm:inline">{t.reminderSentAt ? "Remind again" : "Remind"}</span>
+                                        </button>
+                                        {t.reminderSentAt && (
+                                          <span className="text-[10px] text-gray-500 whitespace-nowrap">
+                                            Reminded {new Date(t.reminderSentAt).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short" })}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                     {t.status !== "pending" && (
                                       <button
                                         onClick={() => setResendTarget(t)}
@@ -849,6 +870,7 @@ export default function AdminTicketsPage() {
 
       <AnimatePresence>
         {resendTarget && <ResendTicketDialog ticket={resendTarget} onClose={() => setResendTarget(null)} />}
+        {remindTarget && <CheckoutReminderDialog ticket={remindTarget} onClose={() => setRemindTarget(null)} />}
       </AnimatePresence>
     </div>
   );

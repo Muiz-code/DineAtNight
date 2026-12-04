@@ -58,9 +58,10 @@ export function createFakeFirestore(seed: Record<string, Data> = {}) {
   type DocRef = ReturnType<typeof docRef>;
 
   type Query = { where: (field: string, op: string, value: unknown) => Query; get: () => Promise<{ docs: ReturnType<typeof snapshot>[] }> };
-  const queryRef = (collection: string, filters: [string, unknown][] = []): Query => ({
-    where: (field, _op, value) => queryRef(collection, [...filters, [field, value]]),
-    get: async () => ({ docs: [...store.entries()].filter(([path, data]) => path.startsWith(collection + "/") && filters.every(([field,value]) => data[field] === value)).map(([path,data]) => { const id = path.slice(collection.length+1); return { ...snapshot(id,data), ref: docRef(collection, id) }; }) }),
+  // Supports "==" and "in"
+  const queryRef = (collection: string, filters: [string, string, unknown][] = []): Query => ({
+    where: (field, op, value) => queryRef(collection, [...filters, [field, op, value]]),
+    get: async () => ({ docs: [...store.entries()].filter(([path, data]) => path.startsWith(collection + "/") && filters.every(([field, op, value]) => op === "in" ? (value as unknown[]).includes(data[field]) : data[field] === value)).map(([path,data]) => { const id = path.slice(collection.length+1); return { ...snapshot(id,data), ref: docRef(collection, id) }; }) }),
   });
   let queue = Promise.resolve();
   const db = {
