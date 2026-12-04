@@ -14,6 +14,10 @@
  * plus its fee (₦50,000 → ₦50,862.95). A payment matches when Paystack's
  * requested amount, or its amount minus fees, equals the site's price.
  *
+ * Payouts: Paystack pays money out to the bank in settlements. Each site
+ * payment is looked up in them, so the card shows what's been paid out and
+ * what's still waiting — informational, never a mismatch.
+ *
  * Site payments from deleted events that Paystack never had are old test
  * sales: counted apart, not as problems. For the rest that Paystack doesn't
  * list as successful, Paystack is asked what happened (refunded, failed…).
@@ -57,12 +61,26 @@ export type CheckIssue =
     }
   | { kind: "amount_differs"; reference: string; paystackAmount: number; siteAmount: number; what: string; name: string };
 
+export type FeeFromPrice = { reference: string; name: string; what: string; price: number; fee: number; paidAt: string | null; paidOutOn: string | null };
+
+/** One payout (settlement) from Paystack to the bank. Amounts in kobo. */
+export type PayoutItem = { id: string; date: string | null; status: string; amount: number; fees: number; payments: number };
+
+/** Where a payment's money is: in a settlement that's been paid out, or one still on its way. */
+export type Settled = { settlementId: string; date: string | null; paidOut: boolean };
+
 export type PaystackCheck = {
   checkedAt: number;
   /** Site payments only. amount = what buyers paid (charges included); charges = Paystack's charge buyers paid on top of the price */
   paystack: { count: number; amount: number; fees: number; charges: number };
   /** Payments where the buyer didn't pay Paystack's charge, so the fee came out of the ticket price */
-  feesFromPrice: { count: number; amount: number };
+  feesFromPrice: { count: number; amount: number; items: FeeFromPrice[] };
+  /** Paystack payouts to the bank for site payments (null when Paystack's settlements couldn't be read) */
+  payouts: {
+    paidOut: { count: number; amount: number; lastDate: string | null };
+    waiting: { count: number; amount: number };
+    items: PayoutItem[];
+  } | null;
   /** Refunded on Paystack and cancelled on the site by this check (the webhook normally does it first) */
   cancelled: { reference: string; name: string; what: string; amount: number }[];
   site: { count: number; amount: number };
@@ -77,13 +95,20 @@ export type PaystackCheck = {
 };
 
 /** Compares the two sides. Pure, so it can be tested without Paystack. */
-export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncated = false): PaystackCheck {
+export function comparePayments(
+  txs: PaystackTx[],
+  site: SitePayment[],
+  truncated = false,
+  settlements?: { byReference: Map<string, Settled>; list: PayoutItem[] },
+): PaystackCheck {
   const byRef = new Map(site.map((s) => [s.reference, s]));
   const seen = new Set<string>();
   const issues: CheckIssue[] = [];
   const paystack = { count: 0, amount: 0, fees: 0, charges: 0 };
   const deletedTests = { count: 0, amount: 0 };
-  const feesFromPrice = { count: 0, amount: 0 };
+  const feesFromPrice = { count: 0, amount: 0, items: [] as FeeFromPrice[] };
+  const paidOut = { count: 0, amount: 0, lastDate: null as string | null };
+  const waiting = { count: 0, amount: 0 };
   const other = { count: 0, amount: 0 };
   let matched = 0;
 
@@ -99,6 +124,17 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
     paystack.count += 1;
     paystack.amount += tx.amount;
     paystack.fees += tx.fees;
+    // Payout: what reached (or will reach) the bank for this payment
+    const settled = settlements?.byReference.get(tx.reference);
+    const net = tx.amount - tx.fees;
+    if (settled?.paidOut) {
+      paidOut.count += 1;
+      paidOut.amount += net;
+      if (settled.date && (!paidOut.lastDate || settled.date > paidOut.lastDate)) paidOut.lastDate = settled.date;
+    } else {
+      waiting.count += 1;
+      waiting.amount += net;
+    }
     if (s.status !== "paid") {
       issues.push({ kind: "not_marked_paid", reference: tx.reference, paystackAmount: tx.amount, paidAt: tx.paidAt, email: tx.email, what: s.what, name: s.name });
     } else if (!samePrice(tx, s.amount)) {
@@ -112,6 +148,15 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
         // more than ₦1: rounding aside, the buyer didn't cover the fee
         feesFromPrice.count += 1;
         feesFromPrice.amount += fromPrice;
+        feesFromPrice.items.push({
+          reference: tx.reference,
+          name: s.name,
+          what: s.what,
+          price: s.amount,
+          fee: fromPrice,
+          paidAt: tx.paidAt,
+          paidOutOn: settled?.paidOut ? settled.date : null,
+        });
       }
     }
   }
@@ -134,7 +179,8 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
   return {
     checkedAt: Date.now(),
     paystack,
-    feesFromPrice,
+    feesFromPrice: { ...feesFromPrice, items: feesFromPrice.items.sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? "")) },
+    payouts: settlements ? { paidOut, waiting, items: settlements.list } : null,
     cancelled: [],
     site: { count: counted.length, amount: counted.reduce((n, s) => n + s.amount, 0) },
     deletedTests,
@@ -185,6 +231,56 @@ export async function fetchPaystackSuccesses(): Promise<{ txs: PaystackTx[]; tru
     if (body.data.length < PER_PAGE || page >= pageCount) return { txs, truncated: false };
   }
   return { txs, truncated: true };
+}
+
+/** GETs every page of a Paystack list endpoint (`path` already has its query). */
+async function paystackPages(path: string, maxPages: number): Promise<Record<string, unknown>[]> {
+  const secret = process.env.PAYSTACK_SECRET_KEY;
+  if (!secret) throw new Error("PAYSTACK_SECRET_KEY is not set");
+  const out: Record<string, unknown>[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const res = await fetch(`https://api.paystack.co${path}${path.includes("?") ? "&" : "?"}perPage=${PER_PAGE}&page=${page}`, {
+      headers: { Authorization: `Bearer ${secret}` },
+      cache: "no-store",
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.status || !Array.isArray(body.data)) {
+      throw new Error(`Paystack ${path} failed (HTTP ${res.status}): ${body?.message ?? "no message"}`);
+    }
+    out.push(...body.data);
+    if (body.data.length < PER_PAGE || page >= (Number(body.meta?.pageCount) || 0)) break;
+  }
+  return out;
+}
+
+/**
+ * Paystack's payouts to the bank (settlements), and which payment went out in
+ * which. "success" means the money was sent to the bank.
+ */
+export async function fetchSettlements(): Promise<{ byReference: Map<string, Settled>; list: PayoutItem[] }> {
+  const raw = await paystackPages("/settlement", 20);
+  const list: PayoutItem[] = raw.map((st) => ({
+    id: String(st.id),
+    date: typeof st.settlement_date === "string" ? st.settlement_date : typeof st.settledAt === "string" ? st.settledAt : null,
+    status: String(st.status ?? "unknown"),
+    amount: Number(st.total_amount ?? st.effective_amount) || 0,
+    fees: Number(st.total_fees) || 0,
+    payments: 0,
+  }));
+  const byReference = new Map<string, Settled>();
+  for (let i = 0; i < list.length; i += 5) {
+    await Promise.all(
+      list.slice(i, i + 5).map(async (st) => {
+        const txs = await paystackPages(`/settlement/${encodeURIComponent(st.id)}/transactions`, 20);
+        st.payments = txs.length;
+        for (const t of txs) {
+          if (typeof t.reference === "string") byReference.set(t.reference, { settlementId: st.id, date: st.date, paidOut: st.status === "success" });
+        }
+      }),
+    );
+  }
+  list.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  return { byReference, list };
 }
 
 /** One entry per Paystack payment the site knows about (paid or still pending). */
@@ -271,8 +367,16 @@ async function explainMissing(check: PaystackCheck): Promise<void> {
  * the check is run again without them.
  */
 export async function runPaystackCheck(): Promise<PaystackCheck> {
-  const [{ txs, truncated }, site] = await Promise.all([fetchPaystackSuccesses(), loadSitePayments()]);
-  const first = comparePayments(txs, site, truncated);
+  const [{ txs, truncated }, site, settlements] = await Promise.all([
+    fetchPaystackSuccesses(),
+    loadSitePayments(),
+    // Payouts are extra information: the check still runs without them
+    fetchSettlements().catch((err) => {
+      console.error("[paystackCheck] couldn't read Paystack settlements:", err);
+      return undefined;
+    }),
+  ]);
+  const first = comparePayments(txs, site, truncated, settlements);
   await explainMissing(first);
 
   const cancelled: PaystackCheck["cancelled"] = [];
@@ -290,7 +394,7 @@ export async function runPaystackCheck(): Promise<PaystackCheck> {
   if (!cancelled.length) return first;
 
   const gone = new Set(cancelled.map((c) => c.reference));
-  const check = comparePayments(txs, site.filter((p) => !gone.has(p.reference)), truncated);
+  const check = comparePayments(txs, site.filter((p) => !gone.has(p.reference)), truncated, settlements);
   // Keep what Paystack said about the rest
   const said = new Map(first.issues.flatMap((i) => (i.kind === "not_on_paystack" && i.paystackStatus ? [[i.reference, i.paystackStatus] as const] : [])));
   for (const i of check.issues) if (i.kind === "not_on_paystack") i.paystackStatus = said.get(i.reference);

@@ -3,7 +3,7 @@ import { createFakeFirestore } from "./fakeFirestore";
 
 let fake: ReturnType<typeof createFakeFirestore>;
 vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
-const { comparePayments, loadSitePayments, fetchPaystackSuccesses, runPaystackCheck } = await import("@/lib/paystackCheck");
+const { comparePayments, loadSitePayments, fetchPaystackSuccesses, fetchSettlements, runPaystackCheck } = await import("@/lib/paystackCheck");
 
 const tx = (reference: string, amount: number, fees = 0, requested: number | null = null) => ({ reference, amount, fees, requested, paidAt: "2026-12-04T09:31:52Z", email: "a@x.com" });
 const site = (reference: string, amount: number, status: "paid" | "pending" = "paid", eventDeleted = false) => ({ reference, amount, status, what: "1× VIP", name: "Ada", eventDeleted });
@@ -22,8 +22,24 @@ describe("comparePayments", () => {
 
   it("counts fees that came out of the price when the buyer didn't pay Paystack's charge", () => {
     const c = comparePayments([tx("A", 5_086_295, 86_295, 5_000_000), tx("B", 1_450_000, 31_750, 1_450_000)], [site("A", 5_000_000), site("B", 1_450_000)]);
-    expect(c.feesFromPrice).toEqual({ count: 1, amount: 31_750 });
+    expect(c.feesFromPrice).toMatchObject({ count: 1, amount: 31_750, items: [{ reference: "B", price: 1_450_000, fee: 31_750, name: "Ada", paidOutOn: null }] });
     expect(c.paystack.amount - c.paystack.fees).toBe(6_418_250); // payout: ₦31,750 under the prices
+  });
+
+  it("tracks which payments Paystack has paid out to the bank, without flagging the rest", () => {
+    const settled = new Map([
+      ["A", { settlementId: "s1", date: "2026-12-02T12:00:00Z", paidOut: true }],
+      ["B", { settlementId: "s2", date: "2026-12-04T12:00:00Z", paidOut: false }], // payout on its way
+    ]);
+    const c = comparePayments(
+      [tx("A", 5_086_295, 86_295, 5_000_000), tx("B", 1_736_041, 36_041, 1_700_000), tx("C", 1_450_000, 31_750, 1_450_000)],
+      [site("A", 5_000_000), site("B", 1_700_000), site("C", 1_450_000)],
+      false,
+      { byReference: settled, list: [] },
+    );
+    expect(c.payouts).toMatchObject({ paidOut: { count: 1, amount: 5_000_000, lastDate: "2026-12-02T12:00:00Z" }, waiting: { count: 2, amount: 1_700_000 + 1_418_250 } });
+    expect(c.issues).toEqual([]);
+    expect(comparePayments([], []).payouts).toBeNull();
   });
 
   it("still catches a real price difference with charges passed on", () => {
@@ -121,6 +137,39 @@ describe("fetchPaystackSuccesses", () => {
   });
 });
 
+describe("fetchSettlements", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("maps each payment to the payout it went out in", async () => {
+    vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_x");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const json = url.includes("/settlement/11/transactions")
+          ? { status: true, data: [{ reference: "A" }, { reference: "B" }], meta: { pageCount: 1 } }
+          : url.includes("/settlement/12/transactions")
+            ? { status: true, data: [{ reference: "C" }], meta: { pageCount: 1 } }
+            : {
+                status: true,
+                data: [
+                  { id: 11, status: "success", settlement_date: "2026-12-02T00:00:00Z", total_amount: 6_700_000, total_fees: 0 },
+                  { id: 12, status: "processing", settlement_date: "2026-12-04T00:00:00Z", total_amount: 1_450_000, total_fees: 0 },
+                ],
+                meta: { pageCount: 1 },
+              };
+        return { ok: true, status: 200, json: async () => json };
+      }),
+    );
+    const { byReference, list } = await fetchSettlements();
+    expect(byReference.get("A")).toEqual({ settlementId: "11", date: "2026-12-02T00:00:00Z", paidOut: true });
+    expect(byReference.get("C")).toMatchObject({ paidOut: false });
+    expect(list.map((p) => [p.id, p.payments])).toEqual([["12", 1], ["11", 2]]); // newest first
+  });
+});
+
 describe("runPaystackCheck: refunds", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -138,7 +187,9 @@ describe("runPaystackCheck: refunds", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        const json = url.includes("/transaction/verify/REF")
+        const json = url.includes("/settlement")
+          ? { status: true, data: [], meta: { pageCount: 1 } }
+          : url.includes("/transaction/verify/REF")
           ? { status: true, data: { status: "reversed", amount: 1_472_335 } }
           : url.includes("/transaction/verify/FAIL")
             ? { status: true, data: { status: "failed", amount: 1_472_335 } }
@@ -153,5 +204,6 @@ describe("runPaystackCheck: refunds", () => {
     expect(c.site).toEqual({ count: 2, amount: 3_150_000 });
     expect(c.issues).toEqual([expect.objectContaining({ kind: "not_on_paystack", reference: "FAIL", paystackStatus: "failed" })]);
     expect(fake.store.get("tickets/FAIL")).toMatchObject({ status: "paid" }); // a failed payment isn't a refund: left for a person
+    expect(c.payouts).toMatchObject({ paidOut: { count: 0 }, waiting: { count: 1, amount: 1_700_000 } });
   });
 });

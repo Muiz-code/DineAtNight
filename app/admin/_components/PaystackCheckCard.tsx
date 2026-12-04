@@ -6,7 +6,7 @@
  * and lists anything that doesn't match.
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Copy, RefreshCw, Undo2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, Landmark, RefreshCw, Undo2 } from "lucide-react";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { toast } from "@/app/admin/_components/toastStore";
 import type { CheckIssue, PaystackCheck } from "@/lib/paystackCheck";
@@ -39,6 +39,27 @@ const PAYSTACK_STATUS: Record<string, { label: string; color: string }> = {
   "not found": { label: "Not on Paystack", color: "#FF3333" },
 };
 
+const dateOnly = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" }) : "—";
+
+/** What a Paystack payout's status means, in plain words. */
+const PAYOUT_STATUS: Record<string, { label: string; color: string }> = {
+  success: { label: "Paid to bank", color: "#00FF41" },
+  processing: { label: "On its way", color: "#FFFF00" },
+  pending: { label: "Waiting", color: "#FFFF00" },
+  failed: { label: "Failed", color: "#FF3333" },
+};
+
+/** A "Show …" / "Hide …" toggle for a list. */
+function Toggle({ open, onClick, children }: { open: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} aria-expanded={open} className="flex items-center gap-1.5 text-xs font-bold text-gray-300 hover:text-white transition-colors">
+      <ChevronDown className={`w-4 h-4 transition-transform ${open ? "rotate-180" : ""}`} />
+      {children}
+    </button>
+  );
+}
+
 function Figure({ label, value, sub, tone = "text-white" }: { label: string; value: string; sub?: string; tone?: string }) {
   return (
     <div className="min-w-0">
@@ -54,6 +75,8 @@ export default function PaystackCheckCard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  const [feesOpen, setFeesOpen] = useState(false);
+  const [payoutsOpen, setPayoutsOpen] = useState(false);
 
   const load = useCallback(async (fresh = false) => {
     setLoading(true);
@@ -128,12 +151,90 @@ export default function PaystackCheckCard() {
             <Figure label="Your payout" value={naira(check.paystack.amount - check.paystack.fees)} sub="Paid minus fees" tone="text-[#00FF41]" />
           </div>
 
+          {/* Payouts to the bank */}
+          {check.payouts ? (
+            <div className="mt-4 rounded-lg border border-white/8 bg-white/[0.02] px-3 py-3 space-y-3">
+              <p className="flex items-center gap-1.5 text-[10px] text-gray-500 uppercase tracking-widest">
+                <Landmark className="w-3.5 h-3.5" /> Paystack payouts to your bank
+              </p>
+              <div className="grid grid-cols-2 gap-4">
+                <Figure
+                  label="Paid to your bank"
+                  value={naira(check.payouts.paidOut.amount)}
+                  sub={`${check.payouts.paidOut.count.toLocaleString()} payments${check.payouts.paidOut.lastDate ? ` · last ${dateOnly(check.payouts.paidOut.lastDate)}` : ""}`}
+                  tone="text-[#00FF41]"
+                />
+                <Figure
+                  label="Waiting for payout"
+                  value={naira(check.payouts.waiting.amount)}
+                  sub={`${check.payouts.waiting.count.toLocaleString()} payments still with Paystack`}
+                  tone="text-[#FFFF00]"
+                />
+              </div>
+              {check.payouts.items.length > 0 && (
+                <>
+                  <Toggle open={payoutsOpen} onClick={() => setPayoutsOpen((o) => !o)}>
+                    {payoutsOpen ? "Hide" : "Show"} payouts ({check.payouts.items.length})
+                  </Toggle>
+                  {payoutsOpen && (
+                    <ul className="divide-y divide-white/5 rounded-lg border border-white/8">
+                      {check.payouts.items.map((p) => {
+                        const st = PAYOUT_STATUS[p.status] ?? { label: p.status, color: "#9CA3AF" };
+                        return (
+                          <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+                            <span className="text-gray-200 w-28 shrink-0">{dateOnly(p.date)}</span>
+                            <span className="text-[10px] font-bold uppercase tracking-widest shrink-0" style={{ color: st.color }}>{st.label}</span>
+                            <span className="text-gray-600 flex-1 truncate">{p.payments} payment{p.payments === 1 ? "" : "s"} · fees {naira(p.fees)}</span>
+                            <span className="text-white font-bold tabular-nums shrink-0">{naira(p.amount)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              )}
+              <p className="text-gray-600 text-[11px]">
+                Payouts are shown for information and never count as a mismatch. A payout can include payments that aren&apos;t from the site.
+              </p>
+            </div>
+          ) : (
+            <p className="mt-4 text-gray-600 text-[11px]">Paystack&apos;s payouts couldn&apos;t be read this time. Press Check again to retry.</p>
+          )}
+
+          {/* Fees that came out of the price */}
           {check.feesFromPrice.count > 0 && (
-            <p className="mt-4 rounded-lg border border-white/8 bg-white/[0.02] px-3 py-2 text-xs text-gray-400 leading-relaxed">
-              <span className="text-white font-bold">{naira(check.feesFromPrice.amount)}</span> of Paystack fees came out of your ticket prices on{" "}
-              {check.feesFromPrice.count} payment{check.feesFromPrice.count === 1 ? "" : "s"}, where the buyer didn&apos;t pay
-              Paystack&apos;s charge. That&apos;s why your payout is below Site recorded.
-            </p>
+            <div className="mt-4 rounded-lg border border-white/8 bg-white/[0.02] px-3 py-3 space-y-3">
+              <p className="text-xs text-gray-400 leading-relaxed">
+                <span className="text-white font-bold">{naira(check.feesFromPrice.amount)}</span> of Paystack fees came out of your ticket prices on{" "}
+                {check.feesFromPrice.count} payment{check.feesFromPrice.count === 1 ? "" : "s"}, where the buyer didn&apos;t pay
+                Paystack&apos;s charge. That&apos;s why your payout is below Site recorded.
+              </p>
+              <Toggle open={feesOpen} onClick={() => setFeesOpen((o) => !o)}>
+                {feesOpen ? "Hide" : "Show"} which payments ({check.feesFromPrice.count})
+              </Toggle>
+              {feesOpen && (
+                <ul className="divide-y divide-white/5 rounded-lg border border-white/8">
+                  {check.feesFromPrice.items.map((i) => (
+                    <li key={i.reference} className="flex items-center gap-3 px-3 py-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-gray-200 truncate">
+                          {i.name || "No name"} <span className="text-gray-500">· {i.what}</span>
+                        </p>
+                        <p className="text-gray-600 font-mono text-[10px] truncate">
+                          {i.reference}
+                          {i.paidAt ? ` · paid ${day(i.paidAt)}` : ""}
+                          {i.paidOutOn ? ` · paid out ${dateOnly(i.paidOutOn)}` : ""}
+                        </p>
+                      </div>
+                      <span className="text-right tabular-nums shrink-0">
+                        <span className="text-gray-400">{naira(i.price)}</span>
+                        <span className="text-[#FF9F1C] block text-[11px]">−{naira(i.fee)} fee</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
 
           {check.cancelled.length > 0 && (
