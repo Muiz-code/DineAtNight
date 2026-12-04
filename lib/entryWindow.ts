@@ -20,6 +20,21 @@ export type EntryTimes = { entryStart?: string; entryEnd?: string };
 export type EntryWindow = { startMs: number; endMs: number; opensMs: number };
 export type EntryCheck = "ok" | "early" | "late";
 
+/** Most a gate extension can move a tier's opening or closing, in minutes. */
+export const MAX_GATE_EXTENSION_MINUTES = 240;
+
+/**
+ * Extra time given at the gate on the night, per tier, by an admin or the
+ * gate agent with override (stored on the event as `gateExtensions[tierName]`).
+ */
+export type GateExtension = { earlyMinutes?: number; lateMinutes?: number; by?: string; at?: number };
+
+/** Whole minutes between 0 and `max`; anything else counts as 0. */
+export function clampMinutes(value: unknown, max: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : 0;
+}
+
 export function isEntryTime(value: unknown): value is string {
   return typeof value === "string" && TIME_RE.test(value);
 }
@@ -45,18 +60,26 @@ export function timestampMillis(t: unknown): number | null {
 
 /**
  * The exact admission window for a tier on the event's date, or null when the
- * tier has no entry times. `opensMs` is the start minus any early-arrival grace.
+ * tier has no entry times. `opensMs` is the start minus any early-arrival grace
+ * and any gate extension's early minutes; a gate extension's late minutes move
+ * `endMs` later. `startMs` is always the printed start time.
  */
-export function entryWindow(eventDateMs: number, tier: EntryTimes, graceMinutes?: number | null): EntryWindow | null {
+export function entryWindow(
+  eventDateMs: number,
+  tier: EntryTimes,
+  graceMinutes?: number | null,
+  extension?: GateExtension | null,
+): EntryWindow | null {
   if (!hasEntryWindow(tier) || !Number.isFinite(eventDateMs)) return null;
   // Midnight at the start of the event's day, in Lagos
   const lagosMidnight = Math.floor((eventDateMs + LAGOS_OFFSET_MS) / DAY_MS) * DAY_MS - LAGOS_OFFSET_MS;
   const startMs = lagosMidnight + minutesOf(tier.entryStart) * 60_000;
   let endMs = lagosMidnight + minutesOf(tier.entryEnd) * 60_000;
   if (endMs <= startMs) endMs += DAY_MS; // runs past midnight
-  const g = Number(graceMinutes);
-  const grace = Number.isFinite(g) ? Math.min(MAX_ENTRY_GRACE_MINUTES, Math.max(0, Math.floor(g))) : 0;
-  return { startMs, endMs, opensMs: startMs - grace * 60_000 };
+  const grace = clampMinutes(graceMinutes, MAX_ENTRY_GRACE_MINUTES);
+  const early = clampMinutes(extension?.earlyMinutes, MAX_GATE_EXTENSION_MINUTES);
+  const late = clampMinutes(extension?.lateMinutes, MAX_GATE_EXTENSION_MINUTES);
+  return { startMs, endMs: endMs + late * 60_000, opensMs: startMs - (grace + early) * 60_000 };
 }
 
 /** "early" before the window opens (grace included), "late" from the end time on. */

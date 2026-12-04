@@ -301,7 +301,6 @@ describe("at the gate", () => {
       title: "DAN 5",
       date: EVENT_DATE,
       ticketTypes: [{ name: "Vendor Staff Pass", price: 1, entryStart: "20:00", entryEnd: "21:00" }],
-      allowEntryOverride: false,
     });
     fake.store.set("tickets/STAFF1", {
       kind: "vendor_staff", eventId: "gate", eventTitle: "DAN 5", name: "Chidi Obi", email: "chidi@x.com", quantity: 1,

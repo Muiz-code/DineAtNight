@@ -16,6 +16,7 @@ const {
   revokeScanner,
   requestNewCode,
   listScanners,
+  setScannerOverride,
   confirmTicketScan,
   generateCode,
   normalizeCode,
@@ -163,5 +164,48 @@ describe("confirmTicketScan", () => {
   it("never exposes the buyer's email or amount at the gate", async () => {
     const res = await confirmTicketScan("PAID1", staff);
     expect(JSON.stringify(res)).not.toContain("a@x.com");
+  });
+});
+
+describe("override: one gate agent at a time", () => {
+  const holders = async () => (await listScanners()).filter((s) => s.canOverride).map((s) => s.name);
+
+  it("nobody has it unless an admin gives it", async () => {
+    const { cookie } = await loggedInScanner("Tunde");
+    expect(await getScannerFromCookie(cookie)).toMatchObject({ canOverride: false });
+    expect(await holders()).toEqual([]);
+  });
+
+  it("can be given when the agent is created, taking it from the last holder", async () => {
+    await createScanner("Tunde", "Admin", true);
+    const second = await createScanner("Kemi", "Admin", true);
+    expect(second.overrideTakenFrom).toEqual(["Tunde"]);
+    expect(await holders()).toEqual(["Kemi"]);
+  });
+
+  it("moves to whoever it's given to, and can be removed", async () => {
+    const a = await loggedInScanner("Tunde");
+    const b = await loggedInScanner("Kemi");
+    expect(await setScannerOverride(a.id, true)).toEqual({ takenFrom: [] });
+    expect(await getScannerFromCookie(a.cookie)).toMatchObject({ canOverride: true });
+    expect(await setScannerOverride(b.id, true)).toEqual({ takenFrom: ["Tunde"] });
+    expect(await getScannerFromCookie(a.cookie)).toMatchObject({ canOverride: false });
+    expect(await holders()).toEqual(["Kemi"]);
+    await setScannerOverride(b.id, false);
+    expect(await holders()).toEqual([]);
+  });
+
+  it("is lost on revoke, and can't be given to a revoked agent", async () => {
+    const a = await loggedInScanner("Tunde");
+    await setScannerOverride(a.id, true);
+    await revokeScanner(a.id);
+    expect(await holders()).toEqual([]);
+    expect(await setScannerOverride(a.id, true)).toBe("revoked");
+    expect(await setScannerOverride("missing", true)).toBeNull();
+  });
+
+  it("admins always count as able to override", async () => {
+    fake.store.set("scanners/admin_m@x.com", { kind: "admin", name: "Muiz", scanCount: 1 });
+    expect((await listScanners()).find((s) => s.kind === "admin")).toMatchObject({ canOverride: true });
   });
 });

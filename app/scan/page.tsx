@@ -2,14 +2,17 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { KeyRound, LogOut, QrCode } from "lucide-react";
+import { KeyRound, LogOut, QrCode, ShieldCheck } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
+import GateControls from "@/app/_components/GateControls";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 
 type Me = {
   kind: "staff" | "admin";
   name: string;
   scannerId: string | null;
+  /** May "Admit anyway" and extend entry times (admins, and the one gate agent given override) */
+  canOverride: boolean;
   scanCount: number | null;
   admittedCount: number | null;
 };
@@ -219,6 +222,11 @@ function ScanContent() {
             Scanning as <span className="text-white font-bold">{me.name}</span>
             {me.kind === "admin" ? " (admin)" : ""}
           </p>
+          {me.kind === "staff" && me.canOverride && (
+            <p className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-full border border-[#FF9F1C]/40 text-[#FF9F1C] text-[10px] font-bold uppercase tracking-widest">
+              <ShieldCheck className="w-3 h-3" /> Override
+            </p>
+          )}
           {me.scanCount !== null && (
             <p className="text-gray-600 text-xs mt-1">
               You&apos;ve scanned {me.scanCount} ticket{me.scanCount === 1 ? "" : "s"} · {me.admittedCount} people admitted
@@ -247,6 +255,8 @@ function ScanContent() {
           setNotice("Your session ended (an admin may have issued a new code or revoked access). Enter a new code.");
         }}
       />
+
+      {me.canOverride && <GateControls />}
     </div>
   );
 }

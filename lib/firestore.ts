@@ -31,6 +31,7 @@ import { StaticImport } from "next/dist/shared/lib/get-img-props";
 import type { VendorPackage } from "./vendorEmailTemplates";
 import type { TicketCoupon } from "./coupons";
 import type { GalleryVariants } from "./galleryImages";
+import type { GateExtension } from "./entryWindow";
 
 /**
  * Cast a Firestore document snapshot to a typed model, injecting `id`.
@@ -104,7 +105,8 @@ export interface DanEvent {
   minAge?: number | null; // optional age limit — see lib/ageLimits.ts
   maxAge?: number | null;
   entryGraceMinutes?: number | null; // early arrivals admitted this many minutes before a tier's entry time
-  allowEntryOverride?: boolean; // gate staff may admit outside a tier's entry window ("Admit anyway")
+  /** Extra entry time given at the gate on the night, per tier name (lib/entryWindow.ts). Set only via /api/scan/gate. */
+  gateExtensions?: Record<string, GateExtension>;
   createdAt?: Timestamp;
 }
 

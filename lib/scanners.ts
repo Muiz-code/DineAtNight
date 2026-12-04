@@ -13,15 +13,29 @@
  * Neither collection has client rules, so only this server code can touch them.
  *
  * Cookie `dan_scanner` = `scannerId:sessionId:expiry:hmac` (see lib/session.ts).
+ *
+ * Override: admins can always "Admit anyway" (let one person in outside their
+ * tier's entry time) and extend a tier's entry time for everyone at the gate.
+ * An admin can also give that power to ONE gate agent (`canOverride`); giving
+ * it to someone takes it from whoever had it.
  */
 
 import crypto from "crypto";
 import type { NextRequest } from "next/server";
-import { AggregateField, FieldValue, type Timestamp } from "firebase-admin/firestore";
+import { AggregateField, FieldValue, type Timestamp, type Transaction } from "firebase-admin/firestore";
 import { adminDb } from "./firebase-admin";
 import { adminNameFor, getAdminEmail, hmacHex, verifyHmacHex } from "./session";
 import type { DanEvent, DanTicket } from "./firestore";
-import { checkEntry, entryLabel, entryWindow, timestampMillis } from "./entryWindow";
+import {
+  MAX_GATE_EXTENSION_MINUTES,
+  checkEntry,
+  clampMinutes,
+  entryLabel,
+  entryWindow,
+  hasEntryWindow,
+  timestampMillis,
+  type GateExtension,
+} from "./entryWindow";
 import { isStaffPass } from "./staffPassRules";
 
 export const SCANNER_COOKIE = "dan_scanner";
@@ -45,6 +59,7 @@ type ScannerDoc = {
   scanCount?: number; // tickets confirmed
   admittedCount?: number; // people admitted (sum of ticket quantities)
   lastScanAt?: Timestamp | null;
+  canOverride?: boolean; // staff only: the one gate agent who may override (see top of file)
 };
 
 /** What the admin page sees — no hashes or session ids. Times are epoch ms. */
@@ -52,6 +67,8 @@ export type ScannerSummary = {
   id: string;
   kind: "staff" | "admin";
   name: string;
+  /** Admins: always. Staff: true for at most one agent. */
+  canOverride: boolean;
   status: "code_issued" | "logged_in" | "logged_out" | "revoked";
   scanCount: number;
   admittedCount: number;
@@ -90,12 +107,33 @@ const randomId = () => crypto.randomBytes(12).toString("hex");
 
 /* ── Admin: manage accounts ──────────────────────────────────────────────── */
 
-/** Adds a scanner account and returns its one-time code (shown to the admin once). */
-export async function createScanner(name: string, createdBy: string): Promise<{ id: string; code: string }> {
+/** Staff accounts that hold override (normally 0 or 1). Read inside a transaction. */
+async function overrideHolders(tx: Transaction) {
+  const snap = await tx.get(scanners().where("canOverride", "==", true));
+  return snap.docs;
+}
+
+/**
+ * Adds a scanner account and returns its one-time code (shown to the admin
+ * once). `canOverride` makes them the gate agent with override, taking it from
+ * whoever had it.
+ */
+export async function createScanner(
+  name: string,
+  createdBy: string,
+  canOverride = false,
+): Promise<{ id: string; code: string; overrideTakenFrom: string[] }> {
   const id = randomId();
   const code = generateCode();
   const hash = await codeHash(code);
+  const overrideTakenFrom: string[] = [];
   await adminDb().runTransaction(async (tx) => {
+    overrideTakenFrom.length = 0; // transactions can re-run
+    const holders = canOverride ? await overrideHolders(tx) : [];
+    for (const h of holders) {
+      tx.update(h.ref, { canOverride: false });
+      overrideTakenFrom.push(String(h.get("name") ?? ""));
+    }
     tx.set(codes().doc(hash), { scannerId: id, createdAt: FieldValue.serverTimestamp() });
     tx.set(scanners().doc(id), {
       kind: "staff",
@@ -110,9 +148,33 @@ export async function createScanner(name: string, createdBy: string): Promise<{ 
       scanCount: 0,
       admittedCount: 0,
       lastScanAt: null,
+      canOverride,
     });
   });
-  return { id, code };
+  return { id, code, overrideTakenFrom };
+}
+
+/**
+ * Gives override to this gate agent (taking it from anyone else who has it),
+ * or takes it away. Revoked accounts can't be given it.
+ * Returns null if there's no such agent, else the names it was taken from.
+ */
+export async function setScannerOverride(id: string, on: boolean): Promise<{ takenFrom: string[] } | "revoked" | null> {
+  return adminDb().runTransaction(async (tx) => {
+    const ref = scanners().doc(id);
+    const snap = await tx.get(ref);
+    const s = snap.data() as ScannerDoc | undefined;
+    if (!s || s.kind !== "staff") return null;
+    if (!on) {
+      tx.update(ref, { canOverride: false });
+      return { takenFrom: [] };
+    }
+    if (s.revoked) return "revoked" as const;
+    const others = (await overrideHolders(tx)).filter((h) => h.id !== id);
+    for (const h of others) tx.update(h.ref, { canOverride: false });
+    tx.update(ref, { canOverride: true });
+    return { takenFrom: others.map((h) => String(h.get("name") ?? "")) };
+  });
 }
 
 /**
@@ -141,7 +203,7 @@ export async function issueNewCode(id: string): Promise<{ code: string } | null>
   return ok ? { code } : null;
 }
 
-/** Signs the account out and cancels any unused code. Scan history is kept. */
+/** Signs the account out, cancels any unused code and removes override. Scan history is kept. */
 export async function revokeScanner(id: string): Promise<boolean> {
   return adminDb().runTransaction(async (tx) => {
     const ref = scanners().doc(id);
@@ -149,7 +211,7 @@ export async function revokeScanner(id: string): Promise<boolean> {
     const s = snap.data() as ScannerDoc | undefined;
     if (!s || s.kind !== "staff") return false;
     if (s.codeHash) tx.delete(codes().doc(s.codeHash));
-    tx.update(ref, { codeHash: null, sessionId: null, revoked: true, newCodeRequestedAt: null });
+    tx.update(ref, { codeHash: null, sessionId: null, revoked: true, newCodeRequestedAt: null, canOverride: false });
     return true;
   });
 }
@@ -173,6 +235,7 @@ export async function listScanners(): Promise<ScannerSummary[]> {
         id: d.id,
         kind: s.kind,
         name: s.name,
+        canOverride: s.kind === "admin" || s.canOverride === true,
         status,
         scanCount: s.scanCount ?? 0,
         admittedCount: s.admittedCount ?? 0,
@@ -277,7 +340,9 @@ export async function parseScannerSessionValue(
  * The scanner behind this cookie, if its session is still the live one —
  * logging out, a new code or a revoke all end it immediately.
  */
-export async function getScannerFromCookie(value: string | undefined): Promise<(ScanActor & { scanCount: number; admittedCount: number }) | null> {
+export async function getScannerFromCookie(
+  value: string | undefined,
+): Promise<(ScanActor & { scanCount: number; admittedCount: number; canOverride: boolean }) | null> {
   const parsed = await parseScannerSessionValue(value);
   if (!parsed) return null;
   const snap = await scanners().doc(parsed.scannerId).get();
@@ -289,6 +354,7 @@ export async function getScannerFromCookie(value: string | undefined): Promise<(
     kind: "staff",
     scanCount: s.scanCount ?? 0,
     admittedCount: s.admittedCount ?? 0,
+    canOverride: s.canOverride === true,
   };
 }
 
@@ -325,23 +391,25 @@ export function adminScannerId(email: string): string {
 }
 
 /**
- * Who is scanning: a signed-in admin (they can always scan), else a staff
- * scanner with a live session. Null = not allowed.
+ * Who is scanning: a signed-in admin (they can always scan and override), else
+ * a staff scanner with a live session. Null = not allowed. `canOverride` is
+ * kept apart from `actor`, which gets saved on admitted tickets.
  */
 export async function getScanActor(
   req: NextRequest,
-): Promise<{ actor: ScanActor; email?: string; scanCount?: number; admittedCount?: number } | null> {
+): Promise<{ actor: ScanActor; canOverride: boolean; email?: string; scanCount?: number; admittedCount?: number } | null> {
   const adminEmail = await getAdminEmail(req);
   if (adminEmail) {
     return {
       actor: { id: adminScannerId(adminEmail), name: adminNameFor(adminEmail) ?? adminEmail, kind: "admin" },
+      canOverride: true,
       email: adminEmail,
     };
   }
   const scanner = await getScannerFromCookie(req.cookies.get(SCANNER_COOKIE)?.value);
   if (!scanner) return null;
-  const { scanCount, admittedCount, ...actor } = scanner;
-  return { actor, scanCount, admittedCount };
+  const { scanCount, admittedCount, canOverride, ...actor } = scanner;
+  return { actor, canOverride, scanCount, admittedCount };
 }
 
 /* ── Gate check-in ───────────────────────────────────────────────────────── */
@@ -362,7 +430,7 @@ export type GateEntry = { label: string; startMs: number; endMs: number; opensMs
 export type ScanResult =
   | { result: "confirmed"; ticket: GateTicket; order?: OrderProgress; overridden?: "early" | "late" }
   // Outside the tier's entry window: not admitted (the ticket stays valid). canOverride =
-  // the event allows gate staff to "Admit anyway" (re-send with override: true).
+  // this scanner may "Admit anyway" (re-send with override: true).
   | { result: "too_early" | "too_late"; ticket: GateTicket; entry: GateEntry; canOverride: boolean; order?: OrderProgress }
   | { result: "already"; ticket: GateTicket; confirmedBy: string | null; confirmedAt: number | null; order?: OrderProgress }
   | { result: "unpaid"; ticket: GateTicket }
@@ -373,15 +441,17 @@ export type ScanResult =
  * gates scanning the same ticket at once cannot both admit it.
  *
  * If the ticket's tier has an entry window (lib/entryWindow.ts), it's refused
- * before the window opens (start minus the event's grace) and from the end time
- * on. Vendor staff passes skip this check. `override` admits it anyway — only when the event allows overrides — and
- * the ticket records who did it.
+ * before the window opens (start minus the event's grace and any gate
+ * extension) and from the end time (plus any gate extension) on. Vendor staff
+ * passes skip this check. `override` admits it anyway — only when the scanner
+ * `canOverride` (an admin, or the one gate agent given override) — and the
+ * ticket records who did it.
  */
 export async function confirmTicketScan(
   reference: string,
   actor: ScanActor,
   actorEmail?: string,
-  opts: { override?: boolean; now?: number } = {},
+  opts: { override?: boolean; canOverride?: boolean; now?: number } = {},
 ): Promise<ScanResult> {
   const db = adminDb();
   return db.runTransaction(async (tx) => {
@@ -435,11 +505,11 @@ export async function confirmTicketScan(
     const event = eventSnap?.exists ? (eventSnap.data() as DanEvent) : null;
     const tier = event?.ticketTypes?.find((tt) => tt.name === t.ticketType);
     const eventMs = timestampMillis(event?.date);
-    const window = tier && eventMs !== null ? entryWindow(eventMs, tier, event?.entryGraceMinutes) : null;
+    const window = tier && eventMs !== null ? entryWindow(eventMs, tier, event?.entryGraceMinutes, event?.gateExtensions?.[tier.name]) : null;
     const verdict = window ? checkEntry(opts.now ?? Date.now(), window) : "ok";
     let overridden: "early" | "late" | undefined;
     if (verdict !== "ok" && window && tier) {
-      const canOverride = event?.allowEntryOverride === true;
+      const canOverride = opts.canOverride === true;
       if (!(opts.override && canOverride)) {
         return {
           result: verdict === "early" ? ("too_early" as const) : ("too_late" as const),
@@ -476,6 +546,123 @@ export async function confirmTicketScan(
       ticket: { ...ticket, status: "confirmed" as const },
       ...(order ? { order } : {}),
       ...(overridden ? { overridden } : {}),
+    };
+  });
+}
+
+/* ── Gate controls (override holders) ────────────────────────────────────── */
+
+/** One tier's entry time as the gate controls show it. Times are epoch ms. */
+export type GateTier = {
+  name: string;
+  label: string; // printed entry time, e.g. "8:00 PM – 12:00 AM"
+  startMs: number;
+  endMs: number; // with any late extension
+  opensMs: number; // with grace and any early extension
+  earlyMinutes: number;
+  lateMinutes: number;
+  by: string | null; // who last changed the extension
+};
+
+export type GateControls = { eventId: string; eventTitle: string; graceMinutes: number; tiers: GateTier[] };
+
+/** The next upcoming active event (still "upcoming" on the night itself). */
+async function nextEvent(): Promise<{ id: string; data: DanEvent } | null> {
+  const events = await adminDb().collection("events").where("status", "==", "active").get();
+  const now = Date.now();
+  const next = events.docs
+    .map((d) => ({ id: d.id, data: d.data() as DanEvent, at: timestampMillis(d.get("date")) ?? 0 }))
+    .filter((e) => e.data.isPast !== true && e.at >= now - 24 * 60 * 60 * 1000)
+    .sort((a, b) => a.at - b.at)[0];
+  return next ? { id: next.id, data: next.data } : null;
+}
+
+function gateTiers(event: DanEvent): GateTier[] {
+  const eventMs = timestampMillis(event.date);
+  if (eventMs === null) return [];
+  return (event.ticketTypes ?? []).flatMap((tier) => {
+    const ext = event.gateExtensions?.[tier.name];
+    const w = hasEntryWindow(tier) ? entryWindow(eventMs, tier, event.entryGraceMinutes, ext) : null;
+    if (!w) return [];
+    return [
+      {
+        name: tier.name,
+        label: entryLabel(tier) ?? "",
+        ...w,
+        earlyMinutes: clampMinutes(ext?.earlyMinutes, MAX_GATE_EXTENSION_MINUTES),
+        lateMinutes: clampMinutes(ext?.lateMinutes, MAX_GATE_EXTENSION_MINUTES),
+        by: ext?.by ?? null,
+      },
+    ];
+  });
+}
+
+/** Entry times for the next event's tiers, with any extensions. Null when there's no upcoming event. */
+export async function getGateControls(): Promise<GateControls | null> {
+  const next = await nextEvent();
+  if (!next) return null;
+  const grace = Number(next.data.entryGraceMinutes);
+  return {
+    eventId: next.id,
+    eventTitle: next.data.title,
+    graceMinutes: Number.isFinite(grace) && grace > 0 ? grace : 0,
+    tiers: gateTiers(next.data),
+  };
+}
+
+/**
+ * Sets how much earlier a tier opens and how much later it closes at the gate
+ * tonight, for everyone with that tier (`tier: "all"` = every tier with an
+ * entry time). Minutes are totals, 0–240; both 0 removes the extension.
+ * Callers must check the person may override. Logged in admin_logs.
+ */
+export async function setGateExtension(
+  eventId: string,
+  tier: string,
+  minutes: { earlyMinutes: unknown; lateMinutes: unknown },
+  actor: { name: string; email?: string },
+): Promise<GateControls | "not_found" | "no_tier"> {
+  const db = adminDb();
+  const early = clampMinutes(minutes.earlyMinutes, MAX_GATE_EXTENSION_MINUTES);
+  const late = clampMinutes(minutes.lateMinutes, MAX_GATE_EXTENSION_MINUTES);
+  return db.runTransaction(async (tx) => {
+    const ref = db.collection("events").doc(eventId);
+    const snap = await tx.get(ref);
+    if (!snap.exists) return "not_found" as const;
+    const event = snap.data() as DanEvent;
+    const withTimes = (event.ticketTypes ?? []).filter((tt) => hasEntryWindow(tt)).map((tt) => tt.name);
+    const names = tier === "all" ? withTimes : withTimes.filter((n) => n === tier);
+    if (!names.length) return "no_tier" as const;
+
+    const extensions: Record<string, GateExtension> = { ...(event.gateExtensions ?? {}) };
+    for (const n of names) {
+      if (early || late) extensions[n] = { earlyMinutes: early, lateMinutes: late, by: actor.name, at: Date.now() };
+      else delete extensions[n];
+    }
+    tx.update(ref, { gateExtensions: extensions });
+
+    const which = tier === "all" ? "all tiers" : tier;
+    tx.set(db.collection("admin_logs").doc(), {
+      adminEmail: actor.email ?? "gate",
+      adminName: actor.name,
+      action: "GATE_ENTRY_EXTENSION",
+      details:
+        early || late
+          ? `Gate entry for ${which}: opens ${early} min earlier, closes ${late} min later (${event.title})`
+          : `Gate entry for ${which} back to the printed times (${event.title})`,
+      entityType: "event",
+      entityId: eventId,
+      entityName: event.title,
+      timestamp: FieldValue.serverTimestamp(),
+    });
+
+    const updated = { ...event, gateExtensions: extensions };
+    const grace = Number(event.entryGraceMinutes);
+    return {
+      eventId,
+      eventTitle: event.title,
+      graceMinutes: Number.isFinite(grace) && grace > 0 ? grace : 0,
+      tiers: gateTiers(updated),
     };
   });
 }

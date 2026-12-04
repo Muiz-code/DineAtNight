@@ -54,7 +54,6 @@ const EMPTY_FORM = {
   // Gate entry (only matters when a tier has entry times)
   graceEnabled: false,
   entryGraceMinutes: "15",
-  allowEntryOverride: false,
 };
 
 type FormState = typeof EMPTY_FORM;
@@ -177,7 +176,6 @@ export default function AdminEventsPage() {
       ticketTypes: ev.ticketTypes ?? [],
       graceEnabled: (ev.entryGraceMinutes ?? 0) > 0,
       entryGraceMinutes: String((ev.entryGraceMinutes ?? 0) > 0 ? ev.entryGraceMinutes : 15),
-      allowEntryOverride: ev.allowEntryOverride === true,
     });
     setEntryError("");
     setLogoUploading({});
@@ -247,7 +245,6 @@ export default function AdminEventsPage() {
         maxAge: ageLimit.maxAge ?? null,
         // null clears it; only stored as a number when grace is switched on
         entryGraceMinutes: form.graceEnabled ? grace : null,
-        allowEntryOverride: form.allowEntryOverride,
         highlights: form.highlights
           .split("\n")
           .map((s) => s.trim())
@@ -1102,18 +1099,11 @@ export default function AdminEventsPage() {
                           />
                           minutes before their entry time
                         </label>
-                        <label className="flex items-start gap-3 text-xs text-gray-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={form.allowEntryOverride}
-                            onChange={(e) => setForm((p) => ({ ...p, allowEntryOverride: e.target.checked }))}
-                            className="mt-0.5 w-4 h-4 accent-[#FFFF00] cursor-pointer"
-                          />
-                          <span>
-                            Allow gate staff to <strong>Admit anyway</strong> outside a ticket&apos;s entry time (each override is
-                            recorded on the ticket with who did it)
-                          </span>
-                        </label>
+                        <p className="text-gray-500 text-xs leading-relaxed">
+                          <strong className="text-gray-300">Override:</strong> admins, and the one gate agent you give override to on
+                          the Check-in page, can <strong className="text-gray-300">Admit anyway</strong> outside a ticket&apos;s entry
+                          time and extend a tier&apos;s entry time for everyone on the night.
+                        </p>
                         {entryError && <p className="text-[#FF3333] text-xs">{entryError}</p>}
                       </div>
                     )}

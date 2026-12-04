@@ -115,7 +115,7 @@ export default function TicketScanner({
   const [showCamera, setShowCamera] = useState(false);
   const ranPrefill = useRef(false);
 
-  // A ticket refused for its entry time that the event lets staff admit anyway
+  // A ticket refused for its entry time that this person may admit anyway (they hold override)
   const [overrideRef, setOverrideRef] = useState<string | null>(null);
 
   const handleConfirm = async (ref?: string, override = false) => {
@@ -164,10 +164,11 @@ export default function TicketScanner({
       } else if (data.result === "too_early" || data.result === "too_late") {
         const early = data.result === "too_early";
         setState(early ? "early" : "late");
+        const who = data.canOverride ? "" : " Only an admin or the gate agent with override can let them in.";
         setNote(
-          early
+          (early
             ? `Too early. This ticket's entry is ${data.entry.label}. Entry opens ${formatLagosMoment(data.entry.opensMs)}. Do not admit yet.`
-            : `Entry closed. This ticket's entry was ${data.entry.label} and closed ${formatLagosMoment(data.entry.endMs)}. Do not admit.`,
+            : `Entry closed. This ticket's entry was ${data.entry.label} and closed ${formatLagosMoment(data.entry.endMs)}. Do not admit.`) + who,
         );
         if (data.canOverride) setOverrideRef(r);
       } else if (data.result === "already") {

@@ -4,7 +4,7 @@ import { checkEntry, entryLabel, entryWindow, formatEntryTime } from "@/lib/entr
 
 let fake: ReturnType<typeof createFakeFirestore>;
 vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
-const { confirmTicketScan } = await import("@/lib/scanners");
+const { confirmTicketScan, getGateControls, setGateExtension } = await import("@/lib/scanners");
 
 // 17 Dec 2026, 7:00 PM in Lagos (UTC+1) = 18:00 UTC
 const EVENT_MS = Date.parse("2026-12-17T18:00:00Z");
@@ -25,6 +25,17 @@ describe("entryWindow (Lagos time, on the event date)", () => {
   it("opens early by the grace minutes", () => {
     const w = entryWindow(EVENT_MS, { entryStart: "20:00", entryEnd: "23:00" }, 15)!;
     expect(w.opensMs).toBe(lagos("19:45"));
+  });
+  it("moves the opening earlier and the end later by a gate extension", () => {
+    const w = entryWindow(EVENT_MS, { entryStart: "20:00", entryEnd: "00:00" }, 15, { earlyMinutes: 30, lateMinutes: 60 })!;
+    expect(w.startMs).toBe(lagos("20:00")); // the printed start never moves
+    expect(w.opensMs).toBe(lagos("19:15")); // 15 grace + 30 extension
+    expect(w.endMs).toBe(lagos("01:00", 18));
+  });
+  it("ignores nonsense extension minutes and caps them at 4 hours", () => {
+    const w = entryWindow(EVENT_MS, { entryStart: "20:00", entryEnd: "23:00" }, 0, { earlyMinutes: -30, lateMinutes: 9999 })!;
+    expect(w.opensMs).toBe(lagos("20:00"));
+    expect(w.endMs).toBe(lagos("03:00", 18));
   });
   it("is null without both times", () => {
     expect(entryWindow(EVENT_MS, {})).toBeNull();
@@ -86,16 +97,15 @@ describe("gate scan with tier entry windows", () => {
     expect(await confirmTicketScan("LATE8", staff, undefined, { now: lagos("19:50") })).toMatchObject({ result: "confirmed" });
   });
 
-  it("ignores an override unless the event allows it", async () => {
-    expect(await confirmTicketScan("LATE8", staff, undefined, { now: lagos("16:00"), override: true })).toMatchObject({ result: "too_early" });
+  it("ignores an override from a scanner without override", async () => {
+    expect(await confirmTicketScan("LATE8", staff, undefined, { now: lagos("16:00"), override: true })).toMatchObject({ result: "too_early", canOverride: false });
     expect(fake.store.get("tickets/LATE8")!.status).toBe("paid");
   });
 
-  it("admits on override when allowed, and records who and why", async () => {
-    seed({ allowEntryOverride: true });
-    const refused = await confirmTicketScan("LATE8", staff, undefined, { now: lagos("16:00") });
+  it("admits on override for the override holder, and records who and why", async () => {
+    const refused = await confirmTicketScan("LATE8", staff, undefined, { now: lagos("16:00"), canOverride: true });
     expect(refused).toMatchObject({ result: "too_early", canOverride: true });
-    const res = await confirmTicketScan("LATE8", staff, undefined, { now: lagos("16:00"), override: true });
+    const res = await confirmTicketScan("LATE8", staff, undefined, { now: lagos("16:00"), override: true, canOverride: true });
     expect(res).toMatchObject({ result: "confirmed", overridden: "early" });
     expect(fake.store.get("tickets/LATE8")).toMatchObject({ status: "confirmed", entryOverride: { reason: "early", by: "Tunde", at: lagos("16:00") } });
   });
@@ -108,5 +118,66 @@ describe("gate scan with tier entry windows", () => {
     fake.store.set("tickets/ORD", { eventId: "ev", name: "Ada", eventTitle: "DAN", quantity: 1, status: "paid", ticketType: "After Dark", guestReferences: ["ORD-2"] });
     fake.store.set("tickets/ORD-2", { eventId: "ev", name: "Bo", eventTitle: "DAN", quantity: 1, status: "paid", ticketType: "After Dark", parentReference: "ORD" });
     expect(await confirmTicketScan("ORD-2", staff, undefined, { now: lagos("16:00") })).toMatchObject({ result: "too_early", order: { scanned: 0, total: 2 } });
+  });
+});
+
+describe("gate entry extensions (override holders)", () => {
+  const staff = { id: "s1", name: "Tunde", kind: "staff" as const };
+  beforeEach(() => {
+    fake = createFakeFirestore({
+      "events/ev": {
+        title: "DAN",
+        status: "active",
+        date: { seconds: EVENT_MS / 1000 },
+        ticketTypes: [
+          { name: "Night Market Pass", price: 14500, entryStart: "16:00", entryEnd: "20:00" },
+          { name: "After Dark", price: 17000, entryStart: "20:00", entryEnd: "00:00" },
+          { name: "VIP", price: 50000 },
+        ],
+      },
+      "tickets/LATE8": { eventId: "ev", name: "Ada", eventTitle: "DAN", quantity: 1, status: "paid", ticketType: "After Dark" },
+      "tickets/EARLY4": { eventId: "ev", name: "Bo", eventTitle: "DAN", quantity: 1, status: "paid", ticketType: "Night Market Pass" },
+    });
+  });
+
+  it("lets everyone with that tier in earlier, and nobody else", async () => {
+    const res = await setGateExtension("ev", "After Dark", { earlyMinutes: 30, lateMinutes: 0 }, { name: "Tunde" });
+    expect(res).toMatchObject({ tiers: [{ name: "Night Market Pass", earlyMinutes: 0 }, { name: "After Dark", earlyMinutes: 30, opensMs: lagos("19:30"), by: "Tunde" }] });
+    expect(await confirmTicketScan("LATE8", staff, undefined, { now: lagos("19:25") })).toMatchObject({ result: "too_early" });
+    expect(await confirmTicketScan("LATE8", staff, undefined, { now: lagos("19:35") })).toMatchObject({ result: "confirmed" });
+    // Night Market Pass still closes at 8 PM
+    expect(await confirmTicketScan("EARLY4", staff, undefined, { now: lagos("20:05") })).toMatchObject({ result: "too_late" });
+  });
+
+  it("keeps a tier open later, and is logged", async () => {
+    await setGateExtension("ev", "Night Market Pass", { earlyMinutes: 0, lateMinutes: 15 }, { name: "Muiz", email: "m@x.com" });
+    expect(await confirmTicketScan("EARLY4", staff, undefined, { now: lagos("20:10") })).toMatchObject({ result: "confirmed" });
+    const log = [...fake.store.entries()].find(([p]) => p.startsWith("admin_logs/"))![1];
+    expect(log).toMatchObject({ action: "GATE_ENTRY_EXTENSION", adminName: "Muiz", adminEmail: "m@x.com", entityId: "ev" });
+    expect(log.details).toContain("closes 15 min later");
+  });
+
+  it("all tiers back to printed times with 0 and 0", async () => {
+    await setGateExtension("ev", "all", { earlyMinutes: 30, lateMinutes: 30 }, { name: "Tunde" });
+    expect(Object.keys(fake.store.get("events/ev")!.gateExtensions as object)).toEqual(["Night Market Pass", "After Dark"]);
+    await setGateExtension("ev", "all", { earlyMinutes: 0, lateMinutes: 0 }, { name: "Tunde" });
+    expect(fake.store.get("events/ev")!.gateExtensions).toEqual({});
+  });
+
+  it("refuses tiers without entry times and unknown events", async () => {
+    expect(await setGateExtension("ev", "VIP", { earlyMinutes: 15, lateMinutes: 0 }, { name: "Tunde" })).toBe("no_tier");
+    expect(await setGateExtension("nope", "After Dark", { earlyMinutes: 15, lateMinutes: 0 }, { name: "Tunde" })).toBe("not_found");
+  });
+
+  it("shows the next event's tiers with entry times", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(lagos("15:00"));
+    try {
+      const c = await getGateControls();
+      expect(c).toMatchObject({ eventId: "ev", eventTitle: "DAN", graceMinutes: 0 });
+      expect(c!.tiers.map((t) => t.name)).toEqual(["Night Market Pass", "After Dark"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

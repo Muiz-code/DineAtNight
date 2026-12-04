@@ -5,8 +5,9 @@ export const dynamic = "force-dynamic";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Copy, KeyRound, Plus, RefreshCw, ShieldOff, Ticket, UserCheck, Users, X, Activity } from "lucide-react";
+import { Copy, KeyRound, Plus, RefreshCw, ShieldCheck, ShieldOff, Ticket, UserCheck, Users, X, Activity } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
+import GateControls from "@/app/_components/GateControls";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
@@ -128,11 +129,15 @@ function ScannersPanel({
   reload: () => Promise<void>;
 }) {
   const [name, setName] = useState("");
+  const [giveOverride, setGiveOverride] = useState(false);
   const [busy, setBusy] = useState<string | null>(null); // "create" or a scanner id
   const [issued, setIssued] = useState<{ name: string; code: string } | null>(null);
   const { confirm, dialog } = useConfirm();
 
-  const act = async (body: Record<string, string>, key: string, log: { action: string; details: string; name: string }) => {
+  // The one gate agent who can override (admins always can)
+  const holder = scanners.find((s) => s.kind === "staff" && s.canOverride) ?? null;
+
+  const act = async (body: Record<string, string | boolean>, key: string, log: { action: string; details: string; name: string }) => {
     setBusy(key);
     try {
       const res = await fetch("/api/admin/scanners", {
@@ -150,7 +155,17 @@ function ScannersPanel({
       // New codes open the one-time code window; a revoke gets a toast
       if (data.code) setIssued({ name: log.name, code: data.code });
       if (body.action === "revoke") toast.success("Scanner revoked", { description: `${log.name} is signed out and their code no longer works.` });
-      if (body.action === "create") setName("");
+      if (body.action === "create") {
+        setName("");
+        setGiveOverride(false);
+      }
+      if (body.action === "set-override") {
+        toast.success(body.on ? `${log.name} can now override` : `Override removed from ${log.name}`, {
+          description: body.on
+            ? `They can Admit anyway and change entry times at the gate${data.takenFrom?.length ? `. Removed from ${data.takenFrom.join(", ")}` : ""}.`
+            : "Only admins can override until you give it to someone.",
+        });
+      }
       await logAdminAction(log.action, log.details, { type: "scanner", id: data.id ?? body.id, name: log.name });
       await reload();
     } catch (err) {
@@ -167,6 +182,27 @@ function ScannersPanel({
       details: `Issued a new scanner code for "${s.name}"`,
       name: s.name,
     });
+  const toggleOverride = async (s: ScannerSummary) => {
+    const on = !s.canOverride;
+    const other = on && holder && holder.id !== s.id ? holder : null;
+    const ok = await confirm({
+      title: on ? `Give override to ${s.name}?` : `Remove override from ${s.name}?`,
+      message: on
+        ? `They'll be able to Admit anyway (let one person in outside their entry time) and make a ticket type's entry time earlier or later for everyone at the gate.${other ? ` Only one gate agent can have it, so ${other.name} will lose it.` : ""}`
+        : "They'll scan as normal. Admins can still override.",
+      confirmLabel: on ? "Give override" : "Remove",
+      danger: !on,
+    });
+    if (!ok) return;
+    act({ action: "set-override", id: s.id, on }, s.id, {
+      action: on ? "SCANNER_GIVE_OVERRIDE" : "SCANNER_REMOVE_OVERRIDE",
+      details: on
+        ? `Gave gate override to "${s.name}"${other ? ` (removed from "${other.name}")` : ""}`
+        : `Removed gate override from "${s.name}"`,
+      name: s.name,
+    });
+  };
+
   const revoke = async (s: ScannerSummary) => {
     const ok = await confirm({
       title: `Revoke ${s.name}?`,
@@ -200,9 +236,32 @@ function ScannersPanel({
     );
   };
 
+  const OverrideBadge = ({ s }: { s: ScannerSummary }) =>
+    s.kind === "staff" && s.canOverride ? (
+      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest text-[#FF9F1C]">
+        <ShieldCheck className="w-3 h-3" /> Override
+      </span>
+    ) : null;
+
   const Actions = ({ s }: { s: ScannerSummary }) =>
     s.kind === "staff" ? (
       <div className="flex gap-2 justify-end">
+        {s.status !== "revoked" && (
+          <button
+            onClick={() => toggleOverride(s)}
+            disabled={busy === s.id}
+            title={s.canOverride ? "Take override away" : "Let them Admit anyway and change entry times (only one agent can)"}
+            aria-label={s.canOverride ? `Remove override from ${s.name}` : `Give override to ${s.name}`}
+            aria-pressed={s.canOverride}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest border transition-all disabled:opacity-40 whitespace-nowrap ${
+              s.canOverride
+                ? "border-[#FF9F1C]/50 bg-[#FF9F1C]/10 text-[#FF9F1C] hover:bg-[#FF9F1C]/20"
+                : "border-white/10 text-gray-300 hover:text-[#FF9F1C] hover:border-[#FF9F1C]/40"
+            }`}
+          >
+            <ShieldCheck className="w-3 h-3" /> Override
+          </button>
+        )}
         <button
           onClick={() => newCode(s)}
           disabled={busy === s.id}
@@ -244,14 +303,15 @@ function ScannersPanel({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            act({ action: "create", name }, "create", {
+            act({ action: "create", name, canOverride: giveOverride }, "create", {
               action: "CREATE_SCANNER",
-              details: `Added ticket scanner "${name.trim()}"`,
+              details: `Added ticket scanner "${name.trim()}"${giveOverride ? ` with gate override${holder ? ` (removed from "${holder.name}")` : ""}` : ""}`,
               name: name.trim(),
             });
           }}
-          className="flex gap-2"
+          className="space-y-2"
         >
+          <div className="flex gap-2">
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -267,7 +327,31 @@ function ScannersPanel({
           >
             <Plus className="w-4 h-4" /> Get code
           </button>
+          </div>
+          <label className="flex items-start gap-2.5 text-xs text-gray-400 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={giveOverride}
+              onChange={(e) => setGiveOverride(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-[#FF9F1C] cursor-pointer shrink-0"
+            />
+            <span>
+              Give them <strong className="text-[#FF9F1C]">override</strong>: Admit anyway, and change entry times for everyone at the gate.
+              {giveOverride && holder && <span className="text-gray-500"> {holder.name} will lose it, as only one gate agent can have it.</span>}
+            </span>
+          </label>
         </form>
+
+        <p className="flex items-center gap-1.5 text-[11px] text-gray-500">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#FF9F1C] shrink-0" />
+          {holder ? (
+            <span>
+              Override at the gate: <span className="text-gray-200 font-bold">{holder.name}</span> and admins.
+            </span>
+          ) : (
+            <span>Override at the gate: admins only. Give it to one gate agent with the Override button on their row.</span>
+          )}
+        </p>
 
         {requests.length > 0 && (
           <p className="rounded-lg border border-[#FFFF00]/30 bg-[#FFFF00]/5 px-3 py-2 text-xs text-[#FFFF00]">
@@ -305,6 +389,7 @@ function ScannersPanel({
                 <tr key={s.id} className="border-b border-white/5 hover:bg-white/[0.02]">
                   <td className="px-5 py-3">
                     <p className="text-white font-medium">{s.name}</p>
+                    <OverrideBadge s={s} />
                     {s.newCodeRequestedAt && s.status !== "revoked" && (
                       <p className="text-[10px] text-[#FFFF00] mt-0.5">Wants a new code</p>
                     )}
@@ -313,7 +398,7 @@ function ScannersPanel({
                   <td className="px-3 py-3 text-right text-gray-200 font-bold tabular-nums">{s.scanCount}</td>
                   <td className="px-3 py-3 text-right text-gray-200 font-bold tabular-nums">{s.admittedCount}</td>
                   <td className="px-3 py-3 text-gray-500 text-xs whitespace-nowrap">{timeOf(s.lastScanAt)}</td>
-                  <td className="px-5 py-3"><Actions s={s} /></td>
+                  <td className="pl-2 pr-4 py-3"><Actions s={s} /></td>
                 </tr>
               ))}
             </tbody>
@@ -337,10 +422,11 @@ function ScannersPanel({
                   <p className="text-white font-medium truncate">{s.name}</p>
                   <StatusBadge s={s} />
                 </div>
+                <OverrideBadge s={s} />
                 {s.newCodeRequestedAt && s.status !== "revoked" && (
                   <p className="text-[10px] text-[#FFFF00]">Wants a new code</p>
                 )}
-                <div className="flex items-end justify-between gap-3">
+                <div className="flex flex-wrap items-end justify-between gap-3">
                   <p className="text-gray-500 text-xs">
                     <span className="text-gray-200 font-bold">{s.scanCount}</span> tickets ·{" "}
                     <span className="text-gray-200 font-bold">{s.admittedCount}</span> people
@@ -428,7 +514,7 @@ function ScanContent() {
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] gap-6 items-start">
         {/* Scanner */}
-        <div className="lg:sticky lg:top-16">
+        <div className="space-y-6">
           <TicketScanner
             prefillRef={prefill}
             onAdmitted={(t) => {
@@ -440,6 +526,7 @@ function ScanContent() {
               data.reload();
             }}
           />
+          <GateControls />
         </div>
 
         {/* Tracking */}
