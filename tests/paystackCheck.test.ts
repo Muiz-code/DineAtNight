@@ -22,7 +22,7 @@ describe("comparePayments", () => {
 
   it("counts fees that came out of the price when the buyer didn't pay Paystack's charge", () => {
     const c = comparePayments([tx("A", 5_086_295, 86_295, 5_000_000), tx("B", 1_450_000, 31_750, 1_450_000)], [site("A", 5_000_000), site("B", 1_450_000)]);
-    expect(c.feesFromPrice).toMatchObject({ count: 1, amount: 31_750, items: [{ reference: "B", price: 1_450_000, fee: 31_750, name: "Ada", paidOutOn: null }] });
+    expect(c.feesFromPrice).toEqual({ count: 1, amount: 31_750 });
     expect(c.paystack.amount - c.paystack.fees).toBe(6_418_250); // payout: ₦31,750 under the prices
   });
 

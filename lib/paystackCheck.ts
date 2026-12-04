@@ -61,8 +61,6 @@ export type CheckIssue =
     }
   | { kind: "amount_differs"; reference: string; paystackAmount: number; siteAmount: number; what: string; name: string };
 
-export type FeeFromPrice = { reference: string; name: string; what: string; price: number; fee: number; paidAt: string | null; paidOutOn: string | null };
-
 /** One payout (settlement) from Paystack to the bank. Amounts in kobo. */
 export type PayoutItem = { id: string; date: string | null; status: string; amount: number; fees: number; payments: number };
 
@@ -74,7 +72,7 @@ export type PaystackCheck = {
   /** Site payments only. amount = what buyers paid (charges included); charges = Paystack's charge buyers paid on top of the price */
   paystack: { count: number; amount: number; fees: number; charges: number };
   /** Payments where the buyer didn't pay Paystack's charge, so the fee came out of the ticket price */
-  feesFromPrice: { count: number; amount: number; items: FeeFromPrice[] };
+  feesFromPrice: { count: number; amount: number };
   /** Paystack payouts to the bank for site payments (null when Paystack's settlements couldn't be read) */
   payouts: {
     paidOut: { count: number; amount: number; lastDate: string | null };
@@ -106,7 +104,7 @@ export function comparePayments(
   const issues: CheckIssue[] = [];
   const paystack = { count: 0, amount: 0, fees: 0, charges: 0 };
   const deletedTests = { count: 0, amount: 0 };
-  const feesFromPrice = { count: 0, amount: 0, items: [] as FeeFromPrice[] };
+  const feesFromPrice = { count: 0, amount: 0 };
   const paidOut = { count: 0, amount: 0, lastDate: null as string | null };
   const waiting = { count: 0, amount: 0 };
   const other = { count: 0, amount: 0 };
@@ -148,15 +146,6 @@ export function comparePayments(
         // more than ₦1: rounding aside, the buyer didn't cover the fee
         feesFromPrice.count += 1;
         feesFromPrice.amount += fromPrice;
-        feesFromPrice.items.push({
-          reference: tx.reference,
-          name: s.name,
-          what: s.what,
-          price: s.amount,
-          fee: fromPrice,
-          paidAt: tx.paidAt,
-          paidOutOn: settled?.paidOut ? settled.date : null,
-        });
       }
     }
   }
@@ -179,7 +168,7 @@ export function comparePayments(
   return {
     checkedAt: Date.now(),
     paystack,
-    feesFromPrice: { ...feesFromPrice, items: feesFromPrice.items.sort((a, b) => (b.paidAt ?? "").localeCompare(a.paidAt ?? "")) },
+    feesFromPrice,
     payouts: settlements ? { paidOut, waiting, items: settlements.list } : null,
     cancelled: [],
     site: { count: counted.length, amount: counted.reduce((n, s) => n + s.amount, 0) },
