@@ -21,6 +21,7 @@
 
 import { adminDb } from "./firebase-admin";
 import { fetchPaystackTransaction } from "./payments";
+import { cancelRefundedPayment } from "./refunds";
 
 /** What we keep of a Paystack transaction. Amounts in kobo. */
 export type PaystackTx = {
@@ -60,6 +61,10 @@ export type PaystackCheck = {
   checkedAt: number;
   /** Site payments only. amount = what buyers paid (charges included); charges = Paystack's charge buyers paid on top of the price */
   paystack: { count: number; amount: number; fees: number; charges: number };
+  /** Payments where the buyer didn't pay Paystack's charge, so the fee came out of the ticket price */
+  feesFromPrice: { count: number; amount: number };
+  /** Refunded on Paystack and cancelled on the site by this check (the webhook normally does it first) */
+  cancelled: { reference: string; name: string; what: string; amount: number }[];
   site: { count: number; amount: number };
   /** Paid on the site for events since deleted, never on Paystack: old test sales */
   deletedTests: { count: number; amount: number };
@@ -78,6 +83,7 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
   const issues: CheckIssue[] = [];
   const paystack = { count: 0, amount: 0, fees: 0, charges: 0 };
   const deletedTests = { count: 0, amount: 0 };
+  const feesFromPrice = { count: 0, amount: 0 };
   const other = { count: 0, amount: 0 };
   let matched = 0;
 
@@ -99,7 +105,14 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
       issues.push({ kind: "amount_differs", reference: tx.reference, paystackAmount: tx.requested ?? tx.amount, siteAmount: s.amount, what: s.what, name: s.name });
     } else {
       matched += 1;
-      paystack.charges += Math.max(0, tx.amount - s.amount);
+      const charge = Math.max(0, tx.amount - s.amount);
+      paystack.charges += charge;
+      const fromPrice = tx.fees - charge;
+      if (fromPrice > 100) {
+        // more than ₦1: rounding aside, the buyer didn't cover the fee
+        feesFromPrice.count += 1;
+        feesFromPrice.amount += fromPrice;
+      }
     }
   }
 
@@ -121,6 +134,8 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
   return {
     checkedAt: Date.now(),
     paystack,
+    feesFromPrice,
+    cancelled: [],
     site: { count: counted.length, amount: counted.reduce((n, s) => n + s.amount, 0) },
     deletedTests,
     matched,
@@ -250,9 +265,34 @@ async function explainMissing(check: PaystackCheck): Promise<void> {
   }
 }
 
+/**
+ * Runs the check. Site payments Paystack shows as reversed (refunded in full)
+ * are cancelled on the site — normally the webhook has already done it — and
+ * the check is run again without them.
+ */
 export async function runPaystackCheck(): Promise<PaystackCheck> {
   const [{ txs, truncated }, site] = await Promise.all([fetchPaystackSuccesses(), loadSitePayments()]);
-  const check = comparePayments(txs, site, truncated);
-  await explainMissing(check);
-  return check;
+  const first = comparePayments(txs, site, truncated);
+  await explainMissing(first);
+
+  const cancelled: PaystackCheck["cancelled"] = [];
+  for (const issue of first.issues) {
+    if (issue.kind !== "not_on_paystack" || issue.paystackStatus !== "reversed") continue;
+    try {
+      const r = await cancelRefundedPayment(issue.reference, issue.siteAmount, "Paystack check");
+      if (r.outcome === "cancelled" || r.outcome === "already") {
+        cancelled.push({ reference: issue.reference, name: issue.name, what: issue.what, amount: issue.siteAmount });
+      }
+    } catch (err) {
+      console.error("[paystackCheck] couldn't cancel refunded payment", issue.reference, err);
+    }
+  }
+  if (!cancelled.length) return first;
+
+  const gone = new Set(cancelled.map((c) => c.reference));
+  const check = comparePayments(txs, site.filter((p) => !gone.has(p.reference)), truncated);
+  // Keep what Paystack said about the rest
+  const said = new Map(first.issues.flatMap((i) => (i.kind === "not_on_paystack" && i.paystackStatus ? [[i.reference, i.paystackStatus] as const] : [])));
+  for (const i of check.issues) if (i.kind === "not_on_paystack") i.paystackStatus = said.get(i.reference);
+  return { ...check, cancelled };
 }

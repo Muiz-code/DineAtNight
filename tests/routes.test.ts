@@ -21,6 +21,8 @@ vi.mock("next/server", async (orig) => ({
 }));
 vi.mock("@/lib/checkin", () => ({ pushTicketToCheckin: vi.fn() }));
 vi.mock("@/lib/ticketDelivery", () => ({ deliverPaidTicket: vi.fn(), deliverStaffPassOrder: vi.fn() }));
+const refunds = vi.hoisted(() => ({ cancelRefundedPayment: vi.fn() }));
+vi.mock("@/lib/refunds", () => refunds);
 
 const fbAdmin = vi.hoisted(() => ({
   verifyFirebaseIdToken: vi.fn(),
@@ -94,6 +96,23 @@ describe("POST /api/paystack/webhook", () => {
   it("returns 500 so Paystack retries when marking paid fails", async () => {
     payments.markTicketPaid.mockRejectedValue(new Error("Amount mismatch"));
     expect((await webhook(webhookRequest(ticketCharge))).status).toBe(500);
+  });
+
+  it("cancels what a payment bought when Paystack finishes a refund", async () => {
+    refunds.cancelRefundedPayment.mockResolvedValue({ outcome: "cancelled", tickets: 1, names: ["Ada"] });
+    const body = { event: "refund.processed", data: { status: "processed", transaction_reference: "T123", amount: "1450000", currency: "NGN" } };
+    expect((await webhook(webhookRequest(body))).status).toBe(200);
+    expect(refunds.cancelRefundedPayment).toHaveBeenCalledWith("T123", 1_450_000, "Paystack refund");
+  });
+
+  it("asks Paystack to retry when cancelling a refund fails, and ignores refunds still in progress", async () => {
+    refunds.cancelRefundedPayment.mockRejectedValue(new Error("Firestore down"));
+    const done = { event: "refund.processed", data: { transaction_reference: "T123", amount: 1_450_000 } };
+    expect((await webhook(webhookRequest(done))).status).toBe(500);
+    refunds.cancelRefundedPayment.mockClear();
+    expect((await webhook(webhookRequest({ event: "refund.pending", data: { transaction_reference: "T123", amount: 1_450_000 } }))).status).toBe(200);
+    expect((await webhook(webhookRequest({ event: "refund.processed", data: { transaction_reference: "../x", amount: 1 } }))).status).toBe(200);
+    expect(refunds.cancelRefundedPayment).not.toHaveBeenCalled();
   });
 
   it("ignores other events and invalid references", async () => {

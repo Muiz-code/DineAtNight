@@ -4,11 +4,15 @@ import { isValidReference, markMerchOrderPaid, markTicketPaid } from "@/lib/paym
 import { STAFF_PASS_METADATA_KIND } from "@/lib/staffPassRules";
 import { deliverPaidTicket, deliverStaffPassOrder } from "@/lib/ticketDelivery";
 import { markStaffPassOrderPaid } from "@/lib/staffPasses";
+import { cancelRefundedPayment } from "@/lib/refunds";
 
 /**
  * Paystack webhook — the authoritative payment confirmation channel.
  * Configure in Paystack Dashboard → Settings → API Keys & Webhooks:
  *   https://<your-domain>/api/paystack/webhook
+ *
+ * charge.success   → marks the ticket / staff passes / shop order paid
+ * refund.processed → a full refund cancels what the payment bought (lib/refunds.ts)
  */
 export async function POST(req: NextRequest) {
   const SECRET = process.env.PAYSTACK_SECRET_KEY;
@@ -25,6 +29,24 @@ export async function POST(req: NextRequest) {
   }
 
   const event = JSON.parse(body);
+
+  if (event.event === "refund.processed") {
+    const ref = event.data?.transaction_reference ?? event.data?.transaction?.reference;
+    const refunded = Number(event.data?.amount);
+    if (!isValidReference(ref) || !Number.isFinite(refunded) || refunded <= 0) {
+      console.warn("[webhook] refund.processed with invalid reference/amount:", ref);
+      return NextResponse.json({ received: true });
+    }
+    try {
+      const result = await cancelRefundedPayment(ref, refunded, "Paystack refund");
+      if (result.outcome === "not_found") console.warn("[webhook] refund for a payment the site doesn't have:", ref);
+    } catch (err) {
+      console.error("[webhook] failed to cancel refunded payment:", ref, err);
+      return NextResponse.json({ error: "Processing failed" }, { status: 500 });
+    }
+    return NextResponse.json({ received: true });
+  }
+
   if (event.event !== "charge.success") {
     return NextResponse.json({ received: true });
   }

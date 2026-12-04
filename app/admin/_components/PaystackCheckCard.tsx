@@ -6,7 +6,7 @@
  * and lists anything that doesn't match.
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Copy, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, RefreshCw, Undo2 } from "lucide-react";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { toast } from "@/app/admin/_components/toastStore";
 import type { CheckIssue, PaystackCheck } from "@/lib/paystackCheck";
@@ -23,7 +23,7 @@ const ISSUE: Record<CheckIssue["kind"], { title: string; help: string }> = {
   },
   not_on_paystack: {
     title: "Marked paid on the site, but not a successful payment on Paystack",
-    help: "These still count as sold and still scan at the gate. If the money was refunded, the ticket should be cancelled.",
+    help: "These still count as sold and still scan at the gate. Refunds on Paystack cancel tickets automatically; anything left here needs a look.",
   },
   amount_differs: {
     title: "Amounts don't match",
@@ -127,9 +127,33 @@ export default function PaystackCheckCard() {
             <Figure label="Paystack fees" value={naira(check.paystack.fees)} sub="Kept by Paystack" />
             <Figure label="Your payout" value={naira(check.paystack.amount - check.paystack.fees)} sub="Paid minus fees" tone="text-[#00FF41]" />
           </div>
+
+          {check.feesFromPrice.count > 0 && (
+            <p className="mt-4 rounded-lg border border-white/8 bg-white/[0.02] px-3 py-2 text-xs text-gray-400 leading-relaxed">
+              <span className="text-white font-bold">{naira(check.feesFromPrice.amount)}</span> of Paystack fees came out of your ticket prices on{" "}
+              {check.feesFromPrice.count} payment{check.feesFromPrice.count === 1 ? "" : "s"}, where the buyer didn&apos;t pay
+              Paystack&apos;s charge. That&apos;s why your payout is below Site recorded.
+            </p>
+          )}
+
+          {check.cancelled.length > 0 && (
+            <div className="mt-4 rounded-lg border border-[#FF9F1C]/30 bg-[#FF9F1C]/5 px-3 py-2.5 text-xs">
+              <p className="flex items-center gap-1.5 text-[#FF9F1C] font-bold">
+                <Undo2 className="w-3.5 h-3.5" /> Refunded on Paystack, cancelled automatically ({check.cancelled.length})
+              </p>
+              <ul className="mt-1.5 space-y-0.5 text-gray-400">
+                {check.cancelled.map((c) => (
+                  <li key={c.reference} className="truncate">
+                    {c.name || "No name"} · {c.what} · {naira(c.amount)} <span className="text-gray-600 font-mono text-[10px]">{c.reference}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="text-gray-600 text-[11px] mt-4 leading-relaxed">
             All time: tickets, staff passes and shop orders. Buyers pay Paystack&apos;s charge on top of the price, so a payment matches
-            when Paystack&apos;s amount minus its fee equals the price. Free coupon tickets aren&apos;t included.
+            when Paystack&apos;s amount minus its fee equals the price. Free coupon tickets aren&apos;t included. When Paystack refunds a
+            payment in full, its tickets are cancelled automatically.
             {check.deletedTests.count > 0 &&
               ` ${check.deletedTests.count} payments (${naira(check.deletedTests.amount)}) from deleted events were never on Paystack (old test sales) and are left out.`}
             {check.other.count > 0 &&

@@ -82,7 +82,7 @@ export type StaffPassOrder = {
   staff: StaffMember[];
   unitPriceKobo: number;
   amountKobo: number;
-  status: "pending" | "paid" | "review";
+  status: "pending" | "paid" | "review" | "refunded"; // refunded: Paystack refunded it in full (lib/refunds.ts)
   reviewReason?: string;
   reservationExpiresAt: number;
   ticketReferences?: string[];

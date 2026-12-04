@@ -3,7 +3,7 @@ import { createFakeFirestore } from "./fakeFirestore";
 
 let fake: ReturnType<typeof createFakeFirestore>;
 vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
-const { comparePayments, loadSitePayments, fetchPaystackSuccesses } = await import("@/lib/paystackCheck");
+const { comparePayments, loadSitePayments, fetchPaystackSuccesses, runPaystackCheck } = await import("@/lib/paystackCheck");
 
 const tx = (reference: string, amount: number, fees = 0, requested: number | null = null) => ({ reference, amount, fees, requested, paidAt: "2026-12-04T09:31:52Z", email: "a@x.com" });
 const site = (reference: string, amount: number, status: "paid" | "pending" = "paid", eventDeleted = false) => ({ reference, amount, status, what: "1× VIP", name: "Ada", eventDeleted });
@@ -18,6 +18,12 @@ describe("comparePayments", () => {
     // ₦50,000 ticket: buyer paid ₦50,862.95, Paystack kept ₦862.95
     const c = comparePayments([tx("A", 5_086_295, 86_295), tx("B", 1_736_041, 36_041, 1_700_000)], [site("A", 5_000_000), site("B", 1_700_000)]);
     expect(c).toMatchObject({ matched: 2, issues: [], paystack: { amount: 6_822_336, fees: 122_336, charges: 122_336 } });
+  });
+
+  it("counts fees that came out of the price when the buyer didn't pay Paystack's charge", () => {
+    const c = comparePayments([tx("A", 5_086_295, 86_295, 5_000_000), tx("B", 1_450_000, 31_750, 1_450_000)], [site("A", 5_000_000), site("B", 1_450_000)]);
+    expect(c.feesFromPrice).toEqual({ count: 1, amount: 31_750 });
+    expect(c.paystack.amount - c.paystack.fees).toBe(6_418_250); // payout: ₦31,750 under the prices
   });
 
   it("still catches a real price difference with charges passed on", () => {
@@ -112,5 +118,40 @@ describe("fetchPaystackSuccesses", () => {
     vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_x");
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401, json: async () => ({ status: false, message: "Invalid key" }) })));
     await expect(fetchPaystackSuccesses()).rejects.toThrow(/401.*Invalid key/);
+  });
+});
+
+describe("runPaystackCheck: refunds", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("cancels tickets Paystack shows as refunded, and leaves them out of the result", async () => {
+    vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_x");
+    fake = createFakeFirestore({
+      "events/ev": { title: "DAN" },
+      "tickets/OK": { reference: "OK", eventId: "ev", eventTitle: "DAN", name: "Ada", status: "paid", amount: 1_700_000, quantity: 1, ticketType: "After Dark Pass" },
+      "tickets/REF": { reference: "REF", eventId: "ev", eventTitle: "DAN", name: "Fife", status: "paid", amount: 1_450_000, quantity: 1, ticketType: "Night Market Pass" },
+      "tickets/FAIL": { reference: "FAIL", eventId: "ev", eventTitle: "DAN", name: "Gbenga", status: "paid", amount: 1_450_000, quantity: 1, ticketType: "Night Market Pass" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const json = url.includes("/transaction/verify/REF")
+          ? { status: true, data: { status: "reversed", amount: 1_472_335 } }
+          : url.includes("/transaction/verify/FAIL")
+            ? { status: true, data: { status: "failed", amount: 1_472_335 } }
+            : { status: true, data: [{ status: "success", reference: "OK", amount: 1_736_041, fees: 36_041, requested_amount: 1_700_000 }], meta: { pageCount: 1 } };
+        return { ok: true, status: 200, json: async () => json };
+      }),
+    );
+    const c = await runPaystackCheck();
+    expect(c.cancelled).toEqual([expect.objectContaining({ reference: "REF", name: "Fife", amount: 1_450_000 })]);
+    expect(fake.store.has("tickets/REF")).toBe(false);
+    expect(fake.store.get("refunded_tickets/REF")).toMatchObject({ cancelledBy: "Paystack check (automatic)" });
+    expect(c.site).toEqual({ count: 2, amount: 3_150_000 });
+    expect(c.issues).toEqual([expect.objectContaining({ kind: "not_on_paystack", reference: "FAIL", paystackStatus: "failed" })]);
+    expect(fake.store.get("tickets/FAIL")).toMatchObject({ status: "paid" }); // a failed payment isn't a refund: left for a person
   });
 });
