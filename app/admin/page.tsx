@@ -466,7 +466,8 @@ export default function AdminDashboard() {
 
       {/* Latest activity — three cards, each hidden until it has something */}
       {(() => {
-        const liveTickets = tickets.filter((t) => events.some((e) => e.id === t.eventId));
+        // Paid tickets only — unfinished checkouts (pending) aren't sales
+        const liveTickets = tickets.filter((t) => t.status !== "pending" && events.some((e) => e.id === t.eventId));
         const cards = [
           (loading || liveTickets.length > 0) && (
             <RecentCard key="tickets" title="Recent tickets" href="/admin/tickets" loading={loading}>

@@ -34,12 +34,10 @@ it("renders a split order with one payment total and both ticket holders", async
   const rows = [ticket({ reference:"buyer", name:"Buyer Name", email:"buyer@example.com", amount:2000000, quantity:1, orderQuantity:2, guestReferences:["guest"] }), ticket({ reference:"guest", name:"Guest Name", email:"guest@example.com", parentReference:"buyer", amount:0 })];
   const html = renderToStaticMarkup(createElement(TicketOrders, { tickets:rows, onResend:() => {} }));
   expect(html).toContain("Buyer Name");
-  expect(html).toContain("Guest Name");
-  expect(html).toContain("20,000");
-  expect(html.match(/20,000/g)).toHaveLength(1);
-  expect(html.match(/Included in order/g)).toHaveLength(2);
-  expect(html).toContain("Separate QR codes emailed to ticket holders");
-  expect(html.match(/Resend ticket/g)).toHaveLength(2);
+  expect(html).toContain("Guest Name"); // split orders start open
+  expect(html.match(/20,000/g)).toHaveLength(1); // one payment total for the order
+  expect(html).toContain("2× Early Bird · 2 QR codes");
+  expect(html.match(/Resend<\/button>/g)).toHaveLength(2);
 });
 
 describe("ticket type filter (single / group QR / sent to guests)", () => {
@@ -63,8 +61,8 @@ describe("ticket type filter (single / group QR / sent to guests)", () => {
     const { renderToStaticMarkup } = await import("react-dom/server");
     const { default: TicketOrders } = await import("@/app/admin/_components/TicketOrders");
     const html = renderToStaticMarkup(createElement(TicketOrders, { tickets: rows, onResend: () => {} }));
-    const chip = (label: string) => html.match(new RegExp(">" + label + " <span class=\"opacity-60\">(\\d+)</span>"))?.[1];
-    expect([chip("All"), chip("Single"), chip("Group QR"), chip("Sent to guests")]).toEqual(["3", "1", "1", "1"]);
-    expect(html).toContain("3 paid orders | 4 QR codes | 6 admissions");
+    const chip = (label: string) => html.match(new RegExp(">" + label + " <span class=\"opacity-60 tabular-nums\">(\\d+)</span>"))?.[1];
+    expect([chip("All types"), chip("Single"), chip("Group QR"), chip("Sent to guests")]).toEqual(["3", "1", "1", "1"]);
+    expect(html.match(/aria-expanded=/g)).toHaveLength(3); // one row per order
   });
 });

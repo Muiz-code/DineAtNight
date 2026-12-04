@@ -5,7 +5,7 @@ import { collection, getDocs, onSnapshot, query, where } from "firebase/firestor
 import { db } from "@/lib/firebase";
 import type { DanEvent, DanTicket } from "@/lib/firestore";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail, IdCardLanyard } from "lucide-react";
+import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail, IdCardLanyard, Search } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import { ticketAvailability, ticketKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
@@ -13,7 +13,7 @@ import TicketOrders from "../_components/TicketOrders";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
 import * as XLSX from "xlsx";
 
-type TicketTab = "all" | "unscanned" | "scanned";
+type TicketTab = "all" | "unscanned" | "scanned" | "pending";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
@@ -36,6 +36,70 @@ function ProgressBar({ value, max, color }: { value: number; max: number; color:
 
 type PreviewState = { rows: DanTicket[]; label: string; suffix: string };
 
+/** "4 Dec, 2:22 PM" in Lagos time. */
+const when = (ts?: { seconds: number } | null) => {
+  if (!ts) return "—";
+  const d = new Date(ts.seconds * 1000);
+  return `${d.toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short" })}, ${d.toLocaleTimeString("en-US", { timeZone: "Africa/Lagos", hour: "numeric", minute: "2-digit" })}`;
+};
+
+function StatTile({ label, value, sub, bar, tone }: {
+  label: string; value: string; sub: string; bar?: { value: number; max: number; color: string }; tone?: string;
+}) {
+  return (
+    <div className="rounded-xl border border-white/8 bg-[#0a0a0a] p-4 flex flex-col gap-2 min-w-0">
+      <p className="text-gray-500 text-[10px] uppercase tracking-widest">{label}</p>
+      <p className="text-2xl font-bold tabular-nums leading-none truncate" style={{ color: tone ?? "#fff" }}>{value}</p>
+      <div className="mt-auto space-y-1.5">
+        {bar && <ProgressBar value={bar.value} max={bar.max} color={bar.color} />}
+        <p className="text-gray-600 text-[11px] truncate">{sub}</p>
+      </div>
+    </div>
+  );
+}
+
+function TypeBadge({ t }: { t: DanTicket }) {
+  if (isStaffPass(t)) {
+    return <span className="inline-block text-[10px] font-bold px-2 py-1 rounded-md bg-[#22D3EE]/10 text-[#22D3EE] whitespace-nowrap">{staffPassLabel(t.brandName)}</span>;
+  }
+  if (!t.ticketType) return <span className="text-gray-700 text-xs">—</span>;
+  return <span className="inline-block text-[10px] font-bold px-2 py-1 rounded-md bg-white/5 text-gray-200 whitespace-nowrap">{t.ticketType}</span>;
+}
+
+function StatusCell({ t, bought, paidLater, now }: { t: DanTicket; bought?: { seconds: number } | null; paidLater: boolean; now: number }) {
+  const badge = (text: string, color: string) => (
+    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold whitespace-nowrap" style={{ color }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: color }} />
+      {text}
+    </span>
+  );
+  if (t.status === "confirmed") {
+    return (
+      <div>
+        {badge("Checked in", "#00FF41")}
+        <p className="text-gray-600 text-[11px] mt-0.5 whitespace-nowrap">{when(t.confirmedAt)}{t.confirmedBy?.name ? ` · ${t.confirmedBy.name}` : ""}</p>
+        {t.entryOverride && <p className="text-[#FF9F1C] text-[10px]">Let in {t.entryOverride.reason === "early" ? "early" : "late"} by {t.entryOverride.by}</p>}
+      </div>
+    );
+  }
+  if (t.status === "pending") {
+    const holding = (t.reservationExpiresAt ?? 0) > now;
+    return (
+      <div>
+        {holding ? badge("In checkout now", "#FFFF00") : badge("Not paid", "#9CA3AF")}
+        <p className="text-gray-600 text-[11px] mt-0.5 whitespace-nowrap">Started {when(t.purchasedAt)}</p>
+        {paidLater && <p className="text-[#00FF41] text-[10px]">Paid on another try</p>}
+      </div>
+    );
+  }
+  return (
+    <div>
+      {badge("Awaiting check-in", "#FFFF00")}
+      <p className="text-gray-600 text-[11px] mt-0.5 whitespace-nowrap">Bought {when(bought)}</p>
+    </div>
+  );
+}
+
 export default function AdminTicketsPage() {
   const [events, setEvents] = useState<DanEvent[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<string>("");
@@ -53,6 +117,7 @@ export default function AdminTicketsPage() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [search, setSearch] = useState("");
 
   // Load events once
   useEffect(() => {
@@ -89,7 +154,7 @@ export default function AdminTicketsPage() {
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 10000); return () => clearInterval(timer); }, []);
 
   // Reset page on event or tab change
-  useEffect(() => { setPage(0); }, [selectedEvent, ticketTab, kindFilter]);
+  useEffect(() => { setPage(0); }, [selectedEvent, ticketTab, kindFilter, search]);
 
   const activeEvent = events.find((e) => e.id === selectedEvent);
   // Vendor staff passes don't use up the event's capacity, so "sold" counts public tickets only;
@@ -132,10 +197,26 @@ export default function AdminTicketsPage() {
   }
   const orderOf = (t: DanTicket) => orders.get(t.parentReference ?? t.reference);
 
+  // Checkouts that were started but never paid. Payments held for review have their own section.
+  const pendingTickets = allTickets.filter((t) => t.status === "pending" && !t.paymentReview);
+  // Latest paid purchase per email, to spot people who paid on another try
+  const lastPaidByEmail = new Map<string, number>();
+  for (const t of tickets) {
+    const key = t.email?.trim().toLowerCase();
+    const at = (buyerOf(t)?.purchasedAt ?? t.purchasedAt)?.seconds ?? 0;
+    if (key && at > (lastPaidByEmail.get(key) ?? -1)) lastPaidByEmail.set(key, at);
+  }
+  const paidOnAnotherTry = (t: DanTicket) => (lastPaidByEmail.get(t.email?.trim().toLowerCase() ?? "") ?? -1) >= (t.purchasedAt?.seconds ?? 0);
+
   // Derived display + pagination
   const inTab = (t: DanTicket) =>
     ticketTab === "all" || (ticketTab === "scanned" ? t.status === "confirmed" : t.status === "paid");
-  const displayTickets = tickets.filter((t) => inTab(t) && (kindFilter === "all" || ticketKind(t) === kindFilter));
+  const q = search.trim().toLowerCase();
+  const matches = (t: DanTicket) =>
+    !q || [t.name, t.email, t.reference, t.ticketType, t.brandName, t.purchasedBy].some((v) => v?.toLowerCase().includes(q));
+  const tabRows = (ticketTab === "pending" ? pendingTickets : tickets.filter(inTab)).filter(matches);
+  const displayTickets = tabRows.filter((t) => kindFilter === "all" || ticketKind(t) === kindFilter);
+  const tabLabel = { all: "All tickets", unscanned: "Awaiting check-in", scanned: "Checked in", pending: "Pending checkouts" }[ticketTab];
   const kindLabel = kindFilter === "all" ? "" : ` · ${TICKET_KINDS.find((k) => k.key === kindFilter)?.label}`;
   const kindSuffix = kindFilter === "all" ? "" : `-${kindFilter}`;
   const totalPages = Math.ceil(displayTickets.length / pageSize);
@@ -166,7 +247,7 @@ export default function AdminTicketsPage() {
       "Coupon Discount (NGN)": t.coupon ? t.coupon.discountKobo / 100 : "",
       "Full Price Before Coupon (NGN)": t.coupon ? t.coupon.fullAmountKobo / 100 : "",
       "Entry Override": t.entryOverride ? `${t.entryOverride.reason} — by ${t.entryOverride.by}` : "",
-      Status: t.status,
+      Status: t.status === "pending" ? (paidOnAnotherTry(t) ? "not paid (paid on another try)" : "not paid") : t.status,
       Purchased: (buyerOf(t)?.purchasedAt ?? t.purchasedAt)
         ? new Date(((buyerOf(t)?.purchasedAt ?? t.purchasedAt) as { seconds: number }).seconds * 1000).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
         : "—",
@@ -188,11 +269,21 @@ export default function AdminTicketsPage() {
     }
   };
 
+  const showStaffCard = loadingTickets || staffCount > 0;
+  const soldPct = activeEvent && activeEvent.totalTickets > 0 ? Math.round((soldCount / activeEvent.totalTickets) * 100) : 0;
+  const checkedPct = admissionsCount > 0 ? Math.round((confirmedCount / admissionsCount) * 100) : 0;
+  const statusTabs: { key: TicketTab; label: string; count: number; color: string }[] = [
+    { key: "all", label: "All", count: tickets.length, color: "#FFFFFF" },
+    { key: "unscanned", label: "Awaiting check-in", count: tickets.filter((t) => t.status === "paid").length, color: "#FFFF00" },
+    { key: "scanned", label: "Checked in", count: tickets.filter((t) => t.status === "confirmed").length, color: "#00FF41" },
+    { key: "pending", label: "Pending", count: pendingTickets.length, color: "#9CA3AF" },
+  ];
+
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto space-y-6">
       <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Ticket Analytics</h1>
-        <p className="text-gray-600 text-sm mt-0.5">Sales, confirmations, and revenue per event</p>
+        <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Tickets</h1>
+        <p className="text-gray-600 text-sm mt-0.5">Sales, check-ins and every ticket, per event</p>
       </div>
 
       {error && (
@@ -209,444 +300,430 @@ export default function AdminTicketsPage() {
       {loadingEvents ? (
         <div className="flex gap-2">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-8 w-24 rounded-full bg-white/5 animate-pulse" />
+            <div key={i} className="h-9 w-32 rounded-lg bg-white/5 animate-pulse" />
           ))}
         </div>
       ) : events.length > 0 ? (
         <div className="scroll-flip overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
-          <div className="scroll-flip-inner flex gap-2 min-w-max">
-            {events.map((ev) => (
-              <button
-                key={ev.id}
-                onClick={() => { setSelectedEvent(ev.id!); setTicketTab("all"); setKindFilter("all"); }}
-                className="px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all border"
-                style={{
-                  borderColor: selectedEvent === ev.id ? "#FFFF00" : "rgba(255,255,255,0.1)",
-                  color: selectedEvent === ev.id ? "#FFFF00" : "rgba(255,255,255,0.4)",
-                  background: selectedEvent === ev.id ? "rgba(255,255,0,0.08)" : "transparent",
-                }}
-              >
-                {ev.title}
-              </button>
-            ))}
+          <div className="scroll-flip-inner inline-flex gap-1 p-1 rounded-xl border border-white/8 bg-[#0a0a0a] min-w-max">
+            {events.map((ev) => {
+              const on = selectedEvent === ev.id;
+              return (
+                <button
+                  key={ev.id}
+                  onClick={() => { setSelectedEvent(ev.id!); setTicketTab("all"); setKindFilter("all"); setSearch(""); }}
+                  className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors ${on ? "bg-[#FFFF00] text-black" : "text-gray-400 hover:text-white hover:bg-white/5"}`}
+                >
+                  {ev.title}
+                </button>
+              );
+            })}
           </div>
         </div>
       ) : null}
 
       {activeEvent && (
         <>
-          {/* Stats */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-            {[
-              { label: "Total Capacity", value: activeEvent.totalTickets, color: "#888", glow: "rgba(136,136,136,0.4)" },
-              { label: "Admissions Sold", value: loadingTickets ? "…" : soldCount, color: "#FFFF00", glow: "rgba(255,255,0,0.5)" },
-              { label: "Admissions Checked In", value: loadingTickets ? "…" : confirmedCount, color: "#00FF41", glow: "rgba(0,255,65,0.5)" },
-              {
-                label: "Available to Buy",
-                value: loadingTickets ? "…" : remaining,
-                color: remaining < 50 ? "#FF3333" : "#00FF41",
-                glow: remaining < 50 ? "rgba(255,51,51,0.5)" : "rgba(0,255,65,0.5)",
-              },
-            ].map((stat) => (
-              <div key={stat.label} className="rounded-xl border p-4" style={{ borderColor: `${stat.color}20`, background: "#0a0a0a" }}>
-                <p className="text-gray-600 text-[10px] uppercase tracking-widest">{stat.label}</p>
-                <p className="text-2xl font-bold mt-1" style={{ color: stat.color, textShadow: `0 0 15px ${stat.glow}` }}>{stat.value}</p>
-              </div>
-            ))}
+          {/* Key numbers */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <StatTile
+              label="Sold"
+              value={loadingTickets ? "…" : soldCount.toLocaleString()}
+              sub={`of ${activeEvent.totalTickets.toLocaleString()} · ${soldPct}%`}
+              bar={{ value: soldCount, max: activeEvent.totalTickets, color: "#FFFF00" }}
+            />
+            <StatTile
+              label="Checked in"
+              value={loadingTickets ? "…" : confirmedCount.toLocaleString()}
+              sub={`of ${admissionsCount.toLocaleString()} admissions · ${checkedPct}%`}
+              bar={{ value: confirmedCount, max: admissionsCount, color: "#00FF41" }}
+            />
+            <StatTile
+              label="Available to buy"
+              value={loadingTickets ? "…" : inventory?.available == null ? "No cap" : remaining.toLocaleString()}
+              sub={inventory?.reserved ? `${inventory.reserved} held in checkouts now` : "None held in checkouts"}
+              tone={inventory?.available != null && remaining < 50 ? "#FF3333" : undefined}
+            />
+            <StatTile
+              label="Revenue"
+              value={loadingTickets ? "…" : `₦${revenue.toLocaleString("en-NG")}`}
+              sub={staffCount > 0 ? `${paidOrders} orders · incl. ${staffCount} staff pass${staffCount === 1 ? "" : "es"}` : `${paidOrders} paid order${paidOrders === 1 ? "" : "s"}`}
+            />
           </div>
 
-          <p className="text-xs text-gray-500">Available to buy excludes {inventory?.reserved ?? 0} admissions reserved in active checkouts.</p>
-          {/* Progress bars */}
-          <div className="rounded-xl border p-6 space-y-4" style={{ borderColor: "rgba(255,255,255,0.06)", background: "#0a0a0a" }}>
-            <h3 className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-2">Sales Progress</h3>
-            <div>
-              <div className="flex justify-between text-xs text-gray-500 mb-1.5">
-                <span>Tickets Sold</span>
-                <span>{soldCount} / {activeEvent.totalTickets} ({activeEvent.totalTickets > 0 ? Math.round((soldCount / activeEvent.totalTickets) * 100) : 0}%)</span>
+          <div className={`grid grid-cols-1 ${showStaffCard ? "lg:grid-cols-2" : ""} gap-3 sm:gap-4 items-stretch`}>
+            {/* Ticket types */}
+            <section className="rounded-xl border border-white/8 bg-[#0a0a0a] p-4 sm:p-5">
+              <div className="flex items-baseline justify-between gap-3">
+                <h3 className="text-[10px] text-gray-500 uppercase tracking-widest">Ticket types</h3>
+                <span className="text-[10px] text-gray-600">Sold · in checkout · left</span>
               </div>
-              <ProgressBar value={soldCount} max={activeEvent.totalTickets} color="#FFFF00" />
-            </div>
-            <div>
-              <div className="flex justify-between text-xs text-gray-500 mb-1.5">
-                <span>Confirmed at Gate</span>
-                <span>{confirmedCount} / {admissionsCount} ({admissionsCount > 0 ? Math.round((confirmedCount / admissionsCount) * 100) : 0}%)</span>
-              </div>
-              <ProgressBar value={confirmedCount} max={admissionsCount} color="#00FF41" />
-            </div>
-            <div className="pt-2 border-t border-white/5">
-              <p className="text-gray-500 text-xs">Total Revenue: <span className="text-[#FFFF00] font-bold text-base">₦{revenue.toLocaleString("en-NG")}</span></p>
-              {staffCount > 0 && (
-                <p className="text-gray-500 text-xs mt-1">
-                  Includes {staffCount} vendor staff pass{staffCount === 1 ? "" : "es"} ({fmt(staffRevenue)}). Staff passes aren&apos;t counted in Tickets Sold or capacity, and are checked in at the gate like any ticket.
-                </p>
+              {loadingTickets ? (
+                <div className="mt-4 space-y-4">{[1, 2, 3].map((i) => <div key={i} className="h-8 rounded bg-white/[0.03] animate-pulse" />)}</div>
+              ) : !inventory?.tiers.length ? (
+                <p className="mt-4 text-gray-600 text-sm">One price for this event — no ticket types.</p>
+              ) : (
+                <ul className="mt-4 space-y-4">
+                  {inventory.tiers.map((t) => {
+                    const cap = t.limit ?? Math.max(t.sold + t.reserved, 1);
+                    return (
+                      <li key={t.name}>
+                        <div className="flex items-baseline justify-between gap-3">
+                          <p className="text-white text-sm truncate">{t.name}</p>
+                          <p className="text-xs shrink-0 tabular-nums">
+                            <span className="text-white font-bold">{t.sold}</span>
+                            <span className="text-gray-600"> / {t.limit ?? "no cap"}</span>
+                          </p>
+                        </div>
+                        <div className="mt-1.5 h-2 rounded-full bg-white/8 overflow-hidden flex">
+                          <div className="h-full bg-[#FFFF00]" style={{ width: `${Math.min(100, (t.sold / cap) * 100)}%` }} />
+                          {t.reserved > 0 && <div className="h-full bg-[#FFFF00]/35" style={{ width: `${Math.min(100, (t.reserved / cap) * 100)}%` }} />}
+                        </div>
+                        <p className="text-gray-600 text-[11px] mt-1">
+                          {t.reserved > 0 && `${t.reserved} in checkout · `}
+                          {t.available == null ? "No cap" : t.available === 0 ? "Sold out" : `${t.available} left`}
+                          {t.overAllocation > 0 && <span className="text-[#FF9F1C]"> · {t.overAllocation} sold over the limit (still valid)</span>}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
-            </div>
-          </div>
+              <p className="text-gray-600 text-[11px] mt-4">Checkouts hold tickets for 15 minutes.</p>
+            </section>
 
-          {/* Vendor staff passes */}
-          <section className="rounded-xl border border-[#00FF41]/15 p-4 sm:p-5 space-y-4" style={{ background: "#0a0a0a" }}>
-            <div className="flex items-start justify-between gap-3 flex-wrap">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <IdCardLanyard className="w-4 h-4 text-[#00FF41]" /> Vendor staff passes
+            {/* Vendor staff passes (a one-line note below when there are none) */}
+            {showStaffCard && (
+            <section className="rounded-xl border border-white/8 bg-[#0a0a0a] p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-[10px] text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
+                  <IdCardLanyard className="w-3.5 h-3.5 text-[#22D3EE]" /> Vendor staff passes
                 </h3>
-                <p className="text-gray-500 text-xs mt-0.5">Bought on vendors&apos; private links. Not counted in capacity or Tickets Sold.</p>
+                <span className="text-[10px] text-gray-600">Not counted in capacity</span>
               </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { label: "Revenue", value: loadingTickets ? "…" : fmt(staffRevenue) },
-                { label: "Passes", value: loadingTickets ? "…" : staffCount },
-                { label: "Checked in", value: loadingTickets ? "…" : `${staffCheckedIn} / ${staffCount}` },
-              ].map((s) => (
-                <div key={s.label} className="rounded-lg border border-white/8 px-3 py-2.5">
-                  <p className="text-gray-600 text-[10px] uppercase tracking-widest">{s.label}</p>
-                  <p className="text-lg sm:text-xl font-bold text-[#00FF41] mt-0.5">{s.value}</p>
+              <div className="mt-4 grid grid-cols-3 gap-3">
+                {[
+                  { label: "Passes", value: loadingTickets ? "…" : staffCount },
+                  { label: "Checked in", value: loadingTickets ? "…" : `${staffCheckedIn} / ${staffCount}` },
+                  { label: "Revenue", value: loadingTickets ? "…" : fmt(staffRevenue) },
+                ].map((s) => (
+                  <div key={s.label}>
+                    <p className="text-gray-600 text-[10px] uppercase tracking-widest">{s.label}</p>
+                    <p className="text-white text-lg font-bold mt-0.5 tabular-nums">{s.value}</p>
+                  </div>
+                ))}
+              </div>
+              {!loadingTickets && (staffByVendor.length === 0 ? (
+                <p className="mt-4 text-gray-600 text-xs">None yet. Create them from Vendors → Approved → Staff passes.</p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-gray-600 text-[10px] uppercase tracking-widest">
+                        <th className="text-left font-normal py-2">Vendor</th>
+                        <th className="text-right font-normal py-2 px-2">Passes</th>
+                        <th className="text-right font-normal py-2 px-2">In</th>
+                        <th className="text-left font-normal py-2 px-2 hidden sm:table-cell">Paid by</th>
+                        <th className="text-right font-normal py-2">Revenue</th>
+                      </tr>
+                    </thead>
+                    <tbody className="tabular-nums">
+                      {staffByVendor.map((v) => (
+                        <tr key={v.brand} className="border-t border-white/5 text-gray-300">
+                          <td className="py-2 text-white">{v.brand}</td>
+                          <td className="py-2 px-2 text-right">{v.passes}</td>
+                          <td className="py-2 px-2 text-right">{v.checkedIn}</td>
+                          <td className="py-2 px-2 text-gray-500 hidden sm:table-cell">
+                            {v.vendorPaid === v.passes ? "Vendor" : v.vendorPaid === 0 ? "Staff" : `Vendor ${v.vendorPaid} · Staff ${v.passes - v.vendorPaid}`}
+                          </td>
+                          <td className="py-2 text-right text-white font-bold">{fmt(v.revenue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               ))}
-            </div>
-            {!loadingTickets && (staffByVendor.length === 0 ? (
-              <p className="text-gray-500 text-xs">No staff passes bought for this event yet. Create them from Vendors → Approved → Staff passes.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="text-gray-500 text-[10px] uppercase tracking-widest">
-                    <tr>
-                      <th className="py-2 pr-3 font-normal">Vendor</th>
-                      <th className="py-2 px-3 font-normal text-right">Passes</th>
-                      <th className="py-2 px-3 font-normal text-right">Checked in</th>
-                      <th className="py-2 px-3 font-normal">Paid by</th>
-                      <th className="py-2 pl-3 font-normal text-right">Revenue</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {staffByVendor.map((v) => (
-                      <tr key={v.brand} className="border-t border-white/5 text-gray-300">
-                        <td className="py-2 pr-3 text-white">{v.brand}</td>
-                        <td className="py-2 px-3 text-right">{v.passes}</td>
-                        <td className="py-2 px-3 text-right">{v.checkedIn}</td>
-                        <td className="py-2 px-3 text-gray-500 text-xs">
-                          {v.vendorPaid === v.passes ? "Vendor" : v.vendorPaid === 0 ? "Staff" : `Vendor ${v.vendorPaid} · Staff ${v.passes - v.vendorPaid}`}
-                        </td>
-                        <td className="py-2 pl-3 text-right text-[#00FF41] font-bold">{fmt(v.revenue)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  {staffByVendor.length > 1 && (
-                    <tfoot>
-                      <tr className="border-t border-white/10 text-gray-400 text-xs">
-                        <td className="py-2 pr-3">{staffByVendor.length} vendors</td>
-                        <td className="py-2 px-3 text-right">{staffCount}</td>
-                        <td className="py-2 px-3 text-right">{staffCheckedIn}</td>
-                        <td />
-                        <td className="py-2 pl-3 text-right font-bold text-white">{fmt(staffRevenue)}</td>
-                      </tr>
-                    </tfoot>
-                  )}
-                </table>
-              </div>
-            ))}
-          </section>
-
-          <section className="rounded-xl border border-white/10 p-4 space-y-3">
-            <h3 className="text-sm font-bold text-white">Tier allocations</h3>
-            {loadingTickets ? <p className="text-gray-500 text-sm">Loading inventory...</p> : <div className="overflow-x-auto"><table className="w-full text-sm text-left">
-              <thead className="text-gray-500"><tr>{["Tier", "Allocation", "Sold", "Reserved", "Available"].map(label => <th key={label} className="p-2">{label}</th>)}</tr></thead>
-              <tbody>{inventory?.tiers.map(t => <tr key={t.name} className="border-t border-white/5 text-gray-300">
-                <td className="p-2">{t.name}{t.overAllocation > 0 && <span className="block text-xs text-red-400">{t.overAllocation} over allocation</span>}</td>
-                <td className="p-2">{t.limit ?? "Unlimited"}</td><td className="p-2">{t.sold}</td><td className="p-2">{t.reserved}</td><td className="p-2">{t.available ?? "Unlimited"}</td>
-              </tr>)}</tbody>
-            </table></div>}
-            <p className="text-xs text-gray-500">Checkout reservations last 15 minutes. Existing paid tickets remain valid, including sales above allocation.</p>
-          </section>
-          {reviewPayments.length > 0 && <section className="rounded-xl border border-red-500/40 p-4 space-y-3">
-            <h3 className="text-sm font-bold text-red-400">Payments awaiting review / refund ({reviewPayments.length})</h3>
-            <p className="text-xs text-gray-400">Payment received after the reservation expired and inventory was unavailable. No entry tickets or guest QR codes were issued. Review each reference and process any refund in Paystack.</p>
-            {reviewPayments.map(t => <div key={t.reference} className="text-sm text-white border-t border-white/10 pt-3">
-              <p>{t.name} | {t.quantity} admissions requested | {fmt(t.amount)} received</p>
-              <p className="text-xs text-gray-400 break-all">{t.email} | {t.ticketType} | {t.reference}</p>
-            </div>)}
-          </section>}
-          <div className="space-y-3">
-            <p className="text-sm text-gray-400">{paidOrders} paid orders | {tickets.length} ticket QR codes | {soldCount} admissions sold</p>
-            <p className="text-xs text-gray-500">Awaiting check-in: {soldCount-confirmedCount} admissions across {tickets.filter(t => t.status === "paid").length} QR codes. Checked in: {confirmedCount} admissions across {tickets.filter(t => t.status === "confirmed").length} QR codes.</p>
-            <div className="flex flex-wrap gap-2">{(["tickets", "orders"] as const).map(v => <button key={v} onClick={() => setView(v)} className={"rounded-lg border px-4 py-2 text-sm " + (view === v ? "border-[#FFFF00] text-[#FFFF00]" : "border-white/10 text-gray-500")}>{v === "tickets" ? "Ticket list" : "Paid orders"}</button>)}</div>
-            {view === "orders" && !loadingTickets && <TicketOrders key={selectedEvent} tickets={tickets} onResend={setResendTarget} />}
+            </section>
+            )}
           </div>
-          {/* Ticket list */}
-          {view === "tickets" && (
-          <div>
-            <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
-              <h3 className="text-sm font-bold text-white uppercase tracking-widest">
-                Ticket list
-                {loadingTickets
-                  ? <span className="ml-2 inline-block w-3 h-3 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin align-middle" />
-                  : <span className="text-gray-600 font-normal ml-1">({tickets.length} total)</span>
-                }
+          {!showStaffCard && (
+            <p className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#0a0a0a] px-4 py-3 text-xs text-gray-500">
+              <IdCardLanyard className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+              No vendor staff passes for this event yet. Create them from Vendors → Approved → Staff passes.
+            </p>
+          )}
+
+          {reviewPayments.length > 0 && (
+            <section className="rounded-xl border border-[#FF3333]/35 bg-[#FF3333]/[0.03] p-4 sm:p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[#FF3333] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4" /> Payments to review or refund ({reviewPayments.length})
               </h3>
+              <p className="text-xs text-gray-400">
+                Paid after their checkout expired, when no tickets were left. No ticket or QR code was issued. Check each one and refund it in Paystack.
+              </p>
+              <ul className="divide-y divide-white/5 rounded-lg border border-white/8">
+                {reviewPayments.map((t) => (
+                  <li key={t.reference} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-white text-sm">{t.name} <span className="text-gray-500 text-xs">· {t.quantity}× {t.ticketType}</span></p>
+                      <p className="text-gray-600 text-[11px] break-all">{t.email} · <span className="font-mono">{t.reference}</span></p>
+                    </div>
+                    <span className="text-white text-sm font-bold tabular-nums">{fmt(t.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
-              {/* Scanned / Unscanned tabs */}
-              <div className="flex flex-wrap gap-1 p-1 rounded-xl border border-white/8 bg-white/[0.02]">
-                {([
-                  { key: "all" as TicketTab, label: "All tickets", accent: "#FFFF00", count: tickets.length },
-                  { key: "unscanned" as TicketTab, label: "Awaiting check-in / QR codes", accent: "#FFFF00", count: tickets.filter((t) => t.status === "paid").length },
-                  { key: "scanned"   as TicketTab, label: "Checked in / QR codes",   accent: "#00FF41", count: tickets.filter((t) => t.status === "confirmed").length },
-                ] as const).map(({ key, label, accent, count }) => {
-                  const active = ticketTab === key;
-                  return (
-                    <button
-                      key={key}
-                      onClick={() => setTicketTab(key)}
-                      className="relative flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-bold uppercase tracking-widest transition-all duration-200"
-                      style={{
-                        color: active ? accent : "rgba(255,255,255,0.3)",
-                        background: active ? `${accent}12` : "transparent",
-                      }}
-                    >
-                      {label}
-                      <span
-                        className="text-[10px] px-1.5 py-0.5 rounded-full font-bold"
-                        style={{
-                          background: active ? `${accent}25` : "rgba(255,255,255,0.06)",
-                          color: active ? accent : "rgba(255,255,255,0.3)",
-                        }}
-                      >
-                        {count}
-                      </span>
-                      {active && (
-                        <motion.span
-                          layoutId="ticket-tab-underline"
-                          className="absolute bottom-0 left-3 right-3 h-px rounded-full"
-                          style={{ background: accent, boxShadow: `0 0 8px ${accent}` }}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
+          {/* Every ticket */}
+          <section className="rounded-xl border border-white/8 bg-[#0a0a0a]">
+            <div className="flex items-center justify-between gap-3 flex-wrap px-4 sm:px-5 pt-4 sm:pt-5">
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-widest">
+                  {view === "tickets" ? "Ticket list" : "Paid orders"}
+                  {loadingTickets && <span className="ml-2 inline-block w-3 h-3 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin align-middle" />}
+                </h3>
+                {!loadingTickets && (
+                  <p className="text-gray-600 text-xs mt-0.5">
+                    {paidOrders} paid orders · {tickets.length} QR codes · {admissionsCount} admissions
+                  </p>
+                )}
               </div>
-
-              {/* How each QR code was bought — Single / Group QR / Sent to guests (own line) */}
-              <div className="w-full flex flex-wrap items-center gap-2">
-              <span className="text-[10px] text-gray-600 uppercase tracking-widest mr-1">Type</span>
-              {([{ key: "all" as const, label: "All", hint: "" }, ...TICKET_KINDS]).map(({ key, label, hint }) => {
-                const active = kindFilter === key;
-                const count = tickets.filter((t) => inTab(t) && (key === "all" || ticketKind(t) === key)).length;
-                return (
+              <div className="flex rounded-lg border border-white/10 p-0.5" role="group" aria-label="View">
+                {(["tickets", "orders"] as const).map((v) => (
                   <button
-                    key={key}
-                    type="button"
-                    onClick={() => setKindFilter(key)}
-                    title={hint}
-                    aria-pressed={active}
-                    className={"rounded-full border px-3 py-1.5 text-xs transition-all " + (active ? "border-[#FFFF00] text-[#FFFF00] bg-[#FFFF00]/5" : "border-white/10 text-gray-400 hover:border-white/25")}
+                    key={v}
+                    onClick={() => setView(v)}
+                    aria-pressed={view === v}
+                    className={`px-3 py-1.5 rounded-md text-xs transition-colors ${view === v ? "bg-white/10 text-white" : "text-gray-500 hover:text-gray-300"}`}
                   >
-                    {label} <span className="opacity-60">{count}</span>
+                    {v === "tickets" ? "Tickets" : "Orders"}
                   </button>
-                );
-              })}
-              {kindFilter !== "all" && (
-                <span className="text-xs text-gray-500">{TICKET_KINDS.find((k) => k.key === kindFilter)?.hint} · counts are QR codes</span>
-              )}
-            </div>
+                ))}
+              </div>
             </div>
 
-            {loadingTickets ? (
-              <div className="rounded-xl border overflow-hidden" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-                <table className="w-full text-sm">
-                  <tbody>
-                    {Array.from({ length: 4 }).map((_, i) => (
-                      <tr key={i} className="border-b" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                        <td className="px-5 py-4"><div className="h-3 w-28 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4 hidden sm:table-cell"><div className="h-3 w-24 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4 hidden md:table-cell"><div className="h-3 w-14 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-8 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-12 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-14 bg-white/5 rounded animate-pulse" /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : tickets.length === 0 ? (
-              <div className="rounded-xl border border-dashed py-12 text-center" style={{ borderColor: "rgba(255,255,255,0.1)" }}>
-                <p className="text-gray-600 text-sm">No tickets sold for this event yet.</p>
+            {view === "orders" ? (
+              <div className="p-4 sm:p-5">
+                {!loadingTickets && <TicketOrders key={selectedEvent} tickets={tickets} onResend={setResendTarget} />}
               </div>
             ) : (
               <>
-                {/* Pagination + export controls */}
-                <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                  <div className="flex items-center gap-3">
-                    <select
-                      value={pageSize}
-                      onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
-                      className="px-3 py-1.5 bg-[#0a0a0a] border border-white/10 rounded-lg text-xs text-white focus:outline-none focus:border-[#FFFF00] cursor-pointer"
-                    >
-                      {PAGE_SIZE_OPTIONS.map((n) => (
-                        <option key={n} value={n} className="bg-[#0a0a0a]">{n} per page</option>
-                      ))}
-                    </select>
-                    <span className="text-gray-600 text-xs">
-                      {displayTickets.length > 0
-                        ? `Showing ${fromRow}–${toRow} of ${displayTickets.length}`
-                        : "No tickets"}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {/* Preview + download current page */}
-                    <button
-                      onClick={() => setPreview({
-                        rows: pageTickets,
-                        label: `Page ${page + 1} — ${ticketTab === "all" ? "All tickets" : ticketTab === "scanned" ? "Checked in" : "Awaiting check-in"}${kindLabel}`,
-                        suffix: `page${page + 1}${kindSuffix}`,
-                      })}
-                      disabled={pageTickets.length === 0}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all disabled:opacity-30"
-                      style={{ borderColor: "rgba(0,255,65,0.3)", color: "#00FF41", background: "rgba(0,255,65,0.06)" }}
-                    >
-                      <Download className="w-3 h-3" /> Page
-                    </button>
-                    {/* Preview + download all */}
-                    <button
-                      onClick={() => setPreview({
-                        rows: displayTickets,
-                        label: (ticketTab === "all" ? "All tickets" : `All ${ticketTab === "scanned" ? "checked-in" : "awaiting check-in"} tickets`) + kindLabel,
-                        suffix: `all${kindSuffix}`,
-                      })}
-                      disabled={displayTickets.length === 0}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all disabled:opacity-30"
-                      style={{ borderColor: "rgba(255,255,0,0.3)", color: "#FFFF00", background: "rgba(255,255,0,0.06)" }}
-                    >
-                      <Download className="w-3 h-3" /> All
-                    </button>
-
-                    {/* Prev / page indicator / next */}
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => setPage((p) => p - 1)}
-                        disabled={page === 0}
-                        className="w-7 h-7 rounded-lg border flex items-center justify-center transition-all disabled:opacity-25 hover:border-white/30"
-                        style={{ borderColor: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)" }}
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-gray-600 text-xs px-1">{page + 1} / {totalPages || 1}</span>
-                      <button
-                        onClick={() => setPage((p) => p + 1)}
-                        disabled={page >= totalPages - 1}
-                        className="w-7 h-7 rounded-lg border flex items-center justify-center transition-all disabled:opacity-25 hover:border-white/30"
-                        style={{ borderColor: "rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)" }}
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                {/* Status */}
+                <div className="px-4 sm:px-5 mt-4 overflow-x-auto">
+                  <div className="flex gap-1 border-b border-white/8 min-w-max">
+                    {statusTabs.map(({ key, label, count, color }) => {
+                      const on = ticketTab === key;
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => setTicketTab(key)}
+                          aria-pressed={on}
+                          className={`relative flex items-center gap-2 px-3 py-2.5 text-xs font-bold transition-colors ${on ? "text-white" : "text-gray-500 hover:text-gray-300"}`}
+                        >
+                          {label}
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded-full tabular-nums ${on ? "bg-white/10 text-white" : "bg-white/5 text-gray-500"}`}>{count}</span>
+                          {on && <motion.span layoutId="ticket-status-tab" className="absolute -bottom-px left-2 right-2 h-0.5 rounded-full" style={{ background: color }} />}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={`${ticketTab}-${page}`}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.18 }}
-                  >
-                    {displayTickets.length === 0 ? (
-                      <div className="rounded-xl border border-dashed py-12 text-center" style={{ borderColor: "rgba(255,255,255,0.1)" }}>
-                        <p className="text-gray-600 text-sm">
-                          {ticketTab === "scanned"
-                            ? "No tickets have been scanned yet."
-                            : "All tickets have been scanned!"}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="rounded-xl border overflow-hidden" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
+                {ticketTab === "pending" && (
+                  <p className="mx-4 sm:mx-5 mt-3 rounded-lg border border-white/8 bg-white/[0.02] px-3 py-2 text-xs text-gray-400">
+                    Checkouts that were started but never paid. No money came in and no ticket was issued — the 15-minute hold has passed and the tickets went back on sale.
+                    {" "}<span className="text-[#00FF41]">Paid on another try</span> means the same email bought a ticket afterwards.
+                  </p>
+                )}
+
+                {/* Search, type and export */}
+                <div className="px-4 sm:px-5 mt-3 flex flex-wrap items-center gap-2">
+                  <label className="relative flex-1 min-w-[200px] max-w-xs">
+                    <Search className="w-3.5 h-3.5 text-gray-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search name, email or reference"
+                      className="w-full pl-8 pr-3 py-2 bg-black border border-white/10 rounded-lg text-xs text-white placeholder:text-gray-600 focus:outline-none focus:border-[#FFFF00]/50"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {([{ key: "all" as const, label: "All types", hint: "" }, ...TICKET_KINDS]).map(({ key, label, hint }) => {
+                      const on = kindFilter === key;
+                      const count = tabRows.filter((t) => key === "all" || ticketKind(t) === key).length;
+                      if (key !== "all" && count === 0 && !on) return null;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setKindFilter(key)}
+                          title={hint}
+                          aria-pressed={on}
+                          className={`rounded-full border px-3 py-1.5 text-[11px] transition-colors ${on ? "border-[#FFFF00]/60 text-[#FFFF00] bg-[#FFFF00]/5" : "border-white/10 text-gray-400 hover:border-white/25"}`}
+                        >
+                          {label} <span className="opacity-60 tabular-nums">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <button
+                      onClick={() => setPreview({ rows: pageTickets, label: `Page ${page + 1} — ${tabLabel}${kindLabel}`, suffix: `${ticketTab}-page${page + 1}${kindSuffix}` })}
+                      disabled={pageTickets.length === 0}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[11px] font-bold border border-white/10 text-gray-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30"
+                    >
+                      <Download className="w-3 h-3" /> This page
+                    </button>
+                    <button
+                      onClick={() => setPreview({ rows: displayTickets, label: tabLabel + kindLabel, suffix: `${ticketTab}${kindSuffix}` })}
+                      disabled={displayTickets.length === 0}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[11px] font-bold border border-[#FFFF00]/30 text-[#FFFF00] bg-[#FFFF00]/5 hover:bg-[#FFFF00]/10 transition-colors disabled:opacity-30"
+                    >
+                      <Download className="w-3 h-3" /> All {displayTickets.length}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Table */}
+                <div className="mt-4 border-t border-white/8">
+                  {loadingTickets ? (
+                    <div className="divide-y divide-white/5">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <div key={i} className="px-5 py-4 flex items-center gap-4">
+                          <div className="flex-1 space-y-1.5"><div className="h-3 w-36 bg-white/5 rounded animate-pulse" /><div className="h-2.5 w-48 bg-white/5 rounded animate-pulse" /></div>
+                          <div className="h-5 w-20 bg-white/5 rounded-full animate-pulse" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : displayTickets.length === 0 ? (
+                    <p className="py-14 text-center text-gray-600 text-sm">
+                      {q ? `Nothing matches “${search.trim()}”.`
+                        : ticketTab === "pending" ? "No unfinished checkouts."
+                        : tickets.length === 0 ? "No tickets sold for this event yet."
+                        : ticketTab === "scanned" ? "No one has been checked in yet."
+                        : ticketTab === "unscanned" ? "Everyone has been checked in."
+                        : "No tickets of this type."}
+                    </p>
+                  ) : (
+                    <AnimatePresence mode="wait">
+                      <motion.div
+                        key={`${ticketTab}-${kindFilter}-${page}`}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.15 }}
+                        className="overflow-x-auto"
+                      >
                         <table className="w-full text-sm">
                           <thead>
-                            <tr className="border-b text-gray-600 text-[10px] uppercase tracking-widest" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-                              <th className="text-left px-5 py-3">Ticket holder</th>
-                              <th className="text-left px-4 py-3 hidden sm:table-cell">Reference</th>
-                              <th className="text-left px-4 py-3 hidden md:table-cell">Type</th>
-                              <th className="text-left px-4 py-3">Admits</th>
-                              <th className="text-left px-4 py-3">Order payment</th>
-                              <th className="text-left px-4 py-3">
-                                {ticketTab === "scanned" ? "Scanned At" : "Purchased"}
-                              </th>
-                              <th className="px-4 py-3" />
+                            <tr className="bg-white/[0.02] text-gray-500 text-[10px] uppercase tracking-widest">
+                              <th className="text-left font-normal px-4 sm:px-5 py-2.5">Ticket holder</th>
+                              <th className="text-left font-normal px-3 py-2.5 hidden md:table-cell">Type</th>
+                              <th className="text-right font-normal px-3 py-2.5 hidden sm:table-cell">Admits</th>
+                              <th className="text-right font-normal px-3 py-2.5 hidden lg:table-cell">Payment</th>
+                              <th className="text-left font-normal px-3 py-2.5">Status</th>
+                              <th className="px-4 sm:px-5 py-2.5"><span className="sr-only">Actions</span></th>
                             </tr>
                           </thead>
-                          <tbody>
+                          <tbody className="divide-y divide-white/5">
                             {pageTickets.map((t) => {
-                              const dateField = ticketTab === "scanned" ? t.confirmedAt : (buyerOf(t)?.purchasedAt ?? t.purchasedAt);
-                              const dateStr = dateField
-                                ? new Date((dateField as { seconds: number }).seconds * 1000).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
-                                : "—";
-                              const accent = ticketTab === "scanned" ? "#00FF41" : "#FFFF00";
+                              const order = orderOf(t);
+                              const bought = buyerOf(t)?.purchasedAt ?? t.purchasedAt;
                               return (
-                                <tr key={t.id} className="border-b hover:bg-white/[0.02] transition-colors" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                                  <td className="px-5 py-3">
-                                    <p className="text-white font-medium">{t.name}</p>
-                                    <p className="text-gray-600 text-xs">
+                                <tr key={t.id} className="hover:bg-white/[0.02] transition-colors align-top">
+                                  <td className="px-4 sm:px-5 py-3 max-w-[280px]">
+                                    <p className="text-white font-medium truncate">{t.name}</p>
+                                    <p className="text-gray-500 text-xs truncate">
                                       {t.email}
-                                      {t.ageRange && <span className="text-gray-500"> · {t.ageRange}</span>}
-                                      {orderOf(t) && (
-                                        <span className="text-[#C084FC]">
-                                          {" "}· {orderOf(t)!.buyer || t.purchasedBy}&apos;s order · {orderOf(t)!.scanned}/{orderOf(t)!.total} scanned
-                                        </span>
-                                      )}
+                                      {t.ageRange && <span className="text-gray-600"> · {t.ageRange}</span>}
                                     </p>
+                                    <p className="md:hidden text-gray-500 text-[11px] mt-0.5">{t.quantity}× {isStaffPass(t) ? staffPassLabel(t.brandName) : t.ticketType ?? "Ticket"}</p>
+                                    {order && (
+                                      <p className="text-[#C084FC] text-[11px] mt-0.5 truncate">
+                                        {order.buyer || t.purchasedBy}&apos;s order · {order.scanned}/{order.total} in
+                                      </p>
+                                    )}
+                                    <p className="hidden lg:block text-gray-700 text-[10px] font-mono mt-0.5 truncate">{t.reference}</p>
                                   </td>
-                                  <td className="px-4 py-3 hidden sm:table-cell">
-                                    <code className="text-gray-500 text-xs font-mono">{t.reference}</code>
+                                  <td className="px-3 py-3 hidden md:table-cell">
+                                    <TypeBadge t={t} />
                                   </td>
-                                  <td className="px-4 py-3 hidden md:table-cell">
-                                    {isStaffPass(t) ? (
-                                      <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-full" style={{ background: "rgba(34,211,238,0.1)", color: "#22D3EE" }}>
-                                        {staffPassLabel(t.brandName)}
-                                      </span>
-                                    ) : t.ticketType ? (
-                                      <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-full" style={{ background: "rgba(255,255,0,0.1)", color: "#FFFF00" }}>
-                                        {t.ticketType}
-                                      </span>
+                                  <td className="px-3 py-3 text-right text-gray-300 tabular-nums hidden sm:table-cell">{t.quantity}</td>
+                                  <td className="px-3 py-3 text-right hidden lg:table-cell whitespace-nowrap">
+                                    {t.parentReference ? (
+                                      <span className="text-gray-600 text-xs">In the order</span>
                                     ) : (
-                                      <span className="text-gray-700 text-xs">—</span>
+                                      <>
+                                        <span className="text-white tabular-nums">{fmt(t.amount)}</span>
+                                        {isStaffPass(t) && <span className="block text-gray-600 text-[10px]">{t.paidByVendor ? "Paid by vendor" : "Staff paid"}</span>}
+                                        {t.coupon && <span className="block text-[#00FF41] text-[10px]">Code {t.coupon.code}</span>}
+                                      </>
                                     )}
                                   </td>
-                                  <td className="px-4 py-3 text-gray-300 text-sm">{t.quantity}x</td>
-                                  <td className="px-4 py-3 text-gray-300 text-sm">{t.parentReference ? "Included in order" : isStaffPass(t) ? fmt(t.amount) + (t.paidByVendor ? " (paid by vendor)" : " (staff paid)") : fmt(t.amount) + " (order total)"}</td>
-                                  <td className="px-4 py-3">
-                                    <span className="text-[10px] font-medium" style={{ color: accent }}>{dateStr}</span>
-                                    {ticketTab === "scanned" && t.confirmedBy?.name && (
-                                      <span className="block text-[10px] text-gray-500">by {t.confirmedBy.name}</span>
-                                    )}
-                                    {t.entryOverride && (
-                                      <span className="block text-[10px] text-[#FF9F1C]">
-                                        Admitted {t.entryOverride.reason === "early" ? "early" : "late"} (override) by {t.entryOverride.by}
-                                      </span>
-                                    )}
+                                  <td className="px-3 py-3">
+                                    <StatusCell t={t} bought={bought} paidLater={t.status === "pending" && paidOnAnotherTry(t)} now={now} />
                                   </td>
-                                  <td className="px-4 py-3 text-right">
-                                    <button
-                                      onClick={() => setResendTarget(t)}
-                                      title="Resend this ticket's email (same ticket and QR code)"
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest border border-white/10 text-gray-400 hover:text-white hover:border-white/25 transition-all whitespace-nowrap"
-                                    >
-                                      <Mail className="w-3 h-3" /> Resend
-                                    </button>
+                                  <td className="px-4 sm:px-5 py-3 text-right">
+                                    {t.status !== "pending" && (
+                                      <button
+                                        onClick={() => setResendTarget(t)}
+                                        title="Resend this ticket's email (same ticket and QR code)"
+                                        aria-label={`Resend ${t.name}'s ticket`}
+                                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[11px] border border-white/10 text-gray-400 hover:text-white hover:border-white/25 transition-colors"
+                                      >
+                                        <Mail className="w-3.5 h-3.5" /> <span className="hidden xl:inline">Resend</span>
+                                      </button>
+                                    )}
                                   </td>
                                 </tr>
                               );
                             })}
                           </tbody>
                         </table>
-                      </div>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
+                      </motion.div>
+                    </AnimatePresence>
+                  )}
+                </div>
+
+                {/* Pages */}
+                {!loadingTickets && displayTickets.length > 0 && (
+                  <div className="flex items-center justify-between gap-3 flex-wrap px-4 sm:px-5 py-3 border-t border-white/8">
+                    <div className="flex items-center gap-3">
+                      <select
+                        value={pageSize}
+                        onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
+                        aria-label="Rows per page"
+                        className="px-2.5 py-1.5 bg-black border border-white/10 rounded-lg text-xs text-white focus:outline-none focus:border-[#FFFF00]/50 cursor-pointer"
+                      >
+                        {PAGE_SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n} per page</option>)}
+                      </select>
+                      <span className="text-gray-600 text-xs tabular-nums">{fromRow}–{toRow} of {displayTickets.length}</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => setPage((p) => p - 1)}
+                        disabled={page === 0}
+                        aria-label="Previous page"
+                        className="w-8 h-8 rounded-lg border border-white/10 text-gray-400 flex items-center justify-center hover:border-white/25 hover:text-white transition-colors disabled:opacity-25"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="text-gray-500 text-xs px-2 tabular-nums">{page + 1} / {totalPages || 1}</span>
+                      <button
+                        onClick={() => setPage((p) => p + 1)}
+                        disabled={page >= totalPages - 1}
+                        aria-label="Next page"
+                        className="w-8 h-8 rounded-lg border border-white/10 text-gray-400 flex items-center justify-center hover:border-white/25 hover:text-white transition-colors disabled:opacity-25"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             )}
-          </div>
-          )}
+          </section>
         </>
       )}
 
@@ -713,7 +790,7 @@ export default function AdminTicketsPage() {
                     </thead>
                     <tbody>
                       {preview.rows.map((t, i) => {
-                        const statusColor = t.status === "confirmed" ? "#00FF41" : "#FFFF00";
+                        const statusColor = t.status === "confirmed" ? "#00FF41" : t.status === "pending" ? "#9CA3AF" : "#FFFF00";
                         return (
                           <tr
                             key={t.id}
@@ -733,7 +810,7 @@ export default function AdminTicketsPage() {
                                 className="px-1.5 py-0.5 rounded-full font-bold uppercase tracking-widest text-[9px]"
                                 style={{ background: `${statusColor}15`, color: statusColor }}
                               >
-                                {t.status}
+                                {t.status === "pending" ? "not paid" : t.status}
                               </span>
                             </td>
                             <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">

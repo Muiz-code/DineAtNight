@@ -6,7 +6,9 @@
  * and lists anything that doesn't match.
  */
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, Copy, RefreshCw, Undo2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import { motion } from "framer-motion";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Copy, Landmark, RefreshCw, Undo2, X } from "lucide-react";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { toast } from "@/app/admin/_components/toastStore";
 import type { CheckIssue, PaystackCheck } from "@/lib/paystackCheck";
@@ -50,13 +52,84 @@ const PAYOUT_STATUS: Record<string, { label: string; color: string }> = {
   failed: { label: "Failed", color: "#FF3333" },
 };
 
-/** A "Show …" / "Hide …" toggle for a list. */
-function Toggle({ open, onClick, children }: { open: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" onClick={onClick} aria-expanded={open} className="flex items-center gap-1.5 text-xs font-bold text-gray-300 hover:text-white transition-colors">
-      <ChevronDown className={`w-4 h-4 transition-transform ${open ? "rotate-180" : ""}`} />
-      {children}
-    </button>
+/** Every Paystack payout to the bank, newest first. */
+function PayoutsModal({ payouts, onClose }: { payouts: NonNullable<PaystackCheck["payouts"]>; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <motion.div
+      className="fixed inset-0 z-[500] flex items-end sm:items-center justify-center sm:p-4"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Payouts to your bank"
+    >
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onClose} />
+      <motion.div
+        className="relative w-full max-w-lg max-h-[88vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-white/10 bg-[#0a0a0a] overflow-hidden"
+        initial={{ y: 30, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+      >
+        <div className="flex items-center gap-3 px-5 py-4 border-b border-white/8 shrink-0">
+          <div className="w-10 h-10 rounded-lg bg-[#00FF41]/10 text-[#00FF41] flex items-center justify-center shrink-0">
+            <Landmark className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h2 className="text-base font-bold text-white">Payouts to your bank</h2>
+            <p className="text-xs text-gray-500 truncate">Paystack pays out each day&apos;s sales the next day.</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:text-white hover:bg-white/5 transition-colors"
+            aria-label="Close"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4 px-5 py-4 border-b border-white/8 shrink-0">
+          <div>
+            <p className="text-gray-500 text-[10px] uppercase tracking-widest">Paid to your bank</p>
+            <p className="text-[#00FF41] text-lg font-bold mt-1">{naira(payouts.paidOut.amount)}</p>
+            <p className="text-gray-600 text-[11px]">{payouts.paidOut.count} payments</p>
+          </div>
+          <div>
+            <p className="text-gray-500 text-[10px] uppercase tracking-widest">Waiting for payout</p>
+            <p className="text-[#FFFF00] text-lg font-bold mt-1">{naira(payouts.waiting.amount)}</p>
+            <p className="text-gray-600 text-[11px]">{payouts.waiting.count} payment{payouts.waiting.count === 1 ? "" : "s"}</p>
+          </div>
+        </div>
+
+        <ul className="overflow-y-auto divide-y divide-white/5 px-5 pb-2">
+          {payouts.items.map((p) => {
+            const st = PAYOUT_STATUS[p.status] ?? { label: p.status, color: "#9CA3AF" };
+            return (
+              <li key={p.id} className="flex items-center gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-white text-sm">{dateOnly(p.date)}</p>
+                  <p className="text-gray-600 text-[11px]">{p.payments} payment{p.payments === 1 ? "" : "s"}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-white text-sm font-bold tabular-nums">{naira(p.amount)}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: st.color }}>{st.label}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </motion.div>
+    </motion.div>,
+    document.body,
   );
 }
 
@@ -76,6 +149,7 @@ export default function PaystackCheckCard() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
   const [payoutsOpen, setPayoutsOpen] = useState(false);
+  const closePayouts = useCallback(() => setPayoutsOpen(false), []);
 
   const load = useCallback(async (fresh = false) => {
     setLoading(true);
@@ -174,30 +248,17 @@ export default function PaystackCheckCard() {
             <p className="mt-4 text-gray-600 text-[11px]">Paystack&apos;s payouts couldn&apos;t be read this time. Press Check again to retry.</p>
           )}
 
-          {/* Details, on request */}
+          {/* Every payout, in a modal */}
           {!!check.payouts?.items.length && (
-            <div className="mt-4">
-              <Toggle open={payoutsOpen} onClick={() => setPayoutsOpen((o) => !o)}>
-                {payoutsOpen ? "Hide" : "Show"} payouts ({check.payouts.items.length})
-              </Toggle>
-            </div>
+            <button
+              type="button"
+              onClick={() => setPayoutsOpen(true)}
+              className="mt-4 flex items-center gap-1 text-xs font-bold text-gray-300 hover:text-white transition-colors"
+            >
+              View payouts ({check.payouts.items.length}) <ChevronRight className="w-4 h-4" />
+            </button>
           )}
-
-          {payoutsOpen && check.payouts && (
-            <ul className="mt-3 divide-y divide-white/5 rounded-lg border border-white/8">
-              {check.payouts.items.map((p) => {
-                const st = PAYOUT_STATUS[p.status] ?? { label: p.status, color: "#9CA3AF" };
-                return (
-                  <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-xs">
-                    <span className="text-gray-200 w-28 shrink-0">{dateOnly(p.date)}</span>
-                    <span className="text-[10px] font-bold uppercase tracking-widest shrink-0" style={{ color: st.color }}>{st.label}</span>
-                    <span className="text-gray-600 flex-1 truncate">{p.payments} payment{p.payments === 1 ? "" : "s"}</span>
-                    <span className="text-white font-bold tabular-nums shrink-0">{naira(p.amount)}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          {payoutsOpen && check.payouts && <PayoutsModal payouts={check.payouts} onClose={closePayouts} />}
 
           {check.cancelled.length > 0 && (
             <div className="mt-4 rounded-lg border border-[#FF9F1C]/30 bg-[#FF9F1C]/5 px-3 py-2.5 text-xs">

@@ -96,6 +96,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [configError, setConfigError] = useState("");
   const [firstName, setFirstName] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
+  // Desktop sidebar: icons only; opens over the page on hover, closes after a pick
+  const [navOpen, setNavOpen] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -245,19 +247,31 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* ── Sidebar + main ── */}
       <div className="flex h-screen overflow-hidden">
 
-        {/* Desktop sidebar */}
-        <aside
-          className="hidden md:flex w-52 flex-shrink-0 border-r flex-col fixed top-0 bottom-0 left-0 z-40"
+        {/* Desktop sidebar — icons only, opens over the page on hover */}
+        <motion.aside
+          className="hidden md:flex flex-shrink-0 border-r flex-col fixed top-0 bottom-0 left-0 z-40 overflow-hidden"
           style={{ borderColor: "rgba(255,255,0,0.1)", background: "#060606" }}
+          initial={false}
+          animate={{ width: navOpen ? 208 : 64, boxShadow: navOpen ? "12px 0 40px rgba(0,0,0,0.6)" : "0 0 0 rgba(0,0,0,0)" }}
+          transition={{ type: "spring", stiffness: 420, damping: 38 }}
+          onMouseEnter={() => setNavOpen(true)}
+          onMouseLeave={() => setNavOpen(false)}
+          onFocus={() => setNavOpen(true)}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setNavOpen(false); }}
         >
-          <div className="px-5 py-6 border-b" style={{ borderColor: "rgba(255,255,0,0.08)" }}>
-            <h2
-              className="text-sm font-bold uppercase tracking-[0.25em]"
-              style={{ color: "#FFFF00", textShadow: "0 0 15px rgba(255,255,0,0.5)" }}
+          <div className="h-[76px] px-4 flex items-center gap-3 border-b shrink-0" style={{ borderColor: "rgba(255,255,0,0.08)" }}>
+            <span
+              className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-sm font-bold uppercase"
+              style={{ color: "#FFFF00", background: "rgba(255,255,0,0.08)", textShadow: "0 0 12px rgba(255,255,0,0.5)" }}
             >
-              {firstName || "Admin"}
-            </h2>
-            <p className="text-gray-700 text-[10px] mt-0.5">Dine At Night Admin</p>
+              {(firstName || "A").charAt(0)}
+            </span>
+            <motion.div className="min-w-0 whitespace-nowrap" initial={false} animate={{ opacity: navOpen ? 1 : 0, x: navOpen ? 0 : -8 }} transition={{ duration: 0.18 }}>
+              <h2 className="text-sm font-bold uppercase tracking-[0.25em] truncate" style={{ color: "#FFFF00", textShadow: "0 0 15px rgba(255,255,0,0.5)" }}>
+                {firstName || "Admin"}
+              </h2>
+              <p className="text-gray-700 text-[10px] mt-0.5">Dine At Night Admin</p>
+            </motion.div>
           </div>
 
           <nav className="flex-1 py-4 px-3 space-y-0.5">
@@ -268,15 +282,28 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <Link
                   key={item.key}
                   href={item.tabs[0].href}
-                  className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-all duration-200"
-                  style={{
-                    color: active ? "#FFFF00" : "rgba(255,255,255,0.35)",
-                    background: active ? "rgba(255,255,0,0.08)" : "transparent",
-                    boxShadow: active ? "0 0 12px rgba(255,255,0,0.1)" : "none",
-                  }}
+                  onClick={(e) => { setNavOpen(false); (e.currentTarget as HTMLElement).blur(); }}
+                  title={navOpen ? undefined : item.label}
+                  className="relative flex items-center gap-3 px-[11px] py-2.5 rounded-lg text-sm transition-colors duration-200 hover:text-white"
+                  style={{ color: active ? "#FFFF00" : "rgba(255,255,255,0.35)" }}
                 >
-                  <Icon className="w-4 h-4 flex-shrink-0" />
-                  <span className="font-medium tracking-wide">{item.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="admin-nav-active"
+                      className="absolute inset-0 rounded-lg"
+                      style={{ background: "rgba(255,255,0,0.08)", boxShadow: "0 0 12px rgba(255,255,0,0.1)" }}
+                      transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                    />
+                  )}
+                  <Icon className="relative w-4 h-4 flex-shrink-0" />
+                  <motion.span
+                    className="relative font-medium tracking-wide whitespace-nowrap"
+                    initial={false}
+                    animate={{ opacity: navOpen ? 1 : 0, x: navOpen ? 0 : -8 }}
+                    transition={{ duration: 0.18, delay: navOpen ? 0.04 : 0 }}
+                  >
+                    {item.label}
+                  </motion.span>
                 </Link>
               );
             })}
@@ -285,16 +312,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <div className="px-3 pb-6">
             <button
               onClick={handleSignOut}
-              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm w-full transition-all text-gray-600 hover:text-[#FF3333]"
+              title={navOpen ? undefined : "Sign out"}
+              className="flex items-center gap-3 px-[11px] py-2.5 rounded-lg text-sm w-full transition-colors text-gray-600 hover:text-[#FF3333]"
             >
-              <LogOut className="w-4 h-4" />
-              Sign Out
+              <LogOut className="w-4 h-4 flex-shrink-0" />
+              <motion.span className="whitespace-nowrap" initial={false} animate={{ opacity: navOpen ? 1 : 0, x: navOpen ? 0 : -8 }} transition={{ duration: 0.18 }}>
+                Sign Out
+              </motion.span>
             </button>
           </div>
-        </aside>
+        </motion.aside>
 
         {/* Main content */}
-        <main className="admin-scroll flex-1 overflow-auto pt-14 md:pt-0 pb-20 md:pb-0 flex flex-col md:ml-52">
+        <main className="admin-scroll flex-1 overflow-auto pt-14 md:pt-0 pb-20 md:pb-0 flex flex-col md:ml-16">
           {/* ── Tab bar — lives here so it never animates on tab switch ── */}
           {current && current.tabs.length > 1 && (
             <div
