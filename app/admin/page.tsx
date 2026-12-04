@@ -79,7 +79,7 @@ function RevenuePanel({ loading, parts }: {
 }) {
   const total = parts.reduce((s, p) => s + p.value, 0);
   return (
-    <div className="rounded-2xl border border-[#FFFF00]/15 bg-[#0a0a0a] p-5 sm:p-6">
+    <div className="h-full flex flex-col rounded-2xl border border-[#FFFF00]/15 bg-[#0a0a0a] p-5 sm:p-6">
       <div className="flex items-end justify-between gap-4 flex-wrap">
         <div>
           <p className="text-gray-500 text-[10px] uppercase tracking-widest">Total revenue</p>
@@ -91,26 +91,65 @@ function RevenuePanel({ loading, parts }: {
       </div>
 
       {/* Share of each */}
-      <div className="mt-5 h-2 rounded-full bg-white/6 overflow-hidden flex">
+      <div className="mt-auto pt-5" />
+      <div className="h-2 rounded-full bg-white/6 overflow-hidden flex">
         {!loading && total > 0 && parts.map((p) => (
           <div key={p.label} className="h-full" style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />
         ))}
       </div>
 
-      <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
+      <ul className="mt-3 divide-y divide-white/5">
         {parts.map((p) => (
-          <div key={p.label} className="flex items-start gap-2.5">
-            <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: p.color }} />
-            <div className="min-w-0">
-              <p className="text-gray-400 text-xs">{p.label}</p>
-              <p className="text-white text-lg font-bold tabular-nums leading-tight">{loading ? "—" : naira(p.value)}</p>
+          <li key={p.label} className="flex items-center gap-2.5 py-2.5">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: p.color }} />
+            <div className="min-w-0 flex-1">
+              <p className="text-gray-300 text-sm">{p.label}</p>
               <p className="text-gray-600 text-[11px] truncate">{loading ? " " : p.sub}</p>
             </div>
-          </div>
+            <p className="text-white text-lg font-bold tabular-nums shrink-0">{loading ? "—" : naira(p.value)}</p>
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
+}
+
+/* ── Latest activity cards ───────────────────────────────────── */
+const RECENT_LIMIT = 5;
+
+function RecentCard({ title, href, loading, children }: { title: string; href: string; loading: boolean; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-white/8 bg-[#0a0a0a] flex flex-col h-full min-w-0">
+      <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
+        <h2 className="text-[10px] text-gray-500 uppercase tracking-widest">{title}</h2>
+        <Link href={href} className="text-[10px] text-gray-600 hover:text-[#FFFF00] transition-colors uppercase tracking-widest shrink-0">View all →</Link>
+      </div>
+      <ul className="divide-y divide-white/5 px-4 pb-2">
+        {loading
+          ? Array.from({ length: 3 }).map((_, i) => (
+              <li key={i} className="py-3 space-y-1.5"><div className="h-3 w-32 bg-white/5 rounded animate-pulse" /><div className="h-2.5 w-20 bg-white/5 rounded animate-pulse" /></li>
+            ))
+          : children}
+      </ul>
+    </div>
+  );
+}
+
+function RecentRow({ primary, secondary, right, extra }: { primary: string; secondary: string; right: React.ReactNode; extra?: React.ReactNode }) {
+  return (
+    <li className="py-3 flex items-center gap-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-white text-sm font-medium truncate">{primary}</p>
+        <p className="text-gray-600 text-xs truncate">{secondary}</p>
+        {extra}
+      </div>
+      <div className="shrink-0">{right}</div>
+    </li>
+  );
+}
+
+function Badge({ color, children }: { color: string; children: React.ReactNode }) {
+  return <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-1 rounded-full" style={{ background: `${color}15`, color }}>{children}</span>;
 }
 
 /* ── Page ─────────────────────────────────────────────────────── */
@@ -395,15 +434,18 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* Revenue */}
-      <RevenuePanel
-        loading={loading}
-        parts={[
-          { label: "Tickets", value: totalRevenue - staffRevenue, sub: `${paidTickets.toLocaleString()} sold`, color: "#FFFF00" },
-          { label: "Vendor staff passes", value: staffRevenue, sub: `${staffPasses.toLocaleString()} pass${staffPasses === 1 ? "" : "es"}`, color: "#22D3EE" },
-          { label: "Shop", value: merchRevenue, sub: `${paidOrders.length.toLocaleString()} order${paidOrders.length === 1 ? "" : "s"}`, color: "#FF3333" },
-        ]}
-      />
+      {/* Revenue, and Paystack vs the site's records — side by side on wide screens */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 sm:gap-4 items-stretch">
+        <RevenuePanel
+          loading={loading}
+          parts={[
+            { label: "Tickets", value: totalRevenue - staffRevenue, sub: `${paidTickets.toLocaleString()} sold`, color: "#FFFF00" },
+            { label: "Vendor staff passes", value: staffRevenue, sub: `${staffPasses.toLocaleString()} pass${staffPasses === 1 ? "" : "es"}`, color: "#22D3EE" },
+            { label: "Shop", value: merchRevenue, sub: `${paidOrders.length.toLocaleString()} order${paidOrders.length === 1 ? "" : "s"}`, color: "#FF3333" },
+          ]}
+        />
+        <PaystackCheckCard />
+      </div>
 
       {/* Key numbers */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -422,186 +464,65 @@ export default function AdminDashboard() {
       {/* Sales charts for one event */}
       <SalesCharts events={events} tickets={tickets} loading={loading} />
 
-      {/* Paystack vs the site's records */}
-      <PaystackCheckCard />
-
-      {/* Events summary */}
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-bold text-white uppercase tracking-widest">
-            Recent Events
-            {loading && <span className="ml-2 inline-block w-3 h-3 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin align-middle" />}
-          </h2>
-          <Link href="/admin/events" className="text-xs text-gray-600 hover:text-[#FFFF00] transition-colors uppercase tracking-widest">Manage All →</Link>
-        </div>
-        <div className="rounded-xl border overflow-hidden" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-          {!loading && events.length === 0 ? (
-            <div className="py-12 text-center text-gray-600 text-sm">No events yet. <Link href="/admin/events" className="text-[#FFFF00] underline">Create one →</Link></div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-gray-600 text-[10px] uppercase tracking-widest" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-                  <th className="text-left px-5 py-3">Event</th>
-                  <th className="text-left px-4 py-3 hidden sm:table-cell">Date</th>
-                  <th className="text-left px-4 py-3">Tickets</th>
-                  <th className="text-left px-4 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading
-                  ? Array.from({ length: 3 }).map((_, i) => (
-                      <tr key={i} className="border-b" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                        <td className="px-5 py-4"><div className="h-3 w-32 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4 hidden sm:table-cell"><div className="h-3 w-20 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-12 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-14 bg-white/5 rounded animate-pulse" /></td>
-                      </tr>
-                    ))
-                  : events.slice(0, 6).map((ev) => {
-                      const evDate = ev.date?.toDate?.()?.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
-                      const sold = soldByEvent[ev.id ?? ""] ?? 0;
-                      const pct = ev.totalTickets > 0 ? Math.round((sold / ev.totalTickets) * 100) : 0;
-                      const statusColor = ev.status === "active" ? "#00FF41" : ev.status === "ended" ? "#FF3333" : "#888";
-                      return (
-                        <tr key={ev.id} className="border-b transition-colors hover:bg-white/[0.02]" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                          <td className="px-5 py-3">
-                            <p className="text-white font-medium">{ev.title}</p>
-                            <p className="text-gray-600 text-xs">{ev.edition}</p>
-                          </td>
-                          <td className="px-4 py-3 hidden sm:table-cell text-gray-500 text-xs">{evDate}</td>
-                          <td className="px-4 py-3">
-                            <p className="text-white text-xs">{sold}/{ev.totalTickets}</p>
-                            <div className="w-16 h-1 bg-white/10 rounded-full mt-1 overflow-hidden">
-                              <div className="h-full rounded-full bg-[#FFFF00]" style={{ width: `${pct}%` }} />
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-1 rounded-full" style={{ background: `${statusColor}15`, color: statusColor }}>{ev.status}</span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
-
-      {/* Recent merch orders */}
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-bold text-white uppercase tracking-widest">
-            Recent Merch Orders
-            {loading && <span className="ml-2 inline-block w-3 h-3 border-2 border-[#00FF41] border-t-transparent rounded-full animate-spin align-middle" />}
-          </h2>
-          <Link href="/admin/orders" className="text-xs text-gray-600 hover:text-[#00FF41] transition-colors uppercase tracking-widest">Manage All →</Link>
-        </div>
-        <div className="rounded-xl border overflow-hidden" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-          {!loading && orders.length === 0 ? (
-            <div className="py-12 text-center text-gray-600 text-sm">No merch orders yet.</div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-gray-600 text-[10px] uppercase tracking-widest" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-                  <th className="text-left px-5 py-3">Customer</th>
-                  <th className="text-left px-4 py-3 hidden sm:table-cell">Items</th>
-                  <th className="text-left px-4 py-3">Total</th>
-                  <th className="text-left px-4 py-3">Delivery</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading
-                  ? Array.from({ length: 3 }).map((_, i) => (
-                      <tr key={i} className="border-b" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                        <td className="px-5 py-4"><div className="h-3 w-28 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4 hidden sm:table-cell"><div className="h-3 w-16 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-16 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-14 bg-white/5 rounded animate-pulse" /></td>
-                      </tr>
-                    ))
-                  : orders.slice(0, 5).map((o) => {
-                      const ds = o.deliveryStatus ?? "pending";
-                      const dsColor = ds === "delivered" ? "#00FF41" : ds === "dispatched" ? "#FFFF00" : "#FF3333";
-                      return (
-                        <tr key={o.id} className="border-b transition-colors hover:bg-white/[0.02]" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                          <td className="px-5 py-3">
-                            <p className="text-white font-medium">{o.name}</p>
-                            <p className="text-gray-600 text-xs">{o.email}</p>
-                          </td>
-                          <td className="px-4 py-3 hidden sm:table-cell text-gray-500 text-xs">{o.items.length} item{o.items.length !== 1 ? "s" : ""}</td>
-                          <td className="px-4 py-3 text-white text-xs font-medium">₦{o.total.toLocaleString("en-NG")}</td>
-                          <td className="px-4 py-3">
-                            <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-1 rounded-full" style={{ background: `${dsColor}15`, color: dsColor }}>{ds}</span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
-
-      {/* Recent tickets */}
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-bold text-white uppercase tracking-widest">
-            Recent Tickets
-            {loading && <span className="ml-2 inline-block w-3 h-3 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin align-middle" />}
-          </h2>
-          <Link href="/admin/tickets" className="text-xs text-gray-600 hover:text-[#FFFF00] transition-colors uppercase tracking-widest">View All →</Link>
-        </div>
-        <div className="rounded-xl border overflow-hidden" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-          {!loading && tickets.length === 0 ? (
-            <div className="py-12 text-center text-gray-600 text-sm">No ticket purchases yet.</div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-gray-600 text-[10px] uppercase tracking-widest" style={{ borderColor: "rgba(255,255,255,0.06)" }}>
-                  <th className="text-left px-5 py-3">Buyer</th>
-                  <th className="text-left px-4 py-3 hidden md:table-cell">Event</th>
-                  <th className="text-left px-4 py-3 hidden lg:table-cell">Type</th>
-                  <th className="text-left px-4 py-3">Qty</th>
-                  <th className="text-left px-4 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loading
-                  ? Array.from({ length: 4 }).map((_, i) => (
-                      <tr key={i} className="border-b" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                        <td className="px-5 py-4"><div className="h-3 w-28 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4 hidden md:table-cell"><div className="h-3 w-20 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4 hidden lg:table-cell"><div className="h-3 w-14 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-8 bg-white/5 rounded animate-pulse" /></td>
-                        <td className="px-4 py-4"><div className="h-3 w-14 bg-white/5 rounded animate-pulse" /></td>
-                      </tr>
-                    ))
-                  : tickets.filter((t) => events.some((e) => e.id === t.eventId)).slice(0, 8).map((t) => {
-                      const color = t.status === "confirmed" ? "#00FF41" : t.status === "paid" ? "#FFFF00" : "#666";
-                      return (
-                        <tr key={t.id} className="border-b transition-colors hover:bg-white/[0.02]" style={{ borderColor: "rgba(255,255,255,0.04)" }}>
-                          <td className="px-5 py-3">
-                            <p className="text-white font-medium">{t.name}</p>
-                            <p className="text-gray-600 text-xs">{t.email}</p>
-                          </td>
-                          <td className="px-4 py-3 hidden md:table-cell text-gray-500 text-xs">{t.eventTitle}</td>
-                          <td className="px-4 py-3 hidden lg:table-cell">
-                            {t.ticketType
-                              ? <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-full" style={{ background: "rgba(255,255,0,0.1)", color: "#FFFF00" }}>{t.ticketType}</span>
-                              : <span className="text-gray-700 text-xs">—</span>}
-                          </td>
-                          <td className="px-4 py-3 text-gray-300 text-xs">{t.quantity}x</td>
-                          <td className="px-4 py-3">
-                            <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-1 rounded-full" style={{ background: `${color}15`, color }}>{t.status}</span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
+      {/* Latest activity — three cards, each hidden until it has something */}
+      {(() => {
+        const liveTickets = tickets.filter((t) => events.some((e) => e.id === t.eventId));
+        const cards = [
+          (loading || liveTickets.length > 0) && (
+            <RecentCard key="tickets" title="Recent tickets" href="/admin/tickets" loading={loading}>
+              {liveTickets.slice(0, RECENT_LIMIT).map((t) => {
+                const color = t.status === "confirmed" ? "#00FF41" : t.status === "paid" ? "#FFFF00" : "#666";
+                return (
+                  <RecentRow
+                    key={t.id}
+                    primary={t.name}
+                    secondary={`${t.quantity}× ${t.ticketType || "Ticket"}`}
+                    right={<Badge color={color}>{t.status === "confirmed" ? "checked in" : t.status}</Badge>}
+                  />
+                );
+              })}
+            </RecentCard>
+          ),
+          (loading || events.length > 0) && (
+            <RecentCard key="events" title="Recent events" href="/admin/events" loading={loading}>
+              {events.slice(0, RECENT_LIMIT).map((ev) => {
+                const sold = soldByEvent[ev.id ?? ""] ?? 0;
+                const pct = ev.totalTickets > 0 ? Math.min(100, Math.round((sold / ev.totalTickets) * 100)) : 0;
+                const color = ev.status === "active" ? "#00FF41" : ev.status === "ended" ? "#FF3333" : "#888";
+                const date = ev.date?.toDate?.()?.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+                return (
+                  <RecentRow
+                    key={ev.id}
+                    primary={ev.title}
+                    secondary={`${date ?? ""} · ${sold.toLocaleString()}/${ev.totalTickets.toLocaleString()} sold`}
+                    extra={<div className="w-full h-1 bg-white/10 rounded-full mt-1.5 overflow-hidden"><div className="h-full rounded-full bg-[#FFFF00]" style={{ width: `${pct}%` }} /></div>}
+                    right={<Badge color={color}>{ev.status}</Badge>}
+                  />
+                );
+              })}
+            </RecentCard>
+          ),
+          (loading || orders.length > 0) && (
+            <RecentCard key="shop" title="Recent shop orders" href="/admin/orders" loading={loading}>
+              {orders.slice(0, RECENT_LIMIT).map((o) => {
+                const ds = o.deliveryStatus ?? "pending";
+                const color = ds === "delivered" ? "#00FF41" : ds === "dispatched" ? "#FFFF00" : "#FF3333";
+                return (
+                  <RecentRow
+                    key={o.id}
+                    primary={o.name}
+                    secondary={`₦${o.total.toLocaleString("en-NG")} · ${o.items.length} item${o.items.length === 1 ? "" : "s"}`}
+                    right={<Badge color={color}>{ds}</Badge>}
+                  />
+                );
+              })}
+            </RecentCard>
+          ),
+        ].filter(Boolean);
+        if (cards.length === 0) return null;
+        const cols = ["", "lg:grid-cols-1", "lg:grid-cols-2", "lg:grid-cols-3"][cards.length];
+        return <div className={`grid grid-cols-1 ${cols} gap-3 sm:gap-4`}>{cards}</div>;
+      })()}
 
       {/* ── Export preview modal ────────────────────────────────── */}
       <AnimatePresence>

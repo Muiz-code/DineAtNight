@@ -108,7 +108,7 @@ export default function PaystackCheckCard() {
   const color = !check ? "#6B7280" : ok ? "#00FF41" : "#FF9F1C";
 
   return (
-    <div className="rounded-2xl border bg-[#0a0a0a] p-5 sm:p-6" style={{ borderColor: `${color}33` }}>
+    <div className="h-full rounded-2xl border bg-[#0a0a0a] p-5 sm:p-6" style={{ borderColor: `${color}33` }}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="min-w-0">
           <p className="text-gray-500 text-[10px] uppercase tracking-widest">Paystack check</p>
@@ -144,7 +144,7 @@ export default function PaystackCheckCard() {
           <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
             <Figure label="Ticket sales" value={naira(check.site.amount)} sub={`${check.site.count.toLocaleString()} payments`} tone="text-[#FFFF00]" />
             <Figure
-              label="Fees taken from your sales"
+              label="Fees from sales"
               value={check.feesFromPrice.amount ? `−${naira(check.feesFromPrice.amount)}` : naira(0)}
               sub={check.feesFromPrice.count ? `${check.feesFromPrice.count} early payments` : "None"}
               tone="text-[#FF9F1C]"

@@ -70,7 +70,7 @@ export default function SalesCharts({ events, tickets, loading }: {
             className="bg-[#0a0a0a] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white max-w-[60vw] truncate focus:outline-none focus:border-[#FFFF00]/50"
           >
             {events.map((e) => (
-              <option key={e.id} value={e.id}>{e.title}{e.edition ? ` · ${e.edition}` : ""}</option>
+              <option key={e.id} value={e.id}>{e.title}{e.edition && e.edition !== e.title ? ` · ${e.edition}` : ""}</option>
             ))}
           </select>
         )}
