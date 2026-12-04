@@ -92,38 +92,6 @@ const TAB_CONFIG: { key: TabKey; label: string; accent: string }[] = [
   { key: "reapplying", label: "Re-applying", accent: "#FF8C00" },
 ];
 
-const StatusBadge = ({ status }: { status: DanVendor["status"] }) => {
-  const styles = {
-    pending: {
-      color: "#FFFF00",
-      bg: "rgba(255,255,0,0.1)",
-      border: "rgba(255,255,0,0.3)",
-    },
-    approved: {
-      color: "#00FF41",
-      bg: "rgba(0,255,65,0.1)",
-      border: "rgba(0,255,65,0.3)",
-    },
-    declined: {
-      color: "#FF3333",
-      bg: "rgba(255,51,51,0.1)",
-      border: "rgba(255,51,51,0.3)",
-    },
-  }[status];
-  return (
-    <span
-      className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full border"
-      style={{
-        color: styles.color,
-        background: styles.bg,
-        borderColor: styles.border,
-      }}
-    >
-      {status}
-    </span>
-  );
-};
-
 // Auto-advancing image carousel for the detail drawer
 function DrawerImageCarousel({
   images,
@@ -140,14 +108,22 @@ function DrawerImageCarousel({
   }, [images.length]);
 
   return (
-    <div className="relative w-full h-52 overflow-hidden flex-shrink-0">
+    <div className="relative w-full h-56 overflow-hidden shrink-0 bg-black">
+      {/* Soft backdrop from the current picture, so a logo or tall photo isn't cropped */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={images[idx]}
+        alt=""
+        aria-hidden
+        className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-40"
+      />
       {images.map((src, i) => (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={src + i}
           src={src}
           alt={`${alt} ${i + 1}`}
-          className="absolute inset-0 w-full h-full object-cover transition-opacity duration-700"
+          className="absolute inset-0 w-full h-full object-contain transition-opacity duration-700"
           style={{ opacity: i === idx ? 1 : 0 }}
           onError={(e) => {
             (e.target as HTMLImageElement).style.display = "none";
@@ -1304,23 +1280,15 @@ export default function AdminVendorsPage() {
               onClick={(e) => e.stopPropagation()}
             >
               {/* Drawer header */}
-              <div className="flex items-center justify-between px-6 py-5 border-b border-white/8 flex-shrink-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="font-bold text-white text-base uppercase tracking-wide">
-                    Vendor Details
-                  </h2>
-                  <StatusBadge status={detailVendor.status} />
-                  {detailVendor.status === "approved" && (
-                    <VisibilityBadge live={!!detailVendor.published} />
-                  )}
-                  {detailVendor.package === "mini_market" && <PackageBadge />}
-                </div>
+              <div className="flex items-center justify-between px-5 h-14 border-b border-white/8 shrink-0">
+                <p className="text-[10px] uppercase tracking-widest text-gray-500 font-bold">Vendor details</p>
                 <button
                   onClick={() => {
                     setDetailVendor(null);
                     setShowPreviousDetails(false);
                   }}
-                  className="w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:text-white hover:bg-white/5 transition-colors"
+                  aria-label="Close"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1337,6 +1305,51 @@ export default function AdminVendorsPage() {
                   alt={detailVendor.brandName}
                 />
               )}
+
+              {/* Brand, owner and status */}
+              <div className="px-6 pt-5 flex items-center gap-4">
+                {(detailVendor.logoUrl || !(detailVendor.imageUrls?.length || detailVendor.imageUrl)) && (
+                  <div className="w-14 h-14 rounded-xl border border-white/10 bg-white/5 overflow-hidden flex items-center justify-center shrink-0">
+                    {detailVendor.logoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={detailVendor.logoUrl}
+                        alt={`${detailVendor.brandName} logo`}
+                        className="w-full h-full object-contain"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = "none";
+                        }}
+                      />
+                    ) : (
+                      <Store className="w-6 h-6 text-gray-700" />
+                    )}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="text-xl font-bold text-white leading-tight truncate">{detailVendor.brandName}</h3>
+                  <p className="text-gray-500 text-sm mt-0.5 truncate">{detailVendor.ownerName}</p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[10px] uppercase tracking-wider">
+                    <StatusDot status={detailVendor.status} />
+                    {detailVendor.status === "approved" && (
+                      <span
+                        className="flex items-center gap-1 font-bold"
+                        style={{ color: detailVendor.published ? "#00FF41" : "rgba(255,255,255,0.4)" }}
+                      >
+                        {detailVendor.published ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        {detailVendor.published ? "Live on site" : "Hidden"}
+                      </span>
+                    )}
+                    {detailVendor.package === "mini_market" && (
+                      <span className="font-bold text-[#C084FC]">{PACKAGE_LABELS.mini_market}</span>
+                    )}
+                    {detailVendor.pinned && (
+                      <span className="flex items-center gap-1 font-bold text-[#FFFF00]">
+                        <Pin className="w-3 h-3" /> Pinned
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
 
               {/* Body */}
               <div className="flex-1 px-6 py-5 space-y-5">
@@ -1458,29 +1471,6 @@ export default function AdminVendorsPage() {
                     )}
                   </div>
                 )}
-
-                {/* Brand + owner + logo */}
-                <div className="flex items-center gap-4">
-                  {detailVendor.logoUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={detailVendor.logoUrl}
-                      alt={`${detailVendor.brandName} logo`}
-                      className="w-14 h-14 rounded-full object-contain border border-[#FFFF00]/20 bg-white/5 p-1 flex-shrink-0"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
-                    />
-                  )}
-                  <div>
-                    <h3 className="text-xl font-bold text-white">
-                      {detailVendor.brandName}
-                    </h3>
-                    <p className="text-gray-500 text-sm mt-0.5">
-                      {detailVendor.ownerName}
-                    </p>
-                  </div>
-                </div>
 
                 <div className="grid grid-cols-1 gap-3">
                   <DetailRow
@@ -2469,32 +2459,7 @@ function FilterChip({
   );
 }
 
-function PackageBadge() {
-  return (
-    <span
-      className="text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full border"
-      style={{ color: "#C084FC", borderColor: "rgba(192,132,252,0.35)" }}
-    >
-      {PACKAGE_LABELS.mini_market}
-    </span>
-  );
-}
 
-function VisibilityBadge({ live }: { live: boolean }) {
-  return (
-    <span
-      className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full border"
-      style={
-        live
-          ? { color: "#00FF41", borderColor: "rgba(0,255,65,0.3)" }
-          : { color: "rgba(255,255,255,0.4)", borderColor: "rgba(255,255,255,0.12)" }
-      }
-    >
-      {live ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-      {live ? "Live" : "Hidden"}
-    </span>
-  );
-}
 
 /** Shared look for the small buttons on each vendor row. */
 const btnBase =
