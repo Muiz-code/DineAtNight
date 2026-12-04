@@ -15,6 +15,7 @@ import * as XLSX from "xlsx";
 import { toast } from "@/app/admin/_components/toastStore";
 import { isStaffPass } from "@/lib/staffPassRules";
 import PaystackCheckCard from "@/app/admin/_components/PaystackCheckCard";
+import SalesCharts from "@/app/admin/_components/SalesCharts";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -404,9 +405,6 @@ export default function AdminDashboard() {
         ]}
       />
 
-      {/* Paystack vs the site's records */}
-      <PaystackCheckCard />
-
       {/* Key numbers */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Tile label="Active events" value={loading ? "—" : activeEvents} sub={loading ? undefined : `of ${events.length} event${events.length === 1 ? "" : "s"}`} icon={Calendar} color="#FFFF00" />
@@ -420,6 +418,12 @@ export default function AdminDashboard() {
         />
         <Tile label="Staff passes" value={loading ? "—" : staffPasses.toLocaleString()} sub={loading ? undefined : `${staffCheckedIn} checked in`} icon={IdCardLanyard} color="#22D3EE" />
       </div>
+
+      {/* Sales charts for one event */}
+      <SalesCharts events={events} tickets={tickets} loading={loading} />
+
+      {/* Paystack vs the site's records */}
+      <PaystackCheckCard />
 
       {/* Events summary */}
       <div>
