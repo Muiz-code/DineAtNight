@@ -33,6 +33,7 @@ import {
   type SiteEmailKey,
 } from "./siteEmailTemplates";
 import { getSiteEmailFields } from "./emailTemplates";
+import { naira, staffPassLabel, type StaffPassPayer } from "./staffPassRules";
 import { hmacHex } from "./session";
 import { renderBroadcastEmail, broadcastHeaders } from "./broadcastEmail";
 import { recordEmailSent } from "./emailQuota";
@@ -479,7 +480,13 @@ type TicketEmailData = {
   venue?: string;
   /** e.g. "17th December"; defaults to eventDate */
   eventDateLabel?: string;
+  /** A vendor staff pass: "Vendor staff · Brand" on the card, the staff-pass wording. */
+  staffPass?: { brandName: string; paidByVendor: boolean };
 };
+
+/** Which editable wording a ticket email uses. */
+const ticketEmailKey = (data: Pick<TicketEmailData, "sentBy" | "staffPass">): SiteEmailKey =>
+  data.staffPass ? "ticket_staff_pass" : data.sentBy ? "ticket_guest" : "ticket_confirmation";
 
 export function renderTicketConfirmationEmail(
   data: Omit<TicketEmailData, "email">,
@@ -487,8 +494,9 @@ export function renderTicketConfirmationEmail(
   unsubscribe: Unsubscribe,
 ): Rendered {
   const h = escapeFields(data);
-  const isGuest = !!data.sentBy;
-  const key = isGuest ? "ticket_guest" : "ticket_confirmation";
+  const staff = data.staffPass;
+  const isGuest = !!data.sentBy && !staff;
+  const key = ticketEmailKey(data);
   const accent = "#00FF41";
   const vars = pickVars(key, {
     name: data.name,
@@ -500,6 +508,7 @@ export function renderTicketConfirmationEmail(
     reference: data.reference,
     entryTime: data.entryTime,
     sentBy: data.sentBy,
+    brandName: staff?.brandName,
   });
   const guests = (data.guests ?? []).map((g) => ({ name: escapeHtml(g.name), email: escapeHtml(g.email) }));
   const amountNaira = (h.amount / 100).toLocaleString("en-NG", {
@@ -528,10 +537,11 @@ export function renderTicketConfirmationEmail(
       <div style="padding:24px 28px;">
         <table width="100%" cellpadding="0" cellspacing="0" border="0">
           ${detailRow("Name", h.name)}
+          ${staff ? detailRow("Pass", escapeHtml(staffPassLabel(staff.brandName))) : ""}
           ${h.eventDate ? detailRow("Date", h.eventDate.toDateString()) : ""}
           ${detailRow("Tickets", guests.length ? `1× (yours) + ${guests.length} sent to guests` : `${h.quantity}×`)}
           ${h.entryTime ? detailRow("Entry", h.entryTime) : ""}
-          ${isGuest ? "" : detailRow("Amount Paid", data.free ? "Free" : amountNaira)}
+          ${isGuest ? "" : staff?.paidByVendor ? detailRow("Paid By", escapeHtml(staff.brandName)) : detailRow("Amount Paid", data.free ? "Free" : amountNaira)}
           ${detailRow("Reference", h.reference)}
         </table>
       </div>
@@ -556,7 +566,11 @@ export function renderTicketConfirmationEmail(
     subject: renderLine(fields.subject, vars),
     html,
     text: isDefaultWording(key, fields)
-      ? `Hi ${data.name}, ${isGuest ? `${data.sentBy} got you a ticket for ${data.eventTitle}.` : `your ticket for ${data.eventTitle} is confirmed.`}\nReference: ${data.reference}\nView ticket: ${ticketUrl}${guestLine ? `\n${guestLine}` : ""}`
+      ? staff
+        ? `Hi ${data.name}, here's your staff pass for ${staff.brandName} at ${data.eventTitle}.
+Reference: ${data.reference}
+View pass: ${ticketUrl}`
+        : `Hi ${data.name}, ${isGuest ? `${data.sentBy} got you a ticket for ${data.eventTitle}.` : `your ticket for ${data.eventTitle} is confirmed.`}\nReference: ${data.reference}\nView ticket: ${ticketUrl}${guestLine ? `\n${guestLine}` : ""}`
       : joinText(
           renderLine(fields.heading, vars),
           plain(fields, "intro", vars),
@@ -568,7 +582,7 @@ export function renderTicketConfirmationEmail(
 
 export async function sendTicketConfirmationEmail(data: TicketEmailData): Promise<boolean> {
   const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
-  const fields = await getSiteEmailFields(data.sentBy ? "ticket_guest" : "ticket_confirmation");
+  const fields = await getSiteEmailFields(ticketEmailKey(data));
   return send({ to: data.email, ...renderTicketConfirmationEmail(data, fields, unsubscribe), unsubscribe });
 }
 
@@ -742,6 +756,65 @@ export async function sendVendorStatusEmail(data: VendorStatusData): Promise<boo
   return send({ to: data.email, ...renderVendorStatusEmail(data, fields, unsubscribe), unsubscribe });
 }
 
+type StaffPassLinkData = {
+  ownerName: string;
+  brandName: string;
+  email: string;
+  eventTitle: string;
+  /** e.g. "17th December" */
+  eventDateLabel?: string;
+  venue?: string;
+  priceNaira: number;
+  passes: number;
+  payer: StaffPassPayer;
+  /** The vendor's private /staff-pass/<token> link */
+  link: string;
+};
+
+export const STAFF_PASS_WHO_PAYS: Record<StaffPassPayer, string> = {
+  vendor: "Enter each staff member's name and email, pay once for all of them, and each person gets their own pass by email.",
+  staff: "Share the link with your staff: each person enters their own name and email and pays for their own pass.",
+};
+
+/** The vendor's staff-pass link email (Admin → Vendors → Staff passes → Email link). */
+export function renderStaffPassLinkEmail(
+  data: Omit<StaffPassLinkData, "email">,
+  fields: SiteEmailFields,
+  unsubscribe: Unsubscribe,
+): Rendered {
+  const key = "vendor_staff_pass_link";
+  const accent = "#FFFF00";
+  const vars = pickVars(key, {
+    ownerName: data.ownerName,
+    brandName: data.brandName,
+    eventTitle: data.eventTitle,
+    eventDate: data.eventDateLabel,
+    venue: data.venue,
+    price: naira(data.priceNaira),
+    passes: String(data.passes),
+    whoPays: STAFF_PASS_WHO_PAYS[data.payer],
+  });
+  const link = escapeHtml(data.link);
+  const html = baseEmail(accent, `
+    ${headingHtml(fields, vars, accent)}
+    ${renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 16px;color:#888;font-size:14px;line-height:1.7;", accent })}
+    ${ctaButton(link, "Get Staff Passes →", accent)}
+    <p style="margin:12px 0 0;color:#808080;font-size:11px;text-align:center;word-break:break-all;">${link}</p>
+    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:24px 0 0;color:#808080;font-size:12px;line-height:1.7;", accent })}
+  `, preheaderFor(fields, vars), unsubscribe);
+  return {
+    subject: renderLine(fields.subject, vars),
+    html,
+    text: joinText(renderLine(fields.heading, vars), plain(fields, "intro", vars), `Get staff passes: ${data.link}`, plain(fields, "outro", vars)),
+  };
+}
+
+export async function sendStaffPassLinkEmail(data: StaffPassLinkData): Promise<boolean> {
+  const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+  const fields = await getSiteEmailFields("vendor_staff_pass_link");
+  return send({ to: data.email, ...renderStaffPassLinkEmail(data, fields, unsubscribe), unsubscribe });
+}
+
 // ── Newsletter ────────────────────────────────────────────────────────────────
 
 export function renderNewsletterWelcomeEmail(email: string, fields: SiteEmailFields, unsubscribe: Unsubscribe): Rendered {
@@ -910,6 +983,36 @@ export function renderSiteEmailPreview(key: SiteEmailKey, fields: SiteEmailField
     case "ticket_guest":
       return renderTicketConfirmationEmail(
         { ...SAMPLE_TICKET, name: "Tunde Bello", quantity: 1, amount: 0, reference: "DAN-SAMPLE01-2", sentBy: "Ada Okafor" },
+        fields,
+        u,
+      );
+    case "ticket_staff_pass":
+      return renderTicketConfirmationEmail(
+        {
+          ...SAMPLE_TICKET,
+          name: "Tunde Bello",
+          quantity: 1,
+          amount: 1_000_000,
+          reference: "DAN-SAMPLE01-2",
+          ticketType: undefined,
+          entryTime: undefined,
+          staffPass: { brandName: SAMPLE_VENDOR.brandName, paidByVendor: true },
+        },
+        fields,
+        u,
+      );
+    case "vendor_staff_pass_link":
+      return renderStaffPassLinkEmail(
+        {
+          ...SAMPLE_VENDOR,
+          eventTitle: SAMPLE_TICKET.eventTitle,
+          eventDateLabel: SAMPLE_TICKET.eventDateLabel,
+          venue: SAMPLE_TICKET.venue,
+          priceNaira: 10_000,
+          passes: 5,
+          payer: "vendor",
+          link: `${APP_URL}/staff-pass/SAMPLE-LINK`,
+        },
         fields,
         u,
       );

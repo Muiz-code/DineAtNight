@@ -10,6 +10,7 @@ import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import { ticketAvailability, ticketKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
 import TicketOrders from "../_components/TicketOrders";
+import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
 import * as XLSX from "xlsx";
 
 type TicketTab = "all" | "unscanned" | "scanned";
@@ -91,7 +92,13 @@ export default function AdminTicketsPage() {
   useEffect(() => { setPage(0); }, [selectedEvent, ticketTab, kindFilter]);
 
   const activeEvent = events.find((e) => e.id === selectedEvent);
-  const soldCount = tickets.reduce((s, t) => s + t.quantity, 0);
+  // Vendor staff passes don't use up the event's capacity, so "sold" counts public tickets only;
+  // they're still admissions at the gate and part of the revenue.
+  const staffPasses = tickets.filter(isStaffPass);
+  const staffCount = staffPasses.length;
+  const staffRevenue = staffPasses.reduce((s, t) => s + t.amount, 0);
+  const soldCount = tickets.filter((t) => !isStaffPass(t)).reduce((s, t) => s + t.quantity, 0);
+  const admissionsCount = soldCount + staffCount;
   const confirmedCount = tickets.filter((t) => t.status === "confirmed").reduce((s, t) => s + t.quantity, 0);
   const revenue = tickets.filter((t) => t.status !== "pending").reduce((s, t) => s + t.amount, 0) / 100;
   const inventory = activeEvent ? ticketAvailability(activeEvent, allTickets, now) : null;
@@ -135,7 +142,9 @@ export default function AdminTicketsPage() {
       "Order (buyer)": t.purchasedBy ?? (t.guestReferences?.length ? t.name : ""),
       "Order Ref": t.parentReference ?? (t.guestReferences?.length ? t.reference : ""),
       Reference: t.reference,
-      "Ticket Type": t.ticketType ?? "—",
+      "Ticket Type": isStaffPass(t) ? staffPassLabel(t.brandName) : t.ticketType ?? "—",
+      "Staff Pass Vendor": isStaffPass(t) ? t.brandName ?? "" : "",
+      "Staff Pass Paid By": isStaffPass(t) ? (t.paidByVendor ? "Vendor" : "Staff member") : "",
       Quantity: t.quantity,
       "Order payment (NGN; recorded once on buyer)": t.parentReference ? "Included in order" : t.amount / 100,
       "Coupon Code": t.coupon?.code ?? "",
@@ -248,12 +257,17 @@ export default function AdminTicketsPage() {
             <div>
               <div className="flex justify-between text-xs text-gray-500 mb-1.5">
                 <span>Confirmed at Gate</span>
-                <span>{confirmedCount} / {soldCount} ({soldCount > 0 ? Math.round((confirmedCount / soldCount) * 100) : 0}%)</span>
+                <span>{confirmedCount} / {admissionsCount} ({admissionsCount > 0 ? Math.round((confirmedCount / admissionsCount) * 100) : 0}%)</span>
               </div>
-              <ProgressBar value={confirmedCount} max={soldCount} color="#00FF41" />
+              <ProgressBar value={confirmedCount} max={admissionsCount} color="#00FF41" />
             </div>
             <div className="pt-2 border-t border-white/5">
               <p className="text-gray-500 text-xs">Total Revenue: <span className="text-[#FFFF00] font-bold text-base">₦{revenue.toLocaleString("en-NG")}</span></p>
+              {staffCount > 0 && (
+                <p className="text-gray-500 text-xs mt-1">
+                  Includes {staffCount} vendor staff pass{staffCount === 1 ? "" : "es"} ({fmt(staffRevenue)}). Staff passes aren&apos;t counted in Tickets Sold or capacity, and are checked in at the gate like any ticket.
+                </p>
+              )}
             </div>
           </div>
 
@@ -509,7 +523,11 @@ export default function AdminTicketsPage() {
                                     <code className="text-gray-500 text-xs font-mono">{t.reference}</code>
                                   </td>
                                   <td className="px-4 py-3 hidden md:table-cell">
-                                    {t.ticketType ? (
+                                    {isStaffPass(t) ? (
+                                      <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-full" style={{ background: "rgba(34,211,238,0.1)", color: "#22D3EE" }}>
+                                        {staffPassLabel(t.brandName)}
+                                      </span>
+                                    ) : t.ticketType ? (
                                       <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-full" style={{ background: "rgba(255,255,0,0.1)", color: "#FFFF00" }}>
                                         {t.ticketType}
                                       </span>
@@ -518,7 +536,7 @@ export default function AdminTicketsPage() {
                                     )}
                                   </td>
                                   <td className="px-4 py-3 text-gray-300 text-sm">{t.quantity}x</td>
-                                  <td className="px-4 py-3 text-gray-300 text-sm">{t.parentReference ? "Included in order" : fmt(t.amount) + " (order total)"}</td>
+                                  <td className="px-4 py-3 text-gray-300 text-sm">{t.parentReference ? "Included in order" : isStaffPass(t) ? fmt(t.amount) + (t.paidByVendor ? " (paid by vendor)" : " (staff paid)") : fmt(t.amount) + " (order total)"}</td>
                                   <td className="px-4 py-3">
                                     <span className="text-[10px] font-medium" style={{ color: accent }}>{dateStr}</span>
                                     {ticketTab === "scanned" && t.confirmedBy?.name && (

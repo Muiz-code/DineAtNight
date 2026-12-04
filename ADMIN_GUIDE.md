@@ -14,6 +14,7 @@
 4b. [Coupon Codes](#4b-coupon-codes)
 5. [Gate Scanning (Ticket Confirmation)](#5-gate-scanning-ticket-confirmation)
 6. [Managing Vendors](#6-managing-vendors)
+6b. [Vendor Staff Passes](#6b-vendor-staff-passes)
 7. [Managing the Gallery](#7-managing-the-gallery)
 8. [Managing Testimonials](#8-managing-testimonials)
 9. [Managing the Shop (Products)](#9-managing-the-shop-products)
@@ -273,6 +274,8 @@ This is the gate-scanning interface used on event day to verify and admit ticket
 | Too Early | Orange | The ticket's entry time hasn't started (it shows when entry opens). Do not admit yet. The ticket is still valid; scan it again later |
 | Entry Closed | Red | The ticket's entry time has ended. Do not admit |
 
+**Vendor staff passes** show a blue box saying **Vendor staff · *brand*** with the staff member's name in large letters. Check their photo ID matches that name before letting them in. Staff passes have no entry time, so they are never Too Early or Entry Closed.
+
 If the event allows overrides, **Too Early** and **Entry Closed** show an **Admit anyway** button. It asks for confirmation and records your name on the ticket.
 
 ### On Event Day — Best Practices
@@ -392,6 +395,42 @@ Exporting changes nothing: no one is approved, published or emailed. Approving a
 
 
 Before sharing the file with a sponsor, remember it holds vendors’ personal contact details. Only share it with people who need it.
+
+---
+
+## 6b. Vendor Staff Passes
+
+Approved vendors can buy event passes for their staff on a private link you create for them. Each pass has one staff member's name on it, admits one person, and is linked to the vendor.
+
+### Setting up staff passes for a vendor
+
+1. Go to **Vendors → Approved** and click **Staff passes** on the vendor (also in the vendor's **View** window).
+2. Choose the **event**.
+3. Set the **price per pass** (₦10,000 to start with; change it if you need to).
+4. Set **how many passes** this vendor can have.
+5. Choose **who pays**:
+   - **Vendor pays for all staff**: the vendor enters a name and email for each staff member, pays once for all of them, and each person gets their own pass by email.
+   - **Each staff member pays**: the vendor shares the link with their staff; each person enters their own name and email and pays for one pass.
+6. Click **Create link**. The vendor's private link appears (it looks like `dineatnight.com/staff-pass/…`).
+7. Click **Copy** to send it yourself, or **Email link** to send it to the email on the vendor's application. The email's wording is under **Email Templates → Vendors → Staff pass link**.
+
+A vendor can have staff passes for more than one event: click **Staff passes for another event**.
+
+### Changing things later
+
+- **Edit**: change the price, how many passes, or who pays. A new price only applies to passes bought after you save. You can't set the limit below the passes already bought (plus any being paid for right now).
+- **Pause**: the link says "not available right now" until you click **Resume**. Passes already bought stay valid.
+- **New link**: makes a new private link; the old one stops working straight away. Use this if the link was shared with the wrong people. Send the vendor the new link. Passes already bought stay valid.
+- **Passes bought**: each staff member's name, email, what was paid (and whether the vendor or the staff member paid), and whether they've been scanned at the gate. Any payment that couldn't be turned into passes is listed in red, to refund in Paystack (this only happens if someone paid more than 15 minutes after starting, and the vendor's passes had run out meanwhile).
+
+### Good to know
+
+- **Staff passes don't use up the event's tickets.** They don't count towards the event's capacity or any ticket type's limit, and they don't appear in the ticket types on the event page. The only limit is the number you set for the vendor.
+- The limit is exact: while someone is paying, their passes are held for 15 minutes, so two people paying at once can't go over it.
+- **Coupons don't apply** to staff passes; the price is always the one you set.
+- **No entry time**: staff passes work at the gate at any time on the night.
+- If you revoke the vendor's approval, their link stops working (passes already bought stay valid).
+- On **Tickets**, staff passes show as **Vendor staff · *brand*** and have their own **Vendor staff** filter. They're included in **Total Revenue** but not in **Tickets Sold** or the capacity numbers. You can **Resend** a staff pass like any ticket.
 
 ---
 

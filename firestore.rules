@@ -131,6 +131,16 @@ service cloud.firestore {
     match /coupon_codes/{code} {
       allow read, write: if false;
     }
+    // Vendor staff passes (lib/staffPasses.ts): the offers hold each vendor's
+    // private link token and the count that keeps their limit exact, and the
+    // orders hold staff names and emails. Only the server (/api/admin/staff-passes,
+    // /api/staff-pass/*) reads or writes them. The passes themselves are tickets.
+    match /vendor_staff_passes/{id} {
+      allow read, write: if false;
+    }
+    match /vendor_staff_orders/{reference} {
+      allow read, write: if false;
+    }
 
     // ── Admin-only collections ───────────────────────────────────────────────
     match /admin_logs/{id} {

@@ -8,7 +8,7 @@
  */
 
 import crypto from "crypto";
-import { ticketAvailability, RESERVATION_MS } from "./ticketInventory";
+import { publicAdmissionsSold, ticketAvailability, RESERVATION_MS } from "./ticketInventory";
 import { MAX_TICKET_QUANTITY } from "./constants";
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { adminDb } from "./firebase-admin";
@@ -251,7 +251,7 @@ export async function issueFreeTicket(
       confirmedAt: null,
     });
     tx.update(eventRef, {
-      soldTickets: Math.max(event.soldTickets ?? 0, inventory.filter(t => t.status === "paid" || t.status === "confirmed").reduce((n, t) => n + t.quantity, 0)) + data.quantity,
+      soldTickets: Math.max(event.soldTickets ?? 0, publicAdmissionsSold(inventory)) + data.quantity,
       inventoryRevision: FieldValue.increment(1),
     });
     redeemCoupon(tx, coupon, { reference, name: data.name, email: data.email, free: true });
@@ -360,7 +360,7 @@ export async function markTicketPaid(reference: string, paidAmountKobo: number):
       ...(guests.length ? { quantity: 1, orderQuantity: ticket.quantity, guestReferences: guestRefs } : {}),
     });
     tx.update(db.collection("events").doc(ticket.eventId), {
-      soldTickets: Math.max(event.soldTickets ?? 0, inventory.filter(t => t.status === "paid" || t.status === "confirmed").reduce((n,t) => n+t.quantity,0)) + ticket.quantity,
+      soldTickets: Math.max(event.soldTickets ?? 0, publicAdmissionsSold(inventory)) + ticket.quantity,
       inventoryRevision: FieldValue.increment(1),
     });
     return true;

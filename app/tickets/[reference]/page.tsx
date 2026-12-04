@@ -12,6 +12,7 @@ import {
 } from "@/lib/firestore";
 import LordIcon from "@/app/_components/LordIcon";
 import { entryLabel } from "@/lib/entryWindow";
+import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
 
 const fmt = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG");
 
@@ -76,7 +77,8 @@ export default function TicketPage() {
         getEventById(t.eventId)
           .then((ev) => {
             if (ev?.sponsors?.length) setSponsors(ev.sponsors);
-            setEntry(entryLabel(ev?.ticketTypes?.find((tt) => tt.name === t.ticketType)));
+            // Vendor staff passes have no entry time
+            if (!isStaffPass(t)) setEntry(entryLabel(ev?.ticketTypes?.find((tt) => tt.name === t.ticketType)));
           })
           .catch(() => {});
       })
@@ -113,6 +115,7 @@ export default function TicketPage() {
     );
   }
 
+  const staff = isStaffPass(ticket);
   const statusColor = ticket.status === "confirmed" ? "#00FF41" : "#FFFF00";
   const statusGlow =
     ticket.status === "confirmed"
@@ -188,6 +191,11 @@ export default function TicketPage() {
             >
               {ticket.eventTitle}
             </h1>
+            {staff && (
+              <p className="mt-3 inline-block rounded-full border border-[#22D3EE]/50 bg-[#22D3EE]/10 px-4 py-1.5 text-[11px] font-bold uppercase tracking-widest text-[#22D3EE]">
+                {staffPassLabel(ticket.brandName)}
+              </p>
+            )}
           </div>
 
           {/* Divider */}
@@ -217,11 +225,15 @@ export default function TicketPage() {
                   ? `${ticket.quantity}x (+${ticket.guestReferences.length} sent to guests)`
                   : `${ticket.quantity}x`,
               },
-              ...(ticket.ticketType ? [{ label: "Ticket Type", value: ticket.ticketType }] : []),
+              ...(staff
+                ? [{ label: "Pass", value: staffPassLabel(ticket.brandName) }]
+                : ticket.ticketType ? [{ label: "Ticket Type", value: ticket.ticketType }] : []),
               ...(entry ? [{ label: "Entry", value: entry }] : []),
               // A guest's ticket was paid for by the buyer, so show who sent it instead of ₦0
               ticket.parentReference
                 ? { label: "Sent By", value: ticket.purchasedBy ?? "—" }
+                : staff && ticket.paidByVendor
+                ? { label: "Paid By", value: ticket.brandName ?? "Vendor" }
                 : { label: "Amount Paid", value: ticket.coupon && ticket.amount === 0 ? "Free" : fmt(ticket.amount) },
               ...(ticket.coupon && !ticket.parentReference ? [{ label: "Code", value: `${ticket.coupon.code} (${ticket.coupon.percentOff}% off 1 ticket)` }] : []),
               { label: "Reference", value: ticket.reference },
@@ -310,7 +322,9 @@ export default function TicketPage() {
             }}
           >
             <p className="text-gray-600 text-xs">
-              Keep this ticket safe. Present the QR code at the entrance.
+              {staff
+                ? "Staff pass: no entry time. Bring a photo ID with the name above. Security checks it at the gate."
+                : "Keep this ticket safe. Present the QR code at the entrance."}
             </p>
           </div>
         </div>

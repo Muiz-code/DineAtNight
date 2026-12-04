@@ -7,6 +7,7 @@ import dynamicImport from "next/dynamic";
 import LordIcon from "@/app/_components/LordIcon";
 import type { GateTicket, ScanResult } from "@/lib/scanners";
 import { formatLagosMoment } from "@/lib/entryWindow";
+import { staffPassLabel } from "@/lib/staffPassRules";
 
 const CameraScanner = dynamicImport(() => import("@/app/_components/CameraScanner"), { ssr: false });
 
@@ -59,11 +60,21 @@ function TicketResult({
       </div>
       {note && <p className="text-xs" style={{ color }}>{note}</p>}
 
+      {/* Vendor staff pass: who it's for, big enough for security to check against ID */}
+      {ticket.staffPass && (
+        <div className="rounded-xl border-2 border-[#22D3EE]/60 bg-[#22D3EE]/[0.07] px-4 py-4 text-center space-y-1">
+          <p className="text-[11px] font-black uppercase tracking-[0.2em] text-[#22D3EE]">{staffPassLabel(ticket.staffPass.brandName)}</p>
+          <p className="text-2xl font-bold text-white break-words leading-tight">{ticket.name}</p>
+          <p className="text-[11px] text-gray-400 uppercase tracking-widest">Check ID matches this name</p>
+        </div>
+      )}
+
       <div className="border-t border-white/5 pt-4 space-y-2">
         {[
           { label: "Name", value: ticket.name },
+          ...(ticket.staffPass ? [{ label: "Pass", value: staffPassLabel(ticket.staffPass.brandName) }] : []),
           { label: "Admits", value: `${ticket.quantity} ${ticket.quantity === 1 ? "person" : "people"}` },
-          ...(ticket.ticketType ? [{ label: "Type", value: ticket.ticketType }] : []),
+          ...(ticket.ticketType && !ticket.staffPass ? [{ label: "Type", value: ticket.ticketType }] : []),
           { label: "Event", value: ticket.eventTitle },
           { label: "Reference", value: ticket.reference },
         ].map((row) => (

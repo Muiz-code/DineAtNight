@@ -11,6 +11,8 @@ import { adminDb } from "./firebase-admin";
 import { entryLabel } from "./entryWindow";
 import type { DanEvent, DanTicket } from "./firestore";
 import { getTicket } from "./payments";
+import { isStaffPass } from "./staffPassRules";
+import { getStaffPassOrder } from "./staffPasses";
 import { formatOrdinalDate, sendTicketConfirmationEmail } from "./resend";
 
 type EventDetails = { entryTime?: string; ticketType?: string; venue?: string; eventDateLabel?: string };
@@ -29,7 +31,8 @@ async function eventDetailsFor(ticket: DanTicket): Promise<EventDetails> {
     if (event?.venue) out.venue = event.venue;
     const date = event?.date?.toDate?.();
     if (date && !isNaN(date.getTime())) out.eventDateLabel = formatOrdinalDate(date.toISOString());
-    const tier = ticket.ticketType ? event?.ticketTypes?.find((t) => t.name === ticket.ticketType) : undefined;
+    // Vendor staff passes have no entry time
+    const tier = ticket.ticketType && !isStaffPass(ticket) ? event?.ticketTypes?.find((t) => t.name === ticket.ticketType) : undefined;
     const label = entryLabel(tier);
     if (label) out.entryTime = label;
     return out;
@@ -58,6 +61,10 @@ export async function resendTicketEmail(
   }
   const email = to || ticket.email;
   const entry = await eventDetailsFor(ticket);
+  if (isStaffPass(ticket)) {
+    const ok = await sendStaffPassEmail(ticket, entry, email);
+    return ok ? { ok: true, sentTo: email } : { ok: false, error: "The email couldn't be sent. Try again." };
+  }
   const sent = ticket.parentReference
     ? await sendTicketConfirmationEmail({
         name: ticket.name,
@@ -83,9 +90,49 @@ export async function resendTicketEmail(
   return sent ? { ok: true, sentTo: email } : { ok: false, error: "The email couldn't be sent. Try again." };
 }
 
+/** One staff member's pass email (the staff-pass wording, "Vendor staff · Brand" on the card). */
+function sendStaffPassEmail(ticket: DanTicket, details: EventDetails, to = ticket.email): Promise<boolean> {
+  return sendTicketConfirmationEmail({
+    name: ticket.name,
+    email: to,
+    eventTitle: ticket.eventTitle,
+    quantity: 1,
+    amount: ticket.amount,
+    reference: ticket.reference,
+    ...(details.venue ? { venue: details.venue } : {}),
+    ...(details.eventDateLabel ? { eventDateLabel: details.eventDateLabel } : {}),
+    staffPass: { brandName: ticket.brandName ?? "", paidByVendor: ticket.paidByVendor === true },
+  });
+}
+
+/**
+ * Once a staff-pass payment is marked paid (markStaffPassOrderPaid returned
+ * true): each staff member gets their own pass by email, and each pass goes
+ * to the check-in system. Run it inside next/server `after()`.
+ */
+export async function deliverStaffPassOrder(orderReference: string): Promise<void> {
+  const order = await getStaffPassOrder(orderReference);
+  const refs = order?.status === "paid" ? (order.ticketReferences ?? []) : [];
+  await Promise.all(refs.map((r) => pushTicketToCheckin(r).catch(() => {})));
+  let details: EventDetails | null = null;
+  for (const [i, ref] of refs.entries()) {
+    const ticket = await getTicket(ref);
+    if (!ticket || !isStaffPass(ticket)) continue;
+    details ??= await eventDetailsFor(ticket);
+    if (i > 0) await pause(600); // stay under Resend's per-second limit
+    const ok = await sendStaffPassEmail(ticket, details);
+    if (!ok) console.error(`[ticketDelivery] staff pass email to ${ticket.email} (${ref}) didn't send`);
+  }
+}
+
 export async function deliverPaidTicket(reference: string): Promise<void> {
   const ticket = await getTicket(reference);
   if (!ticket || (ticket.status !== "paid" && ticket.status !== "confirmed")) return;
+  if (isStaffPass(ticket)) {
+    await pushTicketToCheckin(reference).catch(() => {});
+    await sendStaffPassEmail(ticket, await eventDetailsFor(ticket));
+    return;
+  }
   const guestRefs = ticket.guestReferences ?? [];
   const guests = ticket.guests ?? [];
   const entry = await eventDetailsFor(ticket);

@@ -22,6 +22,7 @@ import { adminDb } from "./firebase-admin";
 import { adminNameFor, getAdminEmail, hmacHex, verifyHmacHex } from "./session";
 import type { DanEvent, DanTicket } from "./firestore";
 import { checkEntry, entryLabel, entryWindow, timestampMillis } from "./entryWindow";
+import { isStaffPass } from "./staffPassRules";
 
 export const SCANNER_COOKIE = "dan_scanner";
 export const SCANNER_SESSION_MAX_AGE = 60 * 60 * 24; // 24 hours in seconds
@@ -348,6 +349,8 @@ export async function getScanActor(
 /** The ticket details shown at the gate — no email/phone/amount. */
 export type GateTicket = Pick<DanTicket, "reference" | "name" | "eventTitle" | "quantity" | "status"> & {
   ticketType: string | null;
+  /** A vendor staff pass: the gate shows "Vendor staff · Brand" and checks the name against ID */
+  staffPass?: { brandName: string };
 };
 
 /** For tickets bought together and sent to different emails: e.g. Ada's order, 2 of 3 in. */
@@ -371,7 +374,7 @@ export type ScanResult =
  *
  * If the ticket's tier has an entry window (lib/entryWindow.ts), it's refused
  * before the window opens (start minus the event's grace) and from the end time
- * on. `override` admits it anyway — only when the event allows overrides — and
+ * on. Vendor staff passes skip this check. `override` admits it anyway — only when the event allows overrides — and
  * the ticket records who did it.
  */
 export async function confirmTicketScan(
@@ -393,6 +396,7 @@ export async function confirmTicketScan(
       quantity: t.quantity,
       status: t.status,
       ticketType: t.ticketType ?? null,
+      ...(isStaffPass(t) ? { staffPass: { brandName: t.brandName ?? "" } } : {}),
     };
 
     // Part of an order split across emails? Read the rest of it (all reads
@@ -426,8 +430,8 @@ export async function confirmTicketScan(
     }
     if (t.status !== "paid") return { result: "unpaid" as const, ticket };
 
-    // Tier entry window (last read before the writes)
-    const eventSnap = t.eventId && !t.eventId.includes("/") ? await tx.get(db.collection("events").doc(t.eventId)) : null;
+    // Tier entry window (last read before the writes). Vendor staff passes have none.
+    const eventSnap = !isStaffPass(t) && t.eventId && !t.eventId.includes("/") ? await tx.get(db.collection("events").doc(t.eventId)) : null;
     const event = eventSnap?.exists ? (eventSnap.data() as DanEvent) : null;
     const tier = event?.ticketTypes?.find((tt) => tt.name === t.ticketType);
     const eventMs = timestampMillis(event?.date);

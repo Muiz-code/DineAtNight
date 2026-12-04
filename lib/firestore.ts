@@ -143,6 +143,14 @@ export interface DanTicket {
   // On a guest's ticket: the buyer's ticket it was split from.
   parentReference?: string;
   purchasedBy?: string;
+  // Vendor staff pass (lib/staffPassRules.ts): always 1×, never counts towards
+  // the event's capacity, no entry time. `name` is the staff member's name.
+  kind?: "vendor_staff";
+  vendorId?: string;
+  brandName?: string;
+  staffPassId?: string; // the offer in vendor_staff_passes
+  staffOrderReference?: string; // the Paystack payment it came from
+  paidByVendor?: boolean; // true = the vendor paid for all their staff
 }
 
 /* ═══════════════════════════════════════════════

@@ -51,6 +51,13 @@ export const SCANNER_LOGIN_RATE_LIMIT = 30;
 /** Max "request a new code" taps per IP per window. */
 export const SCANNER_CODE_REQUEST_RATE_LIMIT = 10;
 
+/**
+ * Max staff-pass link page loads per IP per window (lib/staffPasses.ts). Links
+ * have 192-bit random tokens, so this is about load, not guessing; generous
+ * because a vendor's whole team may open it on one network.
+ */
+export const STAFF_PASS_VIEW_RATE_LIMIT = 120;
+
 // ── Tickets ───────────────────────────────────────────────────────────────────
 /** Minimum number of tickets a customer can purchase in one order. */
 export const MIN_TICKET_QUANTITY = 1;

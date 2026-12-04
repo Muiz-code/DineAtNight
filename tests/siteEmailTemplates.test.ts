@@ -242,3 +242,64 @@ describe("checks before saving", () => {
     expect(tpl.findGaps("vendor_standard", tpl.defaultFields("vendor_standard"))).toEqual([]);
   });
 });
+
+describe("vendor staff pass emails", () => {
+  it("each staff member's pass says Vendor staff · brand, who paid, and uses its own wording", async () => {
+    await mail.sendTicketConfirmationEmail({
+      name: "Chidi <Obi>",
+      email: "chidi@x.com",
+      eventTitle: "DAN 5",
+      quantity: 1,
+      amount: 1_000_000,
+      reference: "PAY1-2",
+      staffPass: { brandName: "Suya & Co", paidByVendor: true },
+    });
+    const sent = lastSent();
+    expect(sent.to).toBe("chidi@x.com");
+    expect(sent.subject).toBe("Your staff pass — DAN 5 | Dine At Night");
+    const visible = visibleText(sent.html);
+    expect(visible).toContain("Vendor staff · Suya & Co");
+    expect(visible).toContain("Paid By Suya & Co");
+    expect(visible).not.toContain("Amount Paid");
+    expect(visible).toContain("Hi Chidi <Obi>, here's your staff pass for Suya & Co at DAN 5.");
+    expect(sent.html).not.toContain("<Obi>");
+    expect(hrefs(sent.html)).toContain("https://www.dineatnight.com/tickets/PAY1-2");
+    expect(sent.text).toContain("here's your staff pass for Suya & Co at DAN 5");
+
+    // Staff member paid: the amount shows instead
+    await mail.sendTicketConfirmationEmail({
+      name: "Chidi",
+      email: "chidi@x.com",
+      eventTitle: "DAN 5",
+      quantity: 1,
+      amount: 1_000_000,
+      reference: "PAY2",
+      staffPass: { brandName: "Suya Spot", paidByVendor: false },
+    });
+    expect(visibleText(lastSent().html)).toMatch(/Amount Paid ₦\s?10,000/);
+  });
+
+  it("the vendor's link email has the private link as a button and fills price, passes and who pays", async () => {
+    await mail.sendStaffPassLinkEmail({
+      ownerName: "Ada",
+      brandName: "Suya Spot",
+      email: "ada@suya.com",
+      eventTitle: "DAN 5",
+      eventDateLabel: "17th December",
+      venue: "Lagos",
+      priceNaira: 10_000,
+      passes: 5,
+      payer: "staff",
+      link: "https://www.dineatnight.com/staff-pass/abc",
+    });
+    const sent = lastSent();
+    expect(sent.to).toBe("ada@suya.com");
+    expect(sent.subject).toBe("Staff passes for Suya Spot — DAN 5 | Dine At Night");
+    const visible = visibleText(sent.html);
+    expect(visible).toContain("You can get up to 5 passes at ₦10,000 each.");
+    expect(visible).toContain("each person enters their own name and email");
+    expect(hrefs(sent.html)).toContain("https://www.dineatnight.com/staff-pass/abc");
+    expect(sent.text).toContain("Get staff passes: https://www.dineatnight.com/staff-pass/abc");
+    expect(sent.headers?.["List-Unsubscribe"]).toBeTruthy();
+  });
+});

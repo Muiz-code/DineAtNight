@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "@/app/admin/_components/toastStore";
+import { isStaffPass } from "@/lib/staffPassRules";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -111,7 +112,8 @@ export default function AdminDashboard() {
     const byEvent: Record<string, number> = {};
     const revByEvent: Record<string, number> = {};
     for (const t of paid) {
-      byEvent[t.eventId]    = (byEvent[t.eventId]    ?? 0) + t.quantity;
+      // Vendor staff passes don't use up the event's capacity (still in revenue)
+      if (!isStaffPass(t)) byEvent[t.eventId] = (byEvent[t.eventId] ?? 0) + t.quantity;
       revByEvent[t.eventId] = (revByEvent[t.eventId] ?? 0) + t.amount / 100;
     }
     return {

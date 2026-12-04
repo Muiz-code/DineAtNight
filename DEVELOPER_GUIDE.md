@@ -247,6 +247,37 @@ The QR code on `/tickets/[reference]` encodes
 `{APP_URL}/admin/confirm?ref={reference}`. Gate check-in (`confirmTicketScan` in `lib/scanners.ts`, via `POST /api/scan/confirm`) is a
 transaction (`paid → confirmed`), so a ticket can't be admitted twice.
 
+### Vendor staff passes
+
+Admin → Vendors → **Staff passes** (`app/admin/_components/StaffPassModal.tsx`) creates
+one offer per vendor per event in `vendor_staff_passes/{vendorId}__{eventId}`: price,
+limit, who pays (`vendor` | `staff`), `active`, a random 32-char link `token`, and
+`issued` + `holds` (Paystack reference → { count, expiresAt }). Rules/shapes:
+`lib/staffPassRules.ts` (pure); server: `lib/staffPasses.ts`.
+
+```
+/staff-pass/<token> ─► GET  /api/staff-pass/<token>   public view (rate-limited, no contact details)
+                    ─► POST /api/staff-pass/<token>   quoteStaffPassOrder() → Paystack initialize
+                          (metadata.kind "vendor_staff_pass", callback back to the link page)
+                          → createPendingStaffPassOrder(): one transaction re-checks token,
+                            limit (issued + live holds) and price, holds 15 min,
+                            writes vendor_staff_orders/{reference}
+Paystack ─► webhook (metadata.kind) ┐ both call markStaffPassOrderPaid(): one 1× ticket per
+Browser  ─► GET /api/staff-pass/verify ┘ staff member (refs: reference, reference-2, …),
+                                         issued += n; late + no room → order status "review"
+            then deliverStaffPassOrder() (ticketDelivery.ts): one "ticket_staff_pass" email each
+```
+
+Staff passes are `tickets` docs with `kind: "vendor_staff"`, `vendorId`, `brandName`,
+`staffPassId`, `staffOrderReference`, `paidByVendor`, `ticketType: "Vendor Staff Pass"`,
+quantity 1 and `amount` = that pass's price (so revenue sums). They are skipped by
+`summarizeTickets` / `publicAdmissionsSold` (`lib/ticketInventory.ts`), so they never
+touch `soldTickets`, capacity or tier limits, and `confirmTicketScan` skips the entry
+window for them and returns `ticket.staffPass.brandName` for the gate. Coupons don't apply.
+Admin API: `/api/admin/staff-passes` (GET ?vendorId / POST), `/:id` (GET details /
+PATCH settings, `active`, `{ newLink: true }`), `/:id/email` (POST, "Staff pass link"
+template).
+
 ### Merch
 
 Same shape: `POST /api/paystack/merch/initialize` prices the cart from `products`
@@ -466,6 +497,9 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | `/api/paystack/merch/verify` | GET | Paystack reference | Confirm merch payment |
 | `/api/paystack/webhook` | POST | HMAC-SHA512 signature | Paystack events |
 | `/api/checkin/tickets` | GET | Bearer `CHECKIN_API_KEY` | Check-in pull API |
+| `/api/admin/staff-passes` (+ `/:id`, `/:id/email`) | GET / POST / PATCH | Admin cookie | Vendor staff-pass offers: create, edit, pause, new link, email link, passes bought |
+| `/api/staff-pass/:token` | GET / POST | Link token, rate-limited | Staff-pass link page data / start staff-pass checkout |
+| `/api/staff-pass/verify` | GET | Paystack reference | Confirm a staff-pass payment and list the passes |
 
 Rate limits live in `lib/constants.ts` and use the `rate_limits` collection
 (Admin SDK, fail-open).
@@ -492,6 +526,8 @@ Rate limits live in `lib/constants.ts` and use the `rate_limits` collection
 | `rate_limits` | key:window | Server | Server |
 | `coupon_campaigns` | auto | Server (`/api/admin/coupons`) | Admin, via API only |
 | `coupon_codes` | code, upper case, letters/digits only | Server (create, hold, redeem) | Admin, via API only |
+| `vendor_staff_passes` | `{vendorId}__{eventId}` | Server (`/api/admin/staff-passes`, link checkout) | Admin, via API only; public view via `/api/staff-pass/:token` |
+| `vendor_staff_orders` | Paystack reference | Server (staff-pass checkout / payment) | Server only |
 
 Coupon codes: rules in `lib/coupons.ts`, redemption inside the ticket transactions in
 `lib/payments.ts` (`createPendingTicket` holds a code for the 15-minute reservation,
@@ -537,6 +573,9 @@ fields or the `admin` claim will reject the old code's requests.
 
 Remember that **rules are not filters**: a client query must be constrained so
 that every possible result is readable, or the whole query is denied.
+
+Vendor staff passes added explicit deny-all rules for `vendor_staff_passes` and
+`vendor_staff_orders` (already denied by the catch-all, so deploying is optional).
 
 Queued newsletters added rules: `newsletters` docs with `campaign: true` can't be
 created, changed or deleted from the browser (the server owns their progress and

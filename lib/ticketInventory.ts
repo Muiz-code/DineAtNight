@@ -1,13 +1,23 @@
 import type { DanEvent, DanTicket } from "./firestore";
+import { isStaffPass } from "./staffPassRules";
 export const RESERVATION_MS = 15 * 60 * 1000;
 export const isIssuedTicket = (t: DanTicket) => t.status === "paid" || t.status === "confirmed";
 
-/** Count admissions, not QR documents. Split guest tickets each carry quantity 1. */
+/** Issued tickets that use up the event's public capacity (vendor staff passes don't). */
+export const countsTowardsCapacity = (t: DanTicket) => isIssuedTicket(t) && !isStaffPass(t);
+/** Admissions sold to the public: what soldTickets on the event tracks. */
+export const publicAdmissionsSold = (tickets: DanTicket[]) =>
+  tickets.filter(countsTowardsCapacity).reduce((n, t) => n + t.quantity, 0);
+
+/**
+ * Count admissions, not QR documents. Split guest tickets each carry quantity 1.
+ * Vendor staff passes are skipped: they have their own per-vendor limit.
+ */
 export function summarizeTickets(tickets: DanTicket[], now = Date.now(), excludeReference?: string) {
   const tiers: Record<string, { sold: number; reserved: number }> = Object.create(null);
   let sold = 0, reserved = 0;
   for (const t of tickets) {
-    if (t.reference === excludeReference) continue;
+    if (t.reference === excludeReference || isStaffPass(t)) continue;
     const issued = isIssuedTicket(t);
     const held = t.status === "pending" && !t.paymentReview && (t.reservationExpiresAt ?? 0) > now;
     if (!issued && !held) continue;
@@ -36,18 +46,21 @@ export type TicketAvailability = ReturnType<typeof ticketAvailability>;
  *  - "group":  one QR code that admits several people (bought together, kept together)
  *  - "guests": part of an order sent to different emails — the buyer's QR or a guest's
  */
-export type TicketKind = "single" | "group" | "guests";
+export type TicketKind = "single" | "group" | "guests" | "staff";
 export const TICKET_KINDS: { key: TicketKind; label: string; hint: string }[] = [
   { key: "single", label: "Single", hint: "1 person, 1 QR code" },
   { key: "group", label: "Group QR", hint: "1 QR code admits several people" },
   { key: "guests", label: "Sent to guests", hint: "Separate QR code for each person" },
+  { key: "staff", label: "Vendor staff", hint: "Vendor staff passes: not counted in the event's capacity" },
 ];
-export function ticketKind(t: Pick<DanTicket, "quantity" | "parentReference" | "guestReferences">): TicketKind {
+export function ticketKind(t: Pick<DanTicket, "quantity" | "parentReference" | "guestReferences" | "kind">): TicketKind {
+  if (isStaffPass(t)) return "staff";
   if (t.parentReference || t.guestReferences?.length) return "guests";
   return t.quantity > 1 ? "group" : "single";
 }
 /** The same, for an order from groupTicketOrders. */
 export function orderKind(order: { holders: DanTicket[]; quantity: number }): TicketKind {
+  if (order.holders.some(isStaffPass)) return "staff";
   if (order.holders.length > 1 || order.holders.some((t) => t.parentReference || t.guestReferences?.length)) return "guests";
   return order.quantity > 1 ? "group" : "single";
 }

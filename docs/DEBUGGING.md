@@ -54,6 +54,7 @@ Two internal strings are allowed because nobody reads them on screen:
 | What the person sees | Log prefix | Usual cause and fix |
 |---|---|---|
 | "Ticket sales are temporarily unavailable…" (checkout) | `[paystack/initialize]` | `PAYSTACK_SECRET_KEY` not set — add it in Vercel and redeploy. |
+| "Payments are temporarily unavailable…" (vendor staff-pass link) | `[staff-pass POST]` | `PAYSTACK_SECRET_KEY` not set. Other staff-pass checkout errors log under `[staff-pass POST]`, `[staff-pass/verify]` and `[admin/staff-passes…]`. |
 | "Checkout is temporarily unavailable…" (shop) | `[merch/initialize]` | `PAYSTACK_SECRET_KEY` not set, or a `sk_test_` key in production. |
 | "Admin sign-in isn't available right now…" | browser console `[admin login]` | The console lists what's missing: `SESSION_SECRET`, `ADMIN_EMAILS` or `FIREBASE_SERVICE_ACCOUNT`, or the service account is for a different Firebase project. |
 | "This account doesn't have admin access…" | browser console `[admin login]` | The email isn't in `ADMIN_EMAILS`. |

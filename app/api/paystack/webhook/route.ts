@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import crypto from "crypto";
 import { isValidReference, markMerchOrderPaid, markTicketPaid } from "@/lib/payments";
-import { deliverPaidTicket } from "@/lib/ticketDelivery";
+import { STAFF_PASS_METADATA_KIND } from "@/lib/staffPassRules";
+import { deliverPaidTicket, deliverStaffPassOrder } from "@/lib/ticketDelivery";
+import { markStaffPassOrderPaid } from "@/lib/staffPasses";
 
 /**
  * Paystack webhook — the authoritative payment confirmation channel.
@@ -34,8 +36,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Ticket payments carry eventId; merch payments carry items
-    if (metadata?.eventId) {
+    // Vendor staff passes carry kind "vendor_staff_pass"; ticket payments carry eventId; merch payments carry items
+    if (metadata?.kind === STAFF_PASS_METADATA_KIND) {
+      if (await markStaffPassOrderPaid(reference, amount)) {
+        // Each staff member's pass email + check-in, once
+        after(() => deliverStaffPassOrder(reference));
+      }
+    } else if (metadata?.eventId) {
       if (await markTicketPaid(reference, amount)) {
         // Emails + check-in, once, after responding to Paystack. The webhook often
         // beats the customer's redirect to /tickets/verify, so it must send them too.

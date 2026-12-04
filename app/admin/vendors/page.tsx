@@ -10,6 +10,7 @@ import VendorEmailModal, {
 } from "@/app/admin/_components/VendorEmailModal";
 import VendorExportModal from "@/app/admin/_components/VendorExportModal";
 import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
+import StaffPassModal from "@/app/admin/_components/StaffPassModal";
 import { eventFixGroups, eventVendorSummary, isReturningVendor, returningVendorIds } from "@/lib/vendorEvents";
 import { NO_EVENT, eventKey, vendorEventGroups, vendorEventKeys } from "@/lib/vendorExport";
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
@@ -30,6 +31,7 @@ import {
   type VendorMenuCategory,
 } from "@/lib/firestore";
 import {
+  IdCardLanyard,
   Plus,
   Check,
   X,
@@ -227,6 +229,8 @@ export default function AdminVendorsPage() {
   const [exportOpen, setExportOpen] = useState(false);
   // "Fix event names" window (match typed event names to the real events)
   const [fixEventsOpen, setFixEventsOpen] = useState(false);
+  // Staff passes for an approved vendor (StaffPassModal)
+  const [staffPassVendor, setStaffPassVendor] = useState<DanVendor | null>(null);
 
   // Re-send approval email: per-vendor status of the last attempt
   const [resendStatus, setResendStatus] = useState<
@@ -1310,6 +1314,16 @@ export default function AdminVendorsPage() {
 
                       {effectiveStatus === "approved" && (
                         <button
+                          onClick={() => setStaffPassVendor(v)}
+                          title="Event passes for this vendor's staff: private link, price, how many"
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-[#FFFF00]/30 text-[#FFFF00] hover:border-[#FFFF00]"
+                        >
+                          <IdCardLanyard className="w-3.5 h-3.5" /> Staff passes
+                        </button>
+                      )}
+
+                      {effectiveStatus === "approved" && (
+                        <button
                           onClick={() => openRevoke(v)}
                           className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all"
                           style={{
@@ -1763,6 +1777,14 @@ export default function AdminVendorsPage() {
                     status={resendStatus[detailVendor.id!]}
                     onClick={() => handleResendApproval(detailVendor)}
                   />
+                )}
+                {detailVendor.status === "approved" && (
+                  <button
+                    onClick={() => setStaffPassVendor(detailVendor)}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-bold uppercase tracking-widest border flex-1 justify-center transition-all border-[#FFFF00]/30 text-[#FFFF00] hover:border-[#FFFF00]"
+                  >
+                    <IdCardLanyard className="w-4 h-4" /> Staff Passes
+                  </button>
                 )}
                 {detailVendor.status === "approved" && (
                   <button
@@ -2480,6 +2502,8 @@ export default function AdminVendorsPage() {
           }}
         />
       )}
+
+      {staffPassVendor && <StaffPassModal vendor={staffPassVendor} onClose={() => setStaffPassVendor(null)} />}
 
       {emailModal && (
         <VendorEmailModal

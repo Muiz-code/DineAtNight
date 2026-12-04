@@ -33,8 +33,10 @@ export const SITE_EMAIL_KEYS = [
   "vendor_applied",
   "vendor_declined",
   "vendor_revoked",
+  "vendor_staff_pass_link",
   "ticket_confirmation",
   "ticket_guest",
+  "ticket_staff_pass",
   "newsletter_welcome",
   "order_dispatched",
   "order_delivered",
@@ -270,6 +272,42 @@ export const SITE_EMAILS: SiteEmailDef[] = [
     },
     testEmail: "vendor-revoked",
   },
+  {
+    key: "vendor_staff_pass_link",
+    group: "Vendors",
+    label: "Staff pass link",
+    sentWhen: "When you click Email link under Staff passes on the Vendors page.",
+    fields: [
+      SUBJECT,
+      PREVIEW,
+      HEADING,
+      { key: "intro", label: "Text above the button", kind: "text", rows: 6 },
+      { key: "outro", label: "Text below the button", kind: "text", rows: 5 },
+    ],
+    placeholders: [
+      ...vendorPlaceholders,
+      { key: "eventTitle", description: "Event name" },
+      { key: "eventDate", description: "Event date, e.g. 17th December (blank if unknown)" },
+      { key: "venue", description: "Event venue (blank if unknown)" },
+      { key: "price", description: "Price per pass, e.g. ₦10,000" },
+      { key: "passes", description: "How many passes the vendor can have" },
+      {
+        key: "whoPays",
+        description:
+          "One sentence on how paying works: the vendor pays for all staff at once, or each staff member pays for their own",
+      },
+    ],
+    fixed: ["The Get Staff Passes button (the vendor's private link)", "The link written out under the button", FOOTER_FIXED],
+    defaults: {
+      subject: "Staff passes for {brandName} — {eventTitle} | Dine At Night",
+      preview: "",
+      heading: "Your staff passes",
+      intro:
+        "Hi {ownerName}, here's the private link for **{brandName}**'s staff passes for {eventTitle}.\n\nYou can get up to **{passes}** passes at **{price}** each. {whoPays}",
+      outro:
+        "Each pass has the staff member's name on it and security checks ID at the gate, so please use their real names. Staff passes have no entry time.\n\nThis link is only for {brandName}. Please don't post it publicly.",
+    },
+  },
 
   // ── Tickets ──
   {
@@ -317,6 +355,42 @@ export const SITE_EMAILS: SiteEmailDef[] = [
       outro: "Screenshot or save your ticket. Present the QR code at the entrance.\nSee you under the neon lights!",
     },
     testEmail: "ticket-group",
+  },
+  {
+    key: "ticket_staff_pass",
+    group: "Tickets",
+    label: "Vendor staff pass",
+    sentWhen:
+      "When a vendor's staff pass is paid for on the vendor's private staff-pass link (each staff member gets their own), and when you resend one.",
+    fields: [
+      SUBJECT,
+      PREVIEW,
+      HEADING,
+      { key: "intro", label: "Text above the pass", kind: "text", rows: 3 },
+      { key: "outro", label: "Text below the pass", kind: "text", rows: 4 },
+    ],
+    placeholders: [
+      { key: "name", description: "Staff member's name (printed on the pass)" },
+      { key: "brandName", description: "The vendor's brand" },
+      { key: "eventTitle", description: "Event name" },
+      { key: "eventDate", description: "Event date, e.g. 17th December (blank if unknown)" },
+      { key: "venue", description: "Event venue (blank if unknown)" },
+      { key: "reference", description: "Pass reference" },
+    ],
+    fixed: [
+      "The tick icon and the event name under the heading",
+      "The pass card: name, Vendor staff · brand, amount paid (or who paid), reference",
+      "“Your e-ticket with QR code” and the View My Ticket button (the QR code is on that page)",
+      FOOTER_FIXED,
+    ],
+    defaults: {
+      subject: "Your staff pass — {eventTitle} | Dine At Night",
+      preview: "",
+      heading: "Your staff pass",
+      intro: "Hi {name}, here's your staff pass for **{brandName}** at {eventTitle}.",
+      outro:
+        "Your name is on this pass. Bring a photo ID with the same name: security checks it at the gate.\nScreenshot or save your pass and show the QR code at the entrance.",
+    },
   },
 
   // ── Newsletter ──

@@ -28,6 +28,7 @@ import { logAdminAction, currentAdmin } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
 import { ageLimitLabel, parseAgeLimit } from "@/lib/ageLimits";
+import { isStaffPass } from "@/lib/staffPassRules";
 import { entryLabel, entryWindow, formatLagosMoment, isEntryTime, MAX_ENTRY_GRACE_MINUTES } from "@/lib/entryWindow";
 
 const inputCls =
@@ -126,7 +127,8 @@ export default function AdminEventsPage() {
       const revenue: Record<string, number> = {};
       for (const t of txs) {
         if (t.status !== "pending") {
-          counts[t.eventId] = (counts[t.eventId] ?? 0) + t.quantity;
+          // Vendor staff passes don't use up the event's capacity (still in revenue)
+          if (!isStaffPass(t)) counts[t.eventId] = (counts[t.eventId] ?? 0) + t.quantity;
           revenue[t.eventId] =
             (revenue[t.eventId] ?? 0) + (t.amount ?? 0) / 100;
         }
