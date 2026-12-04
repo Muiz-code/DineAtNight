@@ -22,13 +22,21 @@ const ISSUE: Record<CheckIssue["kind"], { title: string; help: string }> = {
     help: "Paystack took the money but the site never issued the ticket or order. Check with the buyer and contact the developer.",
   },
   not_on_paystack: {
-    title: "Marked paid on the site, not found on Paystack",
-    help: "No successful Paystack payment has this reference. It may have been a test payment, or refunded or reversed.",
+    title: "Marked paid on the site, but not a successful payment on Paystack",
+    help: "These still count as sold and still scan at the gate. If the money was refunded, the ticket should be cancelled.",
   },
   amount_differs: {
     title: "Amounts don't match",
-    help: "Paystack charged a different amount from what the site recorded.",
+    help: "Paystack charged a different price from what the site recorded (Paystack's own charge is already allowed for).",
   },
+};
+
+/** What Paystack said when asked about a payment it doesn't list as successful. */
+const PAYSTACK_STATUS: Record<string, { label: string; color: string }> = {
+  reversed: { label: "Refunded on Paystack", color: "#FF9F1C" },
+  failed: { label: "Failed on Paystack", color: "#FF3333" },
+  abandoned: { label: "Never completed on Paystack", color: "#FF3333" },
+  "not found": { label: "Not on Paystack", color: "#FF3333" },
 };
 
 function Figure({ label, value, sub, tone = "text-white" }: { label: string; value: string; sub?: string; tone?: string }) {
@@ -72,8 +80,7 @@ export default function PaystackCheckCard() {
   }, [load]);
 
   const issues = check?.issues ?? [];
-  const ok = !!check && issues.length === 0 && check.paystack.amount === check.site.amount;
-  const diff = check ? check.paystack.amount - check.site.amount : 0;
+  const ok = !!check && issues.length === 0;
   const color = !check ? "#6B7280" : ok ? "#00FF41" : "#FF9F1C";
 
   return (
@@ -88,7 +95,7 @@ export default function PaystackCheckCard() {
               {ok ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
               {ok
                 ? `Matches: all ${check.matched.toLocaleString()} payments agree`
-                : `${issues.length.toLocaleString()} payment${issues.length === 1 ? "" : "s"} don't match${diff ? ` · ${diff > 0 ? "Paystack" : "Site"} is ${naira(Math.abs(diff))} higher` : ""}`}
+                : `${check.matched.toLocaleString()} payments agree · ${issues.length.toLocaleString()} need${issues.length === 1 ? "s" : ""} a look`}
             </p>
           ) : null}
         </div>
@@ -110,14 +117,21 @@ export default function PaystackCheckCard() {
       {check && (
         <>
           <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <Figure label="Paystack received" value={naira(check.paystack.amount)} sub={`${check.paystack.count.toLocaleString()} payments`} tone="text-[#00BFFF]" />
-            <Figure label="Site recorded" value={naira(check.site.amount)} sub={`${check.site.count.toLocaleString()} payments`} tone="text-[#FFFF00]" />
-            <Figure label="Paystack fees" value={naira(check.paystack.fees)} sub="Taken before payout" />
-            <Figure label="Your payout" value={naira(check.paystack.amount - check.paystack.fees)} sub="Received minus fees" tone="text-[#00FF41]" />
+            <Figure label="Site recorded" value={naira(check.site.amount)} sub={`Ticket prices · ${check.site.count.toLocaleString()} payments`} tone="text-[#FFFF00]" />
+            <Figure
+              label="Buyers paid on Paystack"
+              value={naira(check.paystack.amount)}
+              sub={`Incl. ${naira(check.paystack.charges)} Paystack charges · ${check.paystack.count.toLocaleString()} payments`}
+              tone="text-[#00BFFF]"
+            />
+            <Figure label="Paystack fees" value={naira(check.paystack.fees)} sub="Kept by Paystack" />
+            <Figure label="Your payout" value={naira(check.paystack.amount - check.paystack.fees)} sub="Paid minus fees" tone="text-[#00FF41]" />
           </div>
           <p className="text-gray-600 text-[11px] mt-4 leading-relaxed">
-            All time, every event (past and deleted ones too), staff passes and shop orders. Free coupon tickets aren&apos;t
-            included. Refunds made on Paystack aren&apos;t taken off.
+            All time: tickets, staff passes and shop orders. Buyers pay Paystack&apos;s charge on top of the price, so a payment matches
+            when Paystack&apos;s amount minus its fee equals the price. Free coupon tickets aren&apos;t included.
+            {check.deletedTests.count > 0 &&
+              ` ${check.deletedTests.count} payments (${naira(check.deletedTests.amount)}) from deleted events were never on Paystack (old test sales) and are left out.`}
             {check.other.count > 0 &&
               ` ${check.other.count} other Paystack payment${check.other.count === 1 ? "" : "s"} (${naira(check.other.amount)}) didn't come from a site checkout and aren't counted.`}
             {check.truncated && " Paystack has more payments than we could read at once, so only the newest are compared."}
@@ -157,6 +171,11 @@ export default function PaystackCheckCard() {
                                   {i.kind === "not_marked_paid" && i.paidAt ? ` · paid ${day(i.paidAt)}` : ""}
                                   {i.kind === "not_marked_paid" && i.email ? ` · ${i.email}` : ""}
                                 </p>
+                                {i.kind === "not_on_paystack" && i.paystackStatus && (
+                                  <p className="text-[10px] font-bold mt-0.5" style={{ color: PAYSTACK_STATUS[i.paystackStatus]?.color ?? "#9CA3AF" }}>
+                                    {PAYSTACK_STATUS[i.paystackStatus]?.label ?? `Paystack says: ${i.paystackStatus}`}
+                                  </p>
+                                )}
                               </div>
                               <span className="text-right tabular-nums shrink-0">
                                 {i.kind === "amount_differs" ? (

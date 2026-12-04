@@ -9,12 +9,28 @@
  *   vendor_staff_orders one per staff-pass checkout (its tickets are REF, REF-2…)
  *   merch_orders       shop orders (total in Naira)
  * Free (100% coupon) tickets never went through Paystack and are left out.
+ *
+ * Paystack's charges are passed to buyers, so Paystack's `amount` is the price
+ * plus its fee (₦50,000 → ₦50,862.95). A payment matches when Paystack's
+ * requested amount, or its amount minus fees, equals the site's price.
+ *
+ * Site payments from deleted events that Paystack never had are old test
+ * sales: counted apart, not as problems. For the rest that Paystack doesn't
+ * list as successful, Paystack is asked what happened (refunded, failed…).
  */
 
 import { adminDb } from "./firebase-admin";
+import { fetchPaystackTransaction } from "./payments";
 
 /** What we keep of a Paystack transaction. Amounts in kobo. */
-export type PaystackTx = { reference: string; amount: number; fees: number; paidAt: string | null; email: string | null };
+export type PaystackTx = {
+  reference: string;
+  amount: number; // what the buyer paid, Paystack's charge included
+  fees: number; // Paystack's fee
+  requested: number | null; // the price before Paystack's charge, when Paystack gives it
+  paidAt: string | null;
+  email: string | null;
+};
 
 /** One payment as the site recorded it. Amount in kobo. */
 export type SitePayment = {
@@ -23,17 +39,30 @@ export type SitePayment = {
   status: "paid" | "pending";
   what: string; // "2× After Dark Pass", "Shop order", "3 staff passes · Suya Spot"
   name: string;
+  /** The ticket's event has since been deleted */
+  eventDeleted?: boolean;
 };
 
 export type CheckIssue =
   | { kind: "not_marked_paid"; reference: string; paystackAmount: number; paidAt: string | null; email: string | null; what: string; name: string }
-  | { kind: "not_on_paystack"; reference: string; siteAmount: number; what: string; name: string }
+  | {
+      kind: "not_on_paystack";
+      reference: string;
+      siteAmount: number;
+      what: string;
+      name: string;
+      /** What Paystack says when asked about this payment: "reversed" (refunded), "failed", "abandoned", "not found"… */
+      paystackStatus?: string;
+    }
   | { kind: "amount_differs"; reference: string; paystackAmount: number; siteAmount: number; what: string; name: string };
 
 export type PaystackCheck = {
   checkedAt: number;
-  paystack: { count: number; amount: number; fees: number }; // site payments only
+  /** Site payments only. amount = what buyers paid (charges included); charges = Paystack's charge buyers paid on top of the price */
+  paystack: { count: number; amount: number; fees: number; charges: number };
   site: { count: number; amount: number };
+  /** Paid on the site for events since deleted, never on Paystack: old test sales */
+  deletedTests: { count: number; amount: number };
   matched: number;
   issues: CheckIssue[];
   /** Successful payments on the Paystack account that didn't come from a site checkout */
@@ -47,7 +76,8 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
   const byRef = new Map(site.map((s) => [s.reference, s]));
   const seen = new Set<string>();
   const issues: CheckIssue[] = [];
-  const paystack = { count: 0, amount: 0, fees: 0 };
+  const paystack = { count: 0, amount: 0, fees: 0, charges: 0 };
+  const deletedTests = { count: 0, amount: 0 };
   const other = { count: 0, amount: 0 };
   let matched = 0;
 
@@ -65,15 +95,23 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
     paystack.fees += tx.fees;
     if (s.status !== "paid") {
       issues.push({ kind: "not_marked_paid", reference: tx.reference, paystackAmount: tx.amount, paidAt: tx.paidAt, email: tx.email, what: s.what, name: s.name });
-    } else if (s.amount !== tx.amount) {
-      issues.push({ kind: "amount_differs", reference: tx.reference, paystackAmount: tx.amount, siteAmount: s.amount, what: s.what, name: s.name });
+    } else if (!samePrice(tx, s.amount)) {
+      issues.push({ kind: "amount_differs", reference: tx.reference, paystackAmount: tx.requested ?? tx.amount, siteAmount: s.amount, what: s.what, name: s.name });
     } else {
       matched += 1;
+      paystack.charges += Math.max(0, tx.amount - s.amount);
     }
   }
 
-  const paidOnSite = site.filter((s) => s.status === "paid");
-  for (const s of paidOnSite) {
+  const counted: SitePayment[] = [];
+  for (const s of site) {
+    if (s.status !== "paid") continue;
+    if (!seen.has(s.reference) && s.eventDeleted) {
+      deletedTests.count += 1;
+      deletedTests.amount += s.amount;
+      continue;
+    }
+    counted.push(s);
     // When only the newest Paystack pages were read, older site payments can't be judged
     if (!seen.has(s.reference) && !truncated) {
       issues.push({ kind: "not_on_paystack", reference: s.reference, siteAmount: s.amount, what: s.what, name: s.name });
@@ -83,12 +121,19 @@ export function comparePayments(txs: PaystackTx[], site: SitePayment[], truncate
   return {
     checkedAt: Date.now(),
     paystack,
-    site: { count: paidOnSite.length, amount: paidOnSite.reduce((n, s) => n + s.amount, 0) },
+    site: { count: counted.length, amount: counted.reduce((n, s) => n + s.amount, 0) },
+    deletedTests,
     matched,
     issues,
     other,
     truncated,
   };
+}
+
+/** Paystack charged the site's price: exactly, or plus its charge passed to the buyer (to within ₦1). */
+function samePrice(tx: PaystackTx, priceKobo: number): boolean {
+  if (tx.requested !== null) return tx.requested === priceKobo;
+  return tx.amount === priceKobo || Math.abs(tx.amount - tx.fees - priceKobo) <= 100;
 }
 
 /* ── Reading both sides ───────────────────────────────────────────────────── */
@@ -116,6 +161,7 @@ export async function fetchPaystackSuccesses(): Promise<{ txs: PaystackTx[]; tru
         reference: t.reference,
         amount: Number(t.amount) || 0,
         fees: Number(t.fees) || 0,
+        requested: Number.isFinite(Number(t.requested_amount)) && Number(t.requested_amount) > 0 ? Number(t.requested_amount) : null,
         paidAt: typeof t.paid_at === "string" ? t.paid_at : typeof t.paidAt === "string" ? t.paidAt : null,
         email: (t.customer as { email?: string } | undefined)?.email ?? null,
       });
@@ -129,11 +175,14 @@ export async function fetchPaystackSuccesses(): Promise<{ txs: PaystackTx[]; tru
 /** One entry per Paystack payment the site knows about (paid or still pending). */
 export async function loadSitePayments(): Promise<SitePayment[]> {
   const db = adminDb();
-  const [tickets, staffOrders, merch] = await Promise.all([
+  const [tickets, staffOrders, merch, events] = await Promise.all([
     db.collection("tickets").get(),
     db.collection("vendor_staff_orders").get(),
     db.collection("merch_orders").get(),
+    db.collection("events").get(),
   ]);
+  const liveEvents = new Set(events.docs.map((d) => d.id));
+  const deleted = (eventId: unknown) => typeof eventId === "string" && !!eventId && !liveEvents.has(eventId);
   const out: SitePayment[] = [];
 
   for (const d of tickets.docs) {
@@ -149,6 +198,7 @@ export async function loadSitePayments(): Promise<SitePayment[]> {
       status: t.status === "paid" || t.status === "confirmed" ? "paid" : "pending",
       what: `${qty}× ${t.ticketType || "Ticket"}${t.eventTitle ? ` · ${t.eventTitle}` : ""}`,
       name: String(t.name ?? ""),
+      eventDeleted: deleted(t.eventId),
     });
   }
 
@@ -161,6 +211,7 @@ export async function loadSitePayments(): Promise<SitePayment[]> {
       status: o.status === "paid" ? "paid" : "pending",
       what: `${count} staff pass${count === 1 ? "" : "es"}${o.brandName ? ` · ${o.brandName}` : ""}`,
       name: String(o.payerName ?? o.brandName ?? ""),
+      eventDeleted: deleted(o.eventId),
     });
   }
 
@@ -177,7 +228,31 @@ export async function loadSitePayments(): Promise<SitePayment[]> {
   return out;
 }
 
+const MAX_LOOKUPS = 40;
+
+/**
+ * Asks Paystack about each payment the site has as paid but Paystack doesn't
+ * list as successful, so the card can say "Refunded" or "Failed".
+ */
+async function explainMissing(check: PaystackCheck): Promise<void> {
+  const missing = check.issues.filter((i): i is Extract<CheckIssue, { kind: "not_on_paystack" }> => i.kind === "not_on_paystack").slice(0, MAX_LOOKUPS);
+  for (let i = 0; i < missing.length; i += 5) {
+    await Promise.all(
+      missing.slice(i, i + 5).map(async (issue) => {
+        try {
+          const tx = await fetchPaystackTransaction(issue.reference);
+          issue.paystackStatus = tx?.status ?? "not found";
+        } catch (err) {
+          console.error("[paystackCheck] lookup failed for", issue.reference, err);
+        }
+      }),
+    );
+  }
+}
+
 export async function runPaystackCheck(): Promise<PaystackCheck> {
   const [{ txs, truncated }, site] = await Promise.all([fetchPaystackSuccesses(), loadSitePayments()]);
-  return comparePayments(txs, site, truncated);
+  const check = comparePayments(txs, site, truncated);
+  await explainMissing(check);
+  return check;
 }
