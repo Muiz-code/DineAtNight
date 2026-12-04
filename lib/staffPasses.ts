@@ -133,6 +133,128 @@ export async function createStaffPassOffer(input: NewOfferInput, admin: string):
   return summarize(id, created, now);
 }
 
+/** The most vendors one bulk create takes (one transaction; Firestore allows 500 writes). */
+export const MAX_BULK_VENDORS = 300;
+
+export type BulkOfferInput = { eventId?: unknown; vendorIds?: unknown; priceNaira?: unknown; limit?: unknown; payer?: unknown };
+
+/** One vendor in a bulk create: a new offer, one they already had, or why they were left out. */
+export type BulkOfferResult =
+  | { vendorId: string; brandName: string; outcome: "created" | "existing"; offer: StaffPassSummary; email: string; ownerName: string }
+  | { vendorId: string; brandName: string; outcome: "skipped"; reason: string };
+
+/**
+ * Creates staff passes for an event for many approved vendors at once, each
+ * with its own private link and the same price, number of passes and payer.
+ * A vendor who already has passes for the event keeps theirs unchanged
+ * ("existing"). One transaction, so a retry never makes duplicates.
+ */
+export async function bulkCreateStaffPassOffers(
+  input: BulkOfferInput,
+  admin: string,
+): Promise<{ eventTitle: string; eventDateMs: number | null; venue: string; results: BulkOfferResult[] }> {
+  if (!isDocId(input.eventId)) fail("Choose an event.");
+  const eventId = input.eventId as string;
+  const ids = Array.isArray(input.vendorIds) ? [...new Set(input.vendorIds)] : [];
+  if (ids.length === 0) fail("Choose at least one vendor.");
+  if (ids.length > MAX_BULK_VENDORS) fail(`Choose up to ${MAX_BULK_VENDORS} vendors at a time.`);
+  if (!ids.every(isDocId)) fail("Choose vendors from the list.");
+  const vendorIds = ids as string[];
+  const priceNaira = input.priceNaira === undefined || input.priceNaira === "" ? DEFAULT_STAFF_PASS_PRICE : Number(input.priceNaira);
+  const problem = offerSettingsProblem({ priceNaira, limit: input.limit ?? "", payer: input.payer ?? "" });
+  if (problem) fail(problem);
+
+  const db = adminDb();
+  const now = Date.now();
+  let event!: DanEvent;
+  const results: BulkOfferResult[] = [];
+  await db.runTransaction(async (tx) => {
+    results.length = 0; // a retried transaction starts over
+    const eventSnap = await tx.get(db.collection("events").doc(eventId));
+    event = eventSnap.data() as DanEvent;
+    if (!event) fail("That event no longer exists.");
+    if (eventClosed(event)) fail("That event has ended. Choose an upcoming event.");
+    const vendorSnaps = await tx.getAll(...vendorIds.map((v) => db.collection("vendors").doc(v)));
+    const offerSnaps = await tx.getAll(...vendorIds.map((v) => offers().doc(offerId(v, eventId))));
+    vendorIds.forEach((vendorId, i) => {
+      const vendor = vendorSnaps[i].data() as DanVendor | undefined;
+      const existing = offerSnaps[i];
+      if (!vendor) return results.push({ vendorId, brandName: "Unknown vendor", outcome: "skipped", reason: "No longer exists" });
+      if (vendor.status !== "approved") {
+        return results.push({ vendorId, brandName: vendor.brandName, outcome: "skipped", reason: "Not approved" });
+      }
+      const contact = { email: (vendor.email ?? "").trim(), ownerName: vendor.ownerName || "there" };
+      if (existing.exists) {
+        return results.push({
+          vendorId,
+          brandName: vendor.brandName,
+          outcome: "existing",
+          offer: summarize(existing.id, existing.data() as StaffPassOffer, now),
+          ...contact,
+        });
+      }
+      const created: StaffPassOffer = {
+        vendorId,
+        brandName: vendor.brandName,
+        ownerName: vendor.ownerName ?? "",
+        vendorEmail: vendor.email ?? "",
+        logoUrl: vendor.logoUrl || null,
+        eventId,
+        eventTitle: event.title,
+        priceNaira,
+        limit: Number(input.limit),
+        payer: input.payer as StaffPassPayer,
+        active: true,
+        token: newToken(),
+        issued: 0,
+        holds: {},
+        createdAt: now,
+        createdBy: admin,
+        updatedAt: now,
+        updatedBy: admin,
+        linkCreatedAt: now,
+        lastEmailedAt: null,
+        lastEmailedTo: null,
+      };
+      tx.create(offers().doc(offerId(vendorId, eventId)), created);
+      results.push({ vendorId, brandName: vendor.brandName, outcome: "created", offer: summarize(offerId(vendorId, eventId), created, now), ...contact });
+    });
+  });
+  return { eventTitle: event.title, eventDateMs: timestampMillis(event.date), venue: event.venue ?? "", results };
+}
+
+/** One vendor's and event's details for the bulk email preview (nothing is created). */
+export async function staffPassPreviewDetails(vendorId: unknown, eventId: unknown) {
+  if (!isDocId(vendorId) || !isDocId(eventId)) return null;
+  const db = adminDb();
+  const [vendorSnap, eventSnap] = await Promise.all([
+    db.collection("vendors").doc(vendorId).get(),
+    db.collection("events").doc(eventId).get(),
+  ]);
+  const vendor = vendorSnap.data() as DanVendor | undefined;
+  const event = eventSnap.data() as DanEvent | undefined;
+  if (!vendor || !event) return null;
+  return {
+    ownerName: vendor.ownerName || "there",
+    brandName: vendor.brandName,
+    email: (vendor.email ?? "").trim(),
+    eventTitle: event.title,
+    eventDateMs: timestampMillis(event.date),
+    venue: event.venue ?? "",
+  };
+}
+
+/** Marks several offers' links as emailed (offer id → the address it went to). */
+export async function recordLinksEmailed(sentTo: Record<string, string>): Promise<void> {
+  const entries = Object.entries(sentTo);
+  const now = Date.now();
+  for (let i = 0; i < entries.length; i += 400) {
+    const batch = adminDb().batch();
+    for (const [id, to] of entries.slice(i, i + 400)) batch.update(offers().doc(id), { lastEmailedAt: now, lastEmailedTo: to });
+    await batch.commit();
+  }
+}
+
 /** A vendor's offers (or every offer), newest first. */
 export async function listStaffPassOffers(vendorId?: string): Promise<StaffPassSummary[]> {
   const snap = vendorId ? await offers().where("vendorId", "==", vendorId).get() : await offers().get();

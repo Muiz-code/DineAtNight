@@ -33,7 +33,13 @@ import {
   type SiteEmailKey,
 } from "./siteEmailTemplates";
 import { getSiteEmailFields } from "./emailTemplates";
-import { naira, staffPassLabel, type StaffPassPayer } from "./staffPassRules";
+import {
+  STAFF_PASS_HELP_EMAIL,
+  moreStaffPassesMailto,
+  naira,
+  staffPassLabel,
+  type StaffPassPayer,
+} from "./staffPassRules";
 import { hmacHex } from "./session";
 import { renderBroadcastEmail, broadcastHeaders } from "./broadcastEmail";
 import { recordEmailSent } from "./emailQuota";
@@ -756,13 +762,15 @@ export async function sendVendorStatusEmail(data: VendorStatusData): Promise<boo
   return send({ to: data.email, ...renderVendorStatusEmail(data, fields, unsubscribe), unsubscribe });
 }
 
-type StaffPassLinkData = {
+export type StaffPassLinkData = {
   ownerName: string;
   brandName: string;
   email: string;
   eventTitle: string;
   /** e.g. "17th December" */
   eventDateLabel?: string;
+  /** e.g. "6:00 PM" — shown in the details box only */
+  eventTimeLabel?: string;
   venue?: string;
   priceNaira: number;
   passes: number;
@@ -795,18 +803,144 @@ export function renderStaffPassLinkEmail(
     whoPays: STAFF_PASS_WHO_PAYS[data.payer],
   });
   const link = escapeHtml(data.link);
+  const h = escapeFields({ brandName: data.brandName, eventTitle: data.eventTitle, venue: data.venue ?? "" });
+  const when = [data.eventDateLabel, data.eventTimeLabel].filter(Boolean).join(" · ");
+  const steps = STAFF_PASS_STEPS[data.payer];
+  const moreMailto = escapeHtml(moreStaffPassesMailto(data.brandName, data.eventTitle));
+
   const html = baseEmail(accent, `
-    ${headingHtml(fields, vars, accent)}
-    ${renderTextHtml(fields.intro, vars, { paragraph: "margin:0 0 16px;color:#888;font-size:14px;line-height:1.7;", accent })}
+    <div style="text-align:center;margin-bottom:24px;">
+      <p style="margin:0 0 10px;color:${accent};font-size:10px;font-weight:700;letter-spacing:0.3em;text-transform:uppercase;">Staff passes · ${h.brandName}</p>
+      ${headingHtml(fields, vars, accent)}
+      ${renderTextHtml(fields.intro, vars, { paragraph: "margin:12px 0 0;color:#999;font-size:14px;line-height:1.7;", accent })}
+    </div>
+
+    <!-- Pass details -->
+    <div style="background:#0a0a0a;border:1px solid ${accent}25;border-radius:12px;overflow:hidden;margin-bottom:24px;">
+      <div style="height:3px;background:linear-gradient(90deg,transparent,${accent},transparent);"></div>
+      <div style="padding:18px 22px 20px;">
+        <p style="margin:0;color:#fff;font-size:16px;font-weight:800;">${h.eventTitle}</p>
+        ${when || h.venue ? `<p style="margin:4px 0 0;color:#808080;font-size:12px;line-height:1.6;">${escapeHtml(when)}${when && h.venue ? "<br/>" : ""}${h.venue ? `<a href="${escapeHtml(mapsUrl(data.venue ?? ""))}" style="color:#aaa;text-decoration:underline;">${h.venue}</a>` : ""}</p>` : ""}
+        <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;border-top:1px dashed #ffffff18;">
+          ${detailRow("Price", `${escapeHtml(naira(data.priceNaira))} <span style="color:#808080;font-weight:400;">per pass</span>`)}
+          ${detailRow("Passes", `Up to ${data.passes}`)}
+          ${detailRow("Who pays", data.payer === "vendor" ? `${h.brandName}, once for everyone` : "Each staff member")}
+          ${detailRow("Entry", "Any time")}
+        </table>
+      </div>
+    </div>
+
+    <!-- How it works -->
+    <p style="margin:0 0 10px;color:#808080;font-size:10px;font-weight:700;letter-spacing:0.25em;text-transform:uppercase;">How it works</p>
+    <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:4px;">
+      ${steps
+        .map(
+          (s, i) => `
+      <tr>
+        <td valign="top" style="width:30px;padding:0 0 10px;">
+          <div style="width:22px;height:22px;border-radius:50%;background:${accent}18;color:${accent};font-size:11px;font-weight:800;line-height:22px;text-align:center;">${i + 1}</div>
+        </td>
+        <td valign="top" style="padding:2px 0 10px;color:#bbb;font-size:13px;line-height:1.55;">${s}</td>
+      </tr>`,
+        )
+        .join("")}
+    </table>
+
     ${ctaButton(link, "Get Staff Passes →", accent)}
-    <p style="margin:12px 0 0;color:#808080;font-size:11px;text-align:center;word-break:break-all;">${link}</p>
-    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:24px 0 0;color:#808080;font-size:12px;line-height:1.7;", accent })}
+    <p style="margin:12px 0 0;color:#666;font-size:11px;text-align:center;word-break:break-all;">${link}</p>
+
+    <!-- Need more -->
+    <div style="margin-top:28px;padding:14px 18px;background:#0d0d0d;border:1px solid #ffffff12;border-radius:10px;">
+      <p style="margin:0 0 4px;color:#ddd;font-size:13px;font-weight:700;">Need more passes?</p>
+      <p style="margin:0;color:#808080;font-size:12px;line-height:1.6;">If they sell out or more of your staff are coming, email <a href="${moreMailto}" style="color:${accent};text-decoration:underline;">${STAFF_PASS_HELP_EMAIL}</a> with how many more you need and we'll add them to this link.</p>
+    </div>
+
+    ${renderTextHtml(fields.outro, vars, { paragraph: "margin:20px 0 0;color:#808080;font-size:12px;line-height:1.7;", accent })}
   `, preheaderFor(fields, vars), unsubscribe);
   return {
     subject: renderLine(fields.subject, vars),
     html,
-    text: joinText(renderLine(fields.heading, vars), plain(fields, "intro", vars), `Get staff passes: ${data.link}`, plain(fields, "outro", vars)),
+    text: joinText(
+      renderLine(fields.heading, vars),
+      plain(fields, "intro", vars),
+      [
+        `Event: ${data.eventTitle}`,
+        when && `When: ${when}`,
+        data.venue && `Venue: ${data.venue}`,
+        `Price: ${naira(data.priceNaira)} per pass`,
+        `Passes: up to ${data.passes}`,
+        `Who pays: ${data.payer === "vendor" ? `${data.brandName}, once for everyone` : "each staff member"}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      steps.map((s, i) => `${i + 1}. ${s.replace(/<[^>]+>/g, "")}`).join("\n"),
+      `Get staff passes: ${data.link}`,
+      `Need more passes? If they sell out or more of your staff are coming, email ${STAFF_PASS_HELP_EMAIL} with how many more you need.`,
+      plain(fields, "outro", vars),
+    ),
   };
+}
+
+/** The "How it works" steps in the staff-pass link email (fixed HTML, no user values). */
+const STAFF_PASS_STEPS: Record<StaffPassPayer, string[]> = {
+  vendor: [
+    "Open your private link below.",
+    "Add each staff member's <b style=\"color:#fff;\">full name as on their ID</b> and their email.",
+    "Pay once for everyone. Each person gets their own pass with a QR code by email.",
+  ],
+  staff: [
+    "Share your private link below with your staff.",
+    "Each person enters their <b style=\"color:#fff;\">full name as on their ID</b> and their email.",
+    "They pay for their own pass and get it by email with a QR code.",
+  ],
+};
+
+const mapsUrl = (venue: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venue)}`;
+
+/**
+ * Many vendors' link emails at once (bulk staff passes), through Resend's batch
+ * send, 100 per call. Returns which of `list` went (by index). Never throws.
+ */
+export async function sendStaffPassLinkEmails(list: StaffPassLinkData[]): Promise<boolean[]> {
+  const delivered = list.map(() => false);
+  const resend = getResend();
+  if (!resend) {
+    console.error("[resend] RESEND_API_KEY is not set — staff pass link emails not sent:", list.length);
+    return delivered;
+  }
+  const fields = await getSiteEmailFields("vendor_staff_pass_link");
+  const emails = await Promise.all(
+    list.map(async (data) => {
+      const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
+      const r = renderStaffPassLinkEmail(data, fields, unsubscribe);
+      return {
+        from: FROM,
+        to: data.email,
+        subject: r.subject,
+        html: r.html,
+        text: r.text + unsubscribeFooterText(unsubscribe),
+        headers: broadcastHeaders(unsubscribe.url),
+      };
+    }),
+  );
+  let sent = 0;
+  for (let i = 0; i < emails.length; i += 100) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 600)); // stay under Resend's requests-per-second limit
+    const chunk = emails.slice(i, i + 100);
+    try {
+      const { error } = await resend.batch.send(chunk);
+      if (error) {
+        console.error(`[resend] staff pass link batch starting at ${i} failed:`, error);
+        continue;
+      }
+      chunk.forEach((_, j) => (delivered[i + j] = true));
+      sent += chunk.length;
+    } catch (err) {
+      console.error(`[resend] staff pass link batch starting at ${i} failed:`, err);
+    }
+  }
+  await recordEmailSent("resend", sent);
+  return delivered;
 }
 
 export async function sendStaffPassLinkEmail(data: StaffPassLinkData): Promise<boolean> {
@@ -1007,6 +1141,7 @@ export function renderSiteEmailPreview(key: SiteEmailKey, fields: SiteEmailField
           ...SAMPLE_VENDOR,
           eventTitle: SAMPLE_TICKET.eventTitle,
           eventDateLabel: SAMPLE_TICKET.eventDateLabel,
+          eventTimeLabel: "8:00 PM",
           venue: SAMPLE_TICKET.venue,
           priceNaira: 10_000,
           passes: 5,

@@ -296,8 +296,15 @@ describe("vendor staff pass emails", () => {
     expect(sent.to).toBe("ada@suya.com");
     expect(sent.subject).toBe("Staff passes for Suya Spot — DAN 5 | Dine At Night");
     const visible = visibleText(sent.html);
-    expect(visible).toContain("You can get up to 5 passes at ₦10,000 each.");
-    expect(visible).toContain("each person enters their own name and email");
+    expect(visible).toMatch(/Price ₦s?10,000 per pass/);
+    expect(visible).toContain("Passes Up to 5");
+    expect(visible).toContain("Who pays Each staff member");
+    expect(visible).toContain("Each person enters their full name as on their ID and their email.");
+    // Sold out or more staff coming: ask the team, with the brand and event in the subject
+    expect(visible).toContain("Need more passes?");
+    expect(hrefs(sent.html)).toContain("mailto:contact@dineatnight.com?subject=More%20staff%20passes%3A%20Suya%20Spot%20(DAN%205)");
+    expect(hrefs(sent.html)).toContain("https://www.google.com/maps/search/?api=1&amp;query=Lagos");
+    expect(sent.text).toContain("Need more passes?");
     expect(hrefs(sent.html)).toContain("https://www.dineatnight.com/staff-pass/abc");
     expect(sent.text).toContain("Get staff passes: https://www.dineatnight.com/staff-pass/abc");
     expect(sent.headers?.["List-Unsubscribe"]).toBeTruthy();

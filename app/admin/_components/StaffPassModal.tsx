@@ -9,7 +9,21 @@
  */
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Check, ChevronDown, Copy, IdCardLanyard, Mail, Pause, Pencil, Play, Plus, RefreshCw, Store, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Copy,
+  IdCardLanyard,
+  Mail,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Store,
+  X,
+} from "lucide-react";
 import { getAllEvents, type DanEvent, type DanVendor } from "@/lib/firestore";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { logAdminAction } from "@/lib/adminLog";
@@ -17,21 +31,8 @@ import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { toast } from "./toastStore";
 import ActionMenu from "./ActionMenu";
 import { DEFAULT_STAFF_PASS_PRICE, PAYER_LABELS, naira, type StaffPassPayer } from "@/lib/staffPassRules";
+import { EmailPreviewFrame, SettingsFields, btnCls, ghostBtn, inputCls, labelCls, primaryBtn, type Settings } from "./staffPassUi";
 import type { StaffPassAdminView, StaffPassReview, StaffPassRow } from "@/lib/staffPasses";
-
-const inputCls =
-  "w-full h-10 px-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-colors placeholder:text-gray-700";
-const labelCls = "block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5";
-const btnCls =
-  "flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition-colors disabled:opacity-40";
-const primaryBtn = `${btnCls} border-[#FFFF00] bg-[#FFFF00] text-black hover:bg-[#FFFF00]/90`;
-const ghostBtn = `${btnCls} border-white/10 text-gray-300 hover:text-white hover:border-white/25`;
-
-/** What each "who pays" choice means, shown under it. */
-const PAYER_HINTS: Record<StaffPassPayer, string> = {
-  vendor: "The vendor enters each staff member's name and email, and pays once.",
-  staff: "Share the link with the staff. Each person buys their own pass.",
-};
 
 const when = (ms: number | null) =>
   ms ? new Date(ms).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "";
@@ -40,86 +41,6 @@ function statusOf(o: StaffPassAdminView): { label: string; color: string } {
   if (!o.active) return { label: "Paused", color: "#9CA3AF" };
   if (o.left <= 0) return { label: o.held ? "All held" : "All bought", color: "#FF9F1C" };
   return { label: "Active", color: "#00FF41" };
-}
-
-type Settings = { priceNaira: string; limit: string; payer: StaffPassPayer };
-
-function SettingsFields({ value, onChange }: { value: Settings; onChange: (v: Settings) => void }) {
-  const price = Number(value.priceNaira);
-  const limit = Number(value.limit);
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className={labelCls} htmlFor="sp-price">Price per pass (₦)</label>
-          <input
-            id="sp-price"
-            className={inputCls}
-            type="number"
-            min={100}
-            step={1}
-            inputMode="numeric"
-            value={value.priceNaira}
-            onChange={(e) => onChange({ ...value, priceNaira: e.target.value })}
-            required
-          />
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="sp-limit">Number of passes</label>
-          <input
-            id="sp-limit"
-            className={inputCls}
-            type="number"
-            min={1}
-            step={1}
-            inputMode="numeric"
-            value={value.limit}
-            onChange={(e) => onChange({ ...value, limit: e.target.value })}
-            placeholder="e.g. 5"
-            required
-          />
-        </div>
-      </div>
-      {price > 0 && limit > 0 && (
-        <p className="text-[11px] text-gray-500 -mt-1">
-          Up to <span className="text-gray-300">{naira(price * limit)}</span> if every pass is bought.
-        </p>
-      )}
-      <div>
-        <span className={labelCls}>Who pays</span>
-        <div className="grid sm:grid-cols-2 gap-2">
-          {(Object.keys(PAYER_LABELS) as StaffPassPayer[]).map((p) => {
-            const on = value.payer === p;
-            return (
-              <label
-                key={p}
-                className={`relative rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
-                  on ? "border-[#FFFF00]/60 bg-[#FFFF00]/5" : "border-white/10 hover:border-white/25"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="payer"
-                  className="sr-only"
-                  checked={on}
-                  onChange={() => onChange({ ...value, payer: p })}
-                />
-                <span className={`flex items-center gap-2 text-xs font-bold ${on ? "text-[#FFFF00]" : "text-gray-300"}`}>
-                  <span
-                    className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${on ? "border-[#FFFF00]" : "border-white/25"}`}
-                  >
-                    {on && <span className="w-1.5 h-1.5 rounded-full bg-[#FFFF00]" />}
-                  </span>
-                  {PAYER_LABELS[p]}
-                </span>
-                <span className="block text-[11px] text-gray-500 mt-1 pl-5.5 leading-snug">{PAYER_HINTS[p]}</span>
-              </label>
-            );
-          })}
-        </div>
-      </div>
-    </>
-  );
 }
 
 /** Bought / being paid for / left, as one bar. */
@@ -163,6 +84,7 @@ function OfferCard({
   const [details, setDetails] = useState<{ passes: StaffPassRow[]; review: StaffPassReview[] } | null>(null);
   const [showPasses, setShowPasses] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const status = statusOf(offer);
   const entity = { type: "vendor", id: offer.vendorId, name: offer.brandName };
 
@@ -235,30 +157,11 @@ function OfferCard({
     }
   };
 
-  const email = async () => {
-    const ok = await confirm({
-      title: "Email the link to the vendor?",
-      message: `${offer.brandName} gets the "Staff pass link" email (wording on Email Templates) at the email on their application.`,
-      confirmLabel: "Send email",
-    });
-    if (!ok) return;
-    setBusy("email");
-    try {
-      const res = await adminFetch(`/api/admin/staff-passes/${encodeURIComponent(offer.id)}/email`, { method: "POST" });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        if (!data) console.error("[staff passes] email returned", res.status);
-        throw new Error(data?.error ?? "The email couldn't be sent. Please try again.");
-      }
-      onChanged({ ...offer, lastEmailedAt: Date.now(), lastEmailedTo: data.sentTo });
-      toast.success("Link emailed", { description: `Sent to ${data.sentTo}` });
-      logAdminAction("EMAIL_STAFF_PASS_LINK", `${offer.brandName} · ${offer.eventTitle} → ${data.sentTo}`, entity);
-    } catch (err) {
-      console.error("[staff passes] email failed:", err);
-      toast.error(err instanceof Error ? err.message : "The email couldn't be sent. Please try again.");
-    } finally {
-      setBusy(null);
-    }
+  const onEmailed = (sentTo: string) => {
+    setPreviewing(false);
+    onChanged({ ...offer, lastEmailedAt: Date.now(), lastEmailedTo: sentTo });
+    toast.success("Link emailed", { description: `Sent to ${sentTo}` });
+    logAdminAction("EMAIL_STAFF_PASS_LINK", `${offer.brandName} · ${offer.eventTitle} → ${sentTo}`, entity);
   };
 
   const saveEdit = async (e: React.FormEvent) => {
@@ -373,8 +276,14 @@ function OfferCard({
           <button type="button" onClick={copy} className={`${btnCls} h-8 ${copied ? "border-[#00FF41]/50 text-[#00FF41]" : "border-white/10 text-gray-300 hover:text-white hover:border-white/25"}`}>
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy"}
           </button>
-          <button type="button" onClick={email} disabled={!!busy} className={`${btnCls} h-8 border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10`}>
-            <Mail className="w-3.5 h-3.5" /> {busy === "email" ? "Sending…" : "Email"}
+          <button
+            type="button"
+            onClick={() => setPreviewing(true)}
+            disabled={!!busy}
+            className={`${btnCls} h-8 border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10`}
+            title="Preview the email, then send it to the vendor"
+          >
+            <Mail className="w-3.5 h-3.5" /> Email
           </button>
         </div>
         <p className="text-[11px] text-gray-600 -mt-2">
@@ -437,7 +346,105 @@ function OfferCard({
           )}
         </div>
       )}
+      {previewing &&
+        <LinkEmailPreview offer={offer} onClose={() => setPreviewing(false)} onSent={onEmailed} />}
     </div>
+  );
+}
+
+/**
+ * The vendor's link email exactly as it will go out (rendered by the server
+ * with this vendor's details and the Email Templates wording), at desktop or
+ * phone width, with Send. Nothing is sent until Send is clicked.
+ */
+function LinkEmailPreview({
+  offer,
+  onClose,
+  onSent,
+}: {
+  offer: StaffPassAdminView;
+  onClose: () => void;
+  onSent: (sentTo: string) => void;
+}) {
+  const [email, setEmail] = useState<{ to: string; validTo: boolean; subject: string; html: string } | null>(null);
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
+  const url = `/api/admin/staff-passes/${encodeURIComponent(offer.id)}/email`;
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await adminFetch(url, { cache: "no-store" });
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (!res.ok || !data?.html) {
+          console.error("[staff passes] preview returned", res.status, data);
+          setError(data?.error ?? "The preview couldn't be loaded. Please try again.");
+        } else {
+          setEmail(data);
+        }
+      } catch (err) {
+        console.error("[staff passes] preview failed:", err);
+        if (!cancelled) setError("The preview couldn't be loaded. Check your connection and try again.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  const send = async () => {
+    setSending(true);
+    setSendError("");
+    try {
+      const res = await adminFetch(url, { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        if (!data) console.error("[staff passes] email returned", res.status);
+        throw new Error(data?.error ?? "The email couldn't be sent. Please try again.");
+      }
+      onSent(data.sentTo);
+    } catch (err) {
+      console.error("[staff passes] email failed:", err);
+      setSendError(err instanceof Error ? err.message : "The email couldn't be sent. Please try again.");
+      setSending(false);
+    }
+  };
+
+  return (
+    <EmailPreviewFrame
+      label="Email preview · staff pass link"
+      to={email ? email.to || "no email on file" : "…"}
+      toProblem={!!email && !email.validTo}
+      subject={email?.subject}
+      html={email?.html ?? null}
+      error={error}
+      busy={sending}
+      onClose={onClose}
+      footer={
+        <>
+          <p className="flex-1 min-w-48 text-[11px] text-gray-500 leading-snug">
+            {sendError ? (
+              <span className="text-[#FF3333]">{sendError}</span>
+            ) : email && !email.validTo ? (
+              <span className="text-[#FF3333]">This vendor has no valid email address. Edit the vendor to add one.</span>
+            ) : (
+              <>
+                Change the wording on <span className="text-gray-300">Email Templates → Staff pass link</span>.
+              </>
+            )}
+          </p>
+          <button type="button" onClick={onClose} disabled={sending} className={ghostBtn}>
+            Cancel
+          </button>
+          <button type="button" onClick={send} disabled={!email || !email.validTo || sending} className={primaryBtn}>
+            <Send className="w-3.5 h-3.5" /> {sending ? "Sending…" : "Send email"}
+          </button>
+        </>
+      }
+    />
   );
 }
 

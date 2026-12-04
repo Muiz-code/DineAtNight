@@ -221,3 +221,13 @@ export async function quotaStatus(now = Date.now()): Promise<QuotaStatus> {
     perDay: PROVIDERS.reduce((n, p) => n + (providers[p].configured ? limits[p].newsletterDaily : 0), 0),
   };
 }
+
+/**
+ * Resend emails of any kind still allowed today (tickets, vendor emails and
+ * newsletters all share Resend's daily limit). 0 when Resend isn't set up.
+ */
+export async function resendLeftToday(now = Date.now()): Promise<number> {
+  if (!providerConfigured("resend")) return 0;
+  const sent = readCounts(await refs("resend", now).day.get()).sent;
+  return Math.max(0, quotaLimits().resend.daily - sent);
+}

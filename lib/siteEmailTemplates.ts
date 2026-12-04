@@ -297,15 +297,21 @@ export const SITE_EMAILS: SiteEmailDef[] = [
           "One sentence on how paying works: the vendor pays for all staff at once, or each staff member pays for their own",
       },
     ],
-    fixed: ["The Get Staff Passes button (the vendor's private link)", "The link written out under the button", FOOTER_FIXED],
+    fixed: [
+      "The “Staff passes · brand” line above the heading",
+      "The details box: event, date and time, venue (opens Google Maps), price per pass, number of passes, who pays, entry",
+      "The three How it works steps (they change with who pays)",
+      "The Get Staff Passes button (the vendor's private link) and the link written out under it",
+      "The Need more passes? box: email contact@dineatnight.com if they sell out or more staff are coming",
+      FOOTER_FIXED,
+    ],
     defaults: {
       subject: "Staff passes for {brandName} — {eventTitle} | Dine At Night",
-      preview: "",
+      preview: "Your private link for up to {passes} staff passes at {price} each.",
       heading: "Your staff passes",
-      intro:
-        "Hi {ownerName}, here's the private link for **{brandName}**'s staff passes for {eventTitle}.\n\nYou can get up to **{passes}** passes at **{price}** each. {whoPays}",
+      intro: "Hi {ownerName}, here's the private link for **{brandName}**'s staff passes for {eventTitle}.",
       outro:
-        "Each pass has the staff member's name on it and security checks ID at the gate, so please use their real names. Staff passes have no entry time.\n\nThis link is only for {brandName}. Please don't post it publicly.",
+        "Security checks each person's ID against the name on their pass at the gate, so please use real names.\n\nThis link is only for {brandName}. Please don't post it publicly.",
     },
   },
 

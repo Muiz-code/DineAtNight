@@ -5,7 +5,7 @@ import { collection, getDocs, onSnapshot, query, where } from "firebase/firestor
 import { db } from "@/lib/firebase";
 import type { DanEvent, DanTicket } from "@/lib/firestore";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail } from "lucide-react";
+import { AlertCircle, Download, ChevronLeft, ChevronRight, X, Mail, IdCardLanyard } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import { ticketAvailability, ticketKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
@@ -99,6 +99,18 @@ export default function AdminTicketsPage() {
   const staffRevenue = staffPasses.reduce((s, t) => s + t.amount, 0);
   const soldCount = tickets.filter((t) => !isStaffPass(t)).reduce((s, t) => s + t.quantity, 0);
   const admissionsCount = soldCount + staffCount;
+  // Staff passes per vendor, most revenue first
+  const staffByVendor = [...staffPasses.reduce((m, t) => {
+    const key = t.brandName || "Vendor";
+    const v = m.get(key) ?? { brand: key, passes: 0, checkedIn: 0, revenue: 0, vendorPaid: 0 };
+    v.passes += 1;
+    v.revenue += t.amount;
+    if (t.status === "confirmed") v.checkedIn += 1;
+    if (t.paidByVendor) v.vendorPaid += 1;
+    return m.set(key, v);
+  }, new Map<string, { brand: string; passes: number; checkedIn: number; revenue: number; vendorPaid: number }>()).values()]
+    .sort((a, b) => b.revenue - a.revenue || a.brand.localeCompare(b.brand));
+  const staffCheckedIn = staffPasses.filter((t) => t.status === "confirmed").length;
   const confirmedCount = tickets.filter((t) => t.status === "confirmed").reduce((s, t) => s + t.quantity, 0);
   const revenue = tickets.filter((t) => t.status !== "pending").reduce((s, t) => s + t.amount, 0) / 100;
   const inventory = activeEvent ? ticketAvailability(activeEvent, allTickets, now) : null;
@@ -270,6 +282,71 @@ export default function AdminTicketsPage() {
               )}
             </div>
           </div>
+
+          {/* Vendor staff passes */}
+          <section className="rounded-xl border border-[#00FF41]/15 p-4 sm:p-5 space-y-4" style={{ background: "#0a0a0a" }}>
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <IdCardLanyard className="w-4 h-4 text-[#00FF41]" /> Vendor staff passes
+                </h3>
+                <p className="text-gray-500 text-xs mt-0.5">Bought on vendors&apos; private links. Not counted in capacity or Tickets Sold.</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {[
+                { label: "Revenue", value: loadingTickets ? "…" : fmt(staffRevenue) },
+                { label: "Passes", value: loadingTickets ? "…" : staffCount },
+                { label: "Checked in", value: loadingTickets ? "…" : `${staffCheckedIn} / ${staffCount}` },
+              ].map((s) => (
+                <div key={s.label} className="rounded-lg border border-white/8 px-3 py-2.5">
+                  <p className="text-gray-600 text-[10px] uppercase tracking-widest">{s.label}</p>
+                  <p className="text-lg sm:text-xl font-bold text-[#00FF41] mt-0.5">{s.value}</p>
+                </div>
+              ))}
+            </div>
+            {!loadingTickets && (staffByVendor.length === 0 ? (
+              <p className="text-gray-500 text-xs">No staff passes bought for this event yet. Create them from Vendors → Approved → Staff passes.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="text-gray-500 text-[10px] uppercase tracking-widest">
+                    <tr>
+                      <th className="py-2 pr-3 font-normal">Vendor</th>
+                      <th className="py-2 px-3 font-normal text-right">Passes</th>
+                      <th className="py-2 px-3 font-normal text-right">Checked in</th>
+                      <th className="py-2 px-3 font-normal">Paid by</th>
+                      <th className="py-2 pl-3 font-normal text-right">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {staffByVendor.map((v) => (
+                      <tr key={v.brand} className="border-t border-white/5 text-gray-300">
+                        <td className="py-2 pr-3 text-white">{v.brand}</td>
+                        <td className="py-2 px-3 text-right">{v.passes}</td>
+                        <td className="py-2 px-3 text-right">{v.checkedIn}</td>
+                        <td className="py-2 px-3 text-gray-500 text-xs">
+                          {v.vendorPaid === v.passes ? "Vendor" : v.vendorPaid === 0 ? "Staff" : `Vendor ${v.vendorPaid} · Staff ${v.passes - v.vendorPaid}`}
+                        </td>
+                        <td className="py-2 pl-3 text-right text-[#00FF41] font-bold">{fmt(v.revenue)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  {staffByVendor.length > 1 && (
+                    <tfoot>
+                      <tr className="border-t border-white/10 text-gray-400 text-xs">
+                        <td className="py-2 pr-3">{staffByVendor.length} vendors</td>
+                        <td className="py-2 px-3 text-right">{staffCount}</td>
+                        <td className="py-2 px-3 text-right">{staffCheckedIn}</td>
+                        <td />
+                        <td className="py-2 pl-3 text-right font-bold text-white">{fmt(staffRevenue)}</td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            ))}
+          </section>
 
           <section className="rounded-xl border border-white/10 p-4 space-y-3">
             <h3 className="text-sm font-bold text-white">Tier allocations</h3>

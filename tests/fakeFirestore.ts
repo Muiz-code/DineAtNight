@@ -78,6 +78,17 @@ export function createFakeFirestore(seed: Record<string, Data> = {}) {
       }),
     }),
     getAll: (...refs: DocRef[]) => Promise.all(refs.map((r) => r.get())),
+    // Batched writes, applied together on commit
+    batch: () => {
+      const ops: (() => void)[] = [];
+      const b = {
+        update: (ref: DocRef, data: Data) => (ops.push(() => applyUpdate(ref.path, data)), b),
+        set: (ref: DocRef, data: Data, opts?: { merge?: boolean }) => (ops.push(() => applySet(ref.path, data, opts?.merge)), b),
+        delete: (ref: DocRef) => (ops.push(() => void store.delete(ref.path)), b),
+        commit: async () => ops.forEach((op) => op()),
+      };
+      return b;
+    },
     runTransaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
       const previous = queue;
       let release!: () => void;
@@ -88,6 +99,7 @@ export function createFakeFirestore(seed: Record<string, Data> = {}) {
       const pending: (() => void)[] = [];
       const tx = {
         get: (ref: { get: () => Promise<unknown> }) => ref.get(),
+        getAll: (...refs: DocRef[]) => Promise.all(refs.map((r) => r.get())),
         update: (ref: DocRef, data: Data) => void pending.push(() => applyUpdate(ref.path, data)),
         set: (ref: DocRef, data: Data, opts?: { merge?: boolean }) =>
           void pending.push(() => applySet(ref.path, data, opts?.merge)),

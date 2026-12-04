@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import LordIcon from "@/app/_components/LordIcon";
 import { TICKET_TERMS_URL } from "@/lib/constants";
-import { naira, type StaffPassPublicView } from "@/lib/staffPassRules";
+import { STAFF_PASS_HELP_EMAIL, moreStaffPassesMailto, naira, type StaffPassPublicView } from "@/lib/staffPassRules";
 
 /**
  * A vendor's private staff-pass link (Admin → Vendors → Staff passes). No login.
@@ -375,10 +375,20 @@ function Buy({ token }: { token: string }) {
           <div>
             <p className="text-sm font-bold" style={{ color: s.color }}>{s.title}</p>
             <p className="text-gray-400 text-sm mt-1 leading-relaxed">{s.text}</p>
-            <p className="text-gray-600 text-xs mt-3">
-              Questions? Email{" "}
-              <a href="mailto:contact@dineatnight.com" className="text-gray-400 underline">contact@dineatnight.com</a>
-            </p>
+            {view.state === "sold_out" ? (
+              <p className="text-gray-500 text-xs mt-3 leading-relaxed">
+                Need more passes? Email{" "}
+                <a href={moreStaffPassesMailto(view.brandName, view.eventTitle)} className="text-[#FFFF00] underline">
+                  {STAFF_PASS_HELP_EMAIL}
+                </a>{" "}
+                with how many more you need and we&apos;ll add them to this link.
+              </p>
+            ) : (
+              <p className="text-gray-600 text-xs mt-3">
+                Questions? Email{" "}
+                <a href="mailto:contact@dineatnight.com" className="text-gray-400 underline">contact@dineatnight.com</a>
+              </p>
+            )}
           </div>
         </div>
       </Shell>
@@ -498,6 +508,15 @@ function Buy({ token }: { token: string }) {
           )}
           {vendorPays && rows.length >= view.maxPerOrder && view.left > view.maxPerOrder && (
             <p className="text-xs text-gray-500">You can pay for up to {view.maxPerOrder} at a time. Come back to this link for more.</p>
+          )}
+          {vendorPays && !tooMany && rows.length >= view.left && (
+            <p className="text-xs text-gray-500">
+              That&apos;s every pass left. Need more? Email{" "}
+              <a href={moreStaffPassesMailto(view.brandName, view.eventTitle)} className="text-[#FFFF00] underline">
+                {STAFF_PASS_HELP_EMAIL}
+              </a>
+              .
+            </p>
           )}
           {tooMany && (
             <p className="text-xs text-[#FF9F1C]">

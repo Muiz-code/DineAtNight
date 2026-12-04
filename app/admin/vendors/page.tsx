@@ -11,6 +11,7 @@ import VendorEmailModal, {
 import VendorExportModal from "@/app/admin/_components/VendorExportModal";
 import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
 import StaffPassModal from "@/app/admin/_components/StaffPassModal";
+import BulkStaffPassModal from "@/app/admin/_components/BulkStaffPassModal";
 import ActionMenu, { type ActionMenuItem } from "@/app/admin/_components/ActionMenu";
 import { cleanText, instagramUrl } from "@/lib/text";
 import { eventFixGroups, eventVendorSummary, isReturningVendor, returningVendorIds } from "@/lib/vendorEvents";
@@ -210,6 +211,8 @@ export default function AdminVendorsPage() {
   const [fixEventsOpen, setFixEventsOpen] = useState(false);
   // Staff passes for an approved vendor (StaffPassModal)
   const [staffPassVendor, setStaffPassVendor] = useState<DanVendor | null>(null);
+  // Staff passes for many approved vendors at once (BulkStaffPassModal)
+  const [bulkStaffPassOpen, setBulkStaffPassOpen] = useState(false);
 
   // Re-send approval email: per-vendor status of the last attempt
   const [, setResendStatus] = useState<
@@ -1085,6 +1088,13 @@ export default function AdminVendorsPage() {
             ))}
           </div>
           <div className="flex gap-2 sm:ml-auto flex-wrap">
+            <button
+              onClick={() => setBulkStaffPassOpen(true)}
+              title="Give the selected vendors (or every approved vendor) their own staff-pass link for an event, and email it"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10"
+            >
+              <IdCardLanyard className="w-3.5 h-3.5" /> Staff passes
+            </button>
             <button
               onClick={() => setEmailModal({ mode: "email", vendors: selectedInView })}
               disabled={selectedInView.length === 0}
@@ -2343,6 +2353,13 @@ export default function AdminVendorsPage() {
       )}
 
       {staffPassVendor && <StaffPassModal vendor={staffPassVendor} onClose={() => setStaffPassVendor(null)} />}
+      {bulkStaffPassOpen && (
+        <BulkStaffPassModal
+          vendors={byTab.approved}
+          preselected={selectedInView.map((v) => v.id!)}
+          onClose={() => setBulkStaffPassOpen(false)}
+        />
+      )}
 
       {emailModal && (
         <VendorEmailModal

@@ -18,7 +18,19 @@ vi.mock("@/lib/resend", () => ({
     sent.push(data);
     return true;
   }),
+  sendStaffPassLinkEmails: vi.fn(async (list: Record<string, unknown>[]) => {
+    sent.push(...list);
+    return list.map(() => true);
+  }),
+  renderStaffPassLinkEmail: vi.fn((data: Record<string, unknown>) => ({
+    subject: `Staff passes for ${data.brandName}`,
+    html: `<a href="${data.link}">Get</a>`,
+    text: "",
+  })),
 }));
+const quota = vi.hoisted(() => ({ left: 100 }));
+vi.mock("@/lib/emailQuota", () => ({ resendLeftToday: vi.fn(async () => quota.left) }));
+vi.mock("@/lib/emailTemplates", () => ({ getSiteEmailFields: vi.fn(async () => ({})) }));
 const afterFns = vi.hoisted(() => [] as (() => unknown)[]);
 vi.mock("next/server", async (orig) => ({
   ...(await orig<typeof import("next/server")>()),
@@ -41,6 +53,7 @@ const { POST: webhook } = await import("@/app/api/paystack/webhook/route");
 const adminRoute = await import("@/app/api/admin/staff-passes/route");
 const adminIdRoute = await import("@/app/api/admin/staff-passes/[id]/route");
 const adminEmailRoute = await import("@/app/api/admin/staff-passes/[id]/email/route");
+const bulkRoute = await import("@/app/api/admin/staff-passes/bulk/route");
 
 const ADMIN = "tami@dineatnight.com";
 const EVENT_DATE = { seconds: Date.UTC(2026, 11, 17, 19) / 1000 };
@@ -48,6 +61,7 @@ const EVENT_DATE = { seconds: Date.UTC(2026, 11, 17, 19) / 1000 };
 beforeEach(() => {
   sent.length = 0;
   afterFns.length = 0;
+  quota.left = 100;
   adminSession.email = null;
   vi.unstubAllGlobals();
   fake = createFakeFirestore({
@@ -446,5 +460,83 @@ describe("routes", () => {
     expect(details).toMatchObject({ offer: { id: offer.id }, passes: [], review: [] });
     const list = await (await adminRoute.GET(req("/api/admin/staff-passes?vendorId=v1"))).json();
     expect(list.offers).toHaveLength(1);
+  });
+});
+
+describe("admin: bulk staff passes", () => {
+  const post = (body: Record<string, unknown>) =>
+    bulkRoute.POST(new NextRequest("http://localhost/api/admin/staff-passes/bulk", { method: "POST", body: JSON.stringify(body) }));
+  const addVendors = () => {
+    fake.store.set("vendors/v3", { brandName: "Chops", ownerName: "Chi", email: "chi@chops.com", status: "approved" });
+    fake.store.set("vendors/v4", { brandName: "No Mail", ownerName: "Nn", email: "", status: "approved" });
+  };
+
+  it("is admin-only", async () => {
+    expect((await post({ eventId: "ev", vendorIds: ["v1"], limit: 2, payer: "vendor" })).status).toBe(401);
+    expect((await bulkRoute.GET(new NextRequest("http://localhost/api/admin/staff-passes/bulk"))).status).toBe(401);
+  });
+
+  it("gives each vendor their own link, keeps existing passes, skips unapproved vendors and emails each link", async () => {
+    adminSession.email = ADMIN;
+    addVendors();
+    const before = await createOffer({ limit: 7 }); // v1 already has passes (never emailed)
+    const res = await post({ eventId: "ev", vendorIds: ["v1", "v2", "v3", "v4"], priceNaira: 8000, limit: 2, payer: "staff", sendEmail: true });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ eventTitle: "DAN 5", created: 2, existing: 1, skipped: 1, emailed: 2 });
+    const row = (id: string) => body.rows.find((r: { vendorId: string }) => r.vendorId === id);
+    expect(row("v2")).toMatchObject({ outcome: "skipped", note: "Not approved" });
+    expect(row("v4")).toMatchObject({ outcome: "created", emailed: false, note: "No valid email on their application" });
+    expect(row("v1")).toMatchObject({ outcome: "existing", emailed: true });
+
+    // v1 keeps its own settings and link; the new ones get the bulk settings
+    expect(offerDoc("v1__ev")).toMatchObject({ limit: 7, token: before.token, lastEmailedTo: "ada@suya.com" });
+    expect(offerDoc("v3__ev")).toMatchObject({ limit: 2, priceNaira: 8000, payer: "staff", issued: 0, lastEmailedTo: "chi@chops.com" });
+    expect(offerDoc("v4__ev").lastEmailedAt).toBeNull();
+    expect(fake.store.has("vendor_staff_passes/v2__ev")).toBe(false);
+    const tokens = ["v1", "v3", "v4"].map((v) => offerDoc(`${v}__ev`).token);
+    expect(new Set(tokens).size).toBe(3);
+
+    // Each email carries that vendor's own link
+    expect(sent).toHaveLength(2);
+    expect(sent.find((e) => e.email === "chi@chops.com")).toMatchObject({ brandName: "Chops", passes: 2, priceNaira: 8000, payer: "staff", link: `http://localhost/staff-pass/${offerDoc("v3__ev").token}` });
+
+    // Running it again makes nothing new and emails nobody twice
+    sent.length = 0;
+    const again = await (await post({ eventId: "ev", vendorIds: ["v1", "v3", "v4"], limit: 2, payer: "staff", sendEmail: true })).json();
+    expect(again).toMatchObject({ created: 0, existing: 3, emailed: 0 });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("stops at today's email allowance (keeping some for tickets) and a later run sends the rest", async () => {
+    adminSession.email = ADMIN;
+    addVendors();
+    quota.left = 21; // 20 are kept for ticket emails, so 1 can go
+    const body = await (await post({ eventId: "ev", vendorIds: ["v1", "v3"], limit: 2, payer: "vendor", sendEmail: true })).json();
+    expect(body).toMatchObject({ created: 2, emailed: 1, emailsLeft: 0 });
+    expect(body.rows.filter((r: { note?: string }) => r.note === "Not emailed: today's email limit reached")).toHaveLength(1);
+
+    quota.left = 100;
+    sent.length = 0;
+    const later = await (await post({ eventId: "ev", vendorIds: ["v1", "v3"], limit: 2, payer: "vendor", sendEmail: true })).json();
+    expect(later).toMatchObject({ created: 0, existing: 2, emailed: 1 });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("without sendEmail only makes links; refuses ended events and bad settings", async () => {
+    adminSession.email = ADMIN;
+    const ok = await (await post({ eventId: "ev", vendorIds: ["v1"], limit: 2, payer: "vendor" })).json();
+    expect(ok).toMatchObject({ created: 1, emailed: 0, emailsLeft: null });
+    expect(sent).toHaveLength(0);
+    expect((await post({ eventId: "old", vendorIds: ["v1"], limit: 2, payer: "vendor" })).status).toBe(400);
+    expect((await post({ eventId: "ev", vendorIds: [], limit: 2, payer: "vendor" })).status).toBe(400);
+    expect((await post({ eventId: "ev", vendorIds: ["v1"], limit: 0, payer: "vendor" })).status).toBe(400);
+  });
+
+  it("previews one vendor's email without creating anything", async () => {
+    adminSession.email = ADMIN;
+    const res = await post({ preview: true, vendorId: "v1", eventId: "ev", limit: 2, payer: "vendor" });
+    expect(await res.json()).toMatchObject({ to: "ada@suya.com", subject: "Staff passes for Suya Spot" });
+    expect(fake.store.has("vendor_staff_passes/v1__ev")).toBe(false);
   });
 });

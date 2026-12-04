@@ -166,6 +166,13 @@ export function offerSettingsProblem(s: { priceNaira?: unknown; limit?: unknown;
 /** "₦10,000" */
 export const naira = (n: number) => "₦" + Math.round(n).toLocaleString("en-NG");
 
+/** Where a vendor asks for more staff passes (sold out, or more staff coming). */
+export const STAFF_PASS_HELP_EMAIL = "contact@dineatnight.com";
+
+/** A mailto link to ask for more passes, with the brand and event in the subject. */
+export const moreStaffPassesMailto = (brandName: string, eventTitle: string) =>
+  `mailto:${STAFF_PASS_HELP_EMAIL}?subject=${encodeURIComponent(`More staff passes: ${brandName} (${eventTitle})`)}`;
+
 /** What the public link page gets. No vendor contact details, no token. */
 export type StaffPassPublicView = {
   state: "open" | "paused" | "sold_out" | "closed";

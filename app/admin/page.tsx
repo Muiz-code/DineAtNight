@@ -9,7 +9,7 @@ import { getAllTickets, subscribeMerchOrders } from "@/lib/firestore";
 import Link from "next/link";
 import {
   Calendar, Ticket, TrendingUp, Users, AlertCircle, ShoppingBag,
-  Download, X, type LucideIcon,
+  Download, X, IdCardLanyard, type LucideIcon,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "@/app/admin/_components/toastStore";
@@ -49,8 +49,10 @@ const BASIC_FIELDS: Record<string, string[]> = {
 };
 
 /* ── StatCard ─────────────────────────────────────────────────── */
-function StatCard({ label, value, icon: Icon, color, glow }: {
+function StatCard({ label, value, icon: Icon, color, glow, hint }: {
   label: string; value: string | number; icon: LucideIcon; color: string; glow: string;
+  /** A short line under the value */
+  hint?: string;
 }) {
   return (
     <motion.div
@@ -65,6 +67,7 @@ function StatCard({ label, value, icon: Icon, color, glow }: {
       <div>
         <p className="text-gray-600 text-xs uppercase tracking-widest">{label}</p>
         <p className="text-2xl font-bold mt-0.5" style={{ color, textShadow: `0 0 15px ${glow}` }}>{value}</p>
+        {hint && <p className="text-gray-600 text-[11px] mt-0.5">{hint}</p>}
       </div>
     </motion.div>
   );
@@ -105,7 +108,7 @@ export default function AdminDashboard() {
     return () => unsub();
   }, []);
 
-  const { totalRevenue, confirmedTickets, paidTickets, soldByEvent, revenueByEvent } = useMemo(() => {
+  const { totalRevenue, confirmedTickets, paidTickets, soldByEvent, revenueByEvent, staffPasses, staffRevenue, staffCheckedIn } = useMemo(() => {
     const existingEventIds = new Set(events.map((e) => e.id));
     const activeTickets = tickets.filter((t) => existingEventIds.has(t.eventId));
     const paid = activeTickets.filter((t) => t.status !== "pending");
@@ -116,10 +119,15 @@ export default function AdminDashboard() {
       if (!isStaffPass(t)) byEvent[t.eventId] = (byEvent[t.eventId] ?? 0) + t.quantity;
       revByEvent[t.eventId] = (revByEvent[t.eventId] ?? 0) + t.amount / 100;
     }
+    // Vendor staff passes: one ticket each, tracked on their own
+    const staff = paid.filter(isStaffPass);
     return {
       totalRevenue:     paid.reduce((s, t) => s + t.amount, 0) / 100,
       confirmedTickets: activeTickets.filter((t) => t.status === "confirmed").reduce((s, t) => s + t.quantity, 0),
-      paidTickets:      paid.reduce((s, t) => s + t.quantity, 0),
+      paidTickets:      paid.filter((t) => !isStaffPass(t)).reduce((s, t) => s + t.quantity, 0),
+      staffPasses:      staff.length,
+      staffRevenue:     staff.reduce((s, t) => s + t.amount, 0) / 100,
+      staffCheckedIn:   staff.filter((t) => t.status === "confirmed").length,
       soldByEvent:      byEvent,
       revenueByEvent:   revByEvent,
     };
@@ -171,6 +179,8 @@ export default function AdminDashboard() {
         { Metric: "Tickets Sold",       Value: paidTickets },
         { Metric: "Confirmed at Gate",  Value: confirmedTickets },
         { Metric: "Ticket Revenue (₦)", Value: totalRevenue },
+        { Metric: "Vendor Staff Passes", Value: staffPasses },
+        { Metric: "Staff Pass Revenue (₦, in Ticket Revenue)", Value: staffRevenue },
         { Metric: "Merch Orders",       Value: paidOrders.length },
         { Metric: "Merch Revenue (₦)",  Value: merchRevenue },
         { Metric: "Export Mode",        Value: isBasic ? "Basic" : "Full" },
@@ -346,11 +356,13 @@ export default function AdminDashboard() {
       )}
 
       {/* Stats grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Active Events"  value={loading ? "—" : activeEvents}                                  icon={Calendar}    color="#FFFF00" glow="rgba(255,255,0,0.5)" />
         <StatCard label="Tickets Sold"   value={loading ? "—" : paidTickets}                                  icon={Ticket}      color="#FF3333" glow="rgba(255,51,51,0.5)" />
         <StatCard label="Confirmed"      value={loading ? "—" : confirmedTickets}                             icon={Users}       color="#00FF41" glow="rgba(0,255,65,0.5)" />
-        <StatCard label="Ticket Revenue" value={loading ? "—" : `₦${totalRevenue.toLocaleString()}`}         icon={TrendingUp}  color="#FFFF00" glow="rgba(255,255,0,0.5)" />
+        <StatCard label="Ticket Revenue" value={loading ? "—" : `₦${totalRevenue.toLocaleString()}`}         icon={TrendingUp}  color="#FFFF00" glow="rgba(255,255,0,0.5)" hint={!loading && staffRevenue > 0 ? `incl. ₦${staffRevenue.toLocaleString()} from staff passes` : undefined} />
+        <StatCard label="Staff Passes"   value={loading ? "—" : staffPasses}                                  icon={IdCardLanyard} color="#00FF41" glow="rgba(0,255,65,0.5)" hint={loading ? undefined : `${staffCheckedIn} checked in · not in Tickets Sold`} />
+        <StatCard label="Staff Pass Revenue" value={loading ? "—" : `₦${staffRevenue.toLocaleString()}`}     icon={TrendingUp}  color="#00FF41" glow="rgba(0,255,65,0.5)" hint="Vendor staff passes" />
         <StatCard label="Merch Orders"   value={loading ? "—" : paidOrders.length}                           icon={ShoppingBag} color="#00FF41" glow="rgba(0,255,65,0.5)" />
         <StatCard label="Merch Revenue"  value={loading ? "—" : `₦${merchRevenue.toLocaleString()}`}         icon={TrendingUp}  color="#FF3333" glow="rgba(255,51,51,0.5)" />
       </div>
