@@ -4,7 +4,20 @@ import { Suspense, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Plus, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Calendar,
+  Clock,
+  ExternalLink,
+  IdCard,
+  Lock,
+  Mail,
+  MapPin,
+  PauseCircle,
+  Plus,
+  Ticket,
+  X,
+} from "lucide-react";
 import LordIcon from "@/app/_components/LordIcon";
 import { TICKET_TERMS_URL } from "@/lib/constants";
 import { naira, type StaffPassPublicView } from "@/lib/staffPassRules";
@@ -17,49 +30,159 @@ import { naira, type StaffPassPublicView } from "@/lib/staffPassRules";
  */
 
 const inputCls =
-  "w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-600";
-const labelCls = "block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5";
+  "w-full h-11 px-3.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] focus:bg-white/[0.07] transition-colors placeholder:text-gray-600";
+const sectionTitle = "text-[11px] font-bold text-gray-300 uppercase tracking-widest";
 
 const eventDate = (ms: number | null) =>
   ms
     ? new Date(ms).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", weekday: "short", day: "numeric", month: "long", year: "numeric" })
     : "";
+const eventTime = (ms: number | null) =>
+  ms ? new Date(ms).toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour: "numeric", minute: "2-digit", hour12: true }) : "";
 
-function Shell({ children }: { children: React.ReactNode }) {
+/** Google Maps search for the venue text (events store the venue as plain text). */
+const mapsUrl = (venue: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(venue)}`;
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("") || "?";
+
+function Shell({ children, bottomSpace = false }: { children: React.ReactNode; bottomSpace?: boolean }) {
   return (
-    <div className="min-h-screen bg-black px-4 pt-28 pb-16 flex justify-center">
+    <div className={`relative min-h-screen bg-black px-4 pt-24 sm:pt-28 flex justify-center ${bottomSpace ? "pb-36 sm:pb-16" : "pb-16"}`}>
       <div
         className="absolute inset-0 pointer-events-none"
-        style={{ background: "radial-gradient(ellipse 70% 50% at 50% 30%, rgba(255,255,0,0.04) 0%, transparent 70%)" }}
+        style={{ background: "radial-gradient(ellipse 70% 45% at 50% 20%, rgba(255,255,0,0.05) 0%, transparent 70%)" }}
       />
-      <motion.div className="relative w-full max-w-lg" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
+      <motion.div className="relative w-full max-w-xl" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}>
         {children}
       </motion.div>
     </div>
   );
 }
 
-function Message({ icon, title, text, color = "#FFFF00" }: { icon: string; title: string; text: string; color?: string }) {
+function Spinner({ label }: { label: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-6">
+      <div className="w-10 h-10 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+      <p className="text-gray-400 text-xs tracking-widest uppercase">{label}</p>
+    </div>
+  );
+}
+
+/** A full-page notice (bad link, network error). */
+function Notice({ icon, title, text, color }: { icon: React.ReactNode; title: string; text: string; color: string }) {
   return (
     <Shell>
-      <div className="flex flex-col items-center text-center gap-4 pt-10">
-        <div className="text-5xl">{icon}</div>
-        <h1 className="text-2xl font-bold uppercase tracking-wide" style={{ color }}>{title}</h1>
+      <div className="rounded-2xl border border-white/10 bg-[#0a0a0a] px-6 py-10 flex flex-col items-center text-center gap-3 mt-6">
+        <div className="w-14 h-14 rounded-full flex items-center justify-center" style={{ background: `${color}14`, color }}>
+          {icon}
+        </div>
+        <h1 className="text-xl font-bold text-white">{title}</h1>
         <p className="text-gray-400 text-sm max-w-sm leading-relaxed">{text}</p>
-        <Link href="/" className="mt-2 text-gray-600 hover:text-gray-400 text-xs uppercase tracking-widest">
-          ← Dine At Night
-        </Link>
+        <p className="text-gray-600 text-xs mt-2">
+          Questions? Email{" "}
+          <a href="mailto:contact@dineatnight.com" className="text-gray-400 underline">
+            contact@dineatnight.com
+          </a>
+        </p>
       </div>
     </Shell>
   );
 }
 
-function Spinner({ label }: { label: string }) {
+/* ── The pass-style header: who it's for, which event, where ──────────────── */
+
+function PassHeader({ view }: { view: StaffPassPublicView }) {
+  const date = eventDate(view.eventDateMs);
+  const time = eventTime(view.eventDateMs);
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-6">
-      <div className="w-12 h-12 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
-      <p className="text-gray-400 text-sm tracking-widest uppercase">{label}</p>
+    <div className="rounded-2xl border border-white/10 bg-[#0a0a0a] overflow-hidden">
+      <div className="p-5 flex items-center gap-4">
+        <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-[#FFFF00]/10 border border-white/10 flex items-center justify-center">
+          {view.logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={view.logoUrl} alt="" className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-xl font-black text-[#FFFF00]">{initials(view.brandName)}</span>
+          )}
+        </div>
+        <div className="min-w-0">
+          <p className="text-[10px] tracking-[0.3em] uppercase text-[#FFFF00]">Staff passes</p>
+          <h1 className="text-2xl sm:text-3xl font-bold uppercase tracking-wide text-white leading-tight truncate">{view.brandName}</h1>
+        </div>
+      </div>
+
+      {/* Ticket-style tear line */}
+      <div className="relative h-px mx-5 border-t border-dashed border-white/15">
+        <span className="absolute -left-8 -top-3 w-6 h-6 rounded-full bg-black border border-white/10" />
+        <span className="absolute -right-8 -top-3 w-6 h-6 rounded-full bg-black border border-white/10" />
+      </div>
+
+      <div className="p-5 space-y-3">
+        <div className="flex items-start gap-3">
+          <Calendar className="w-4 h-4 text-gray-500 mt-0.5 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-white text-sm font-semibold">{view.eventTitle}</p>
+            {date && (
+              <p className="text-gray-400 text-xs mt-0.5">
+                {date}
+                {time ? ` · ${time}` : ""}
+              </p>
+            )}
+          </div>
+        </div>
+        {view.venue && (
+          <a
+            href={mapsUrl(view.venue)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group flex items-start gap-3 -mx-2 px-2 py-1.5 rounded-lg hover:bg-white/5 transition-colors"
+          >
+            <MapPin className="w-4 h-4 text-[#FFFF00] mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-white text-sm group-hover:text-[#FFFF00] transition-colors">{view.venue}</span>
+              <span className="flex items-center gap-1 text-[11px] text-gray-500 mt-0.5">
+                Open in Google Maps <ExternalLink className="w-3 h-3" />
+              </span>
+            </span>
+          </a>
+        )}
+        <div className="flex flex-wrap gap-2 pt-1">
+          <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#FFFF00]/10 text-[#FFFF00]">{naira(view.priceNaira)} per pass</span>
+          {view.state === "open" && (
+            <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-[#00FF41]/10 text-[#00FF41]">
+              {view.left} pass{view.left === 1 ? "" : "es"} left
+            </span>
+          )}
+        </div>
+      </div>
     </div>
+  );
+}
+
+function Rules({ vendorPays }: { vendorPays: boolean }) {
+  const rules = [
+    { icon: <IdCard className="w-4 h-4" />, text: "Names are checked against ID at the gate, so use real names." },
+    { icon: <Clock className="w-4 h-4" />, text: "Staff passes have no set entry time." },
+    {
+      icon: <Mail className="w-4 h-4" />,
+      text: vendorPays ? "You pay once; each person gets their own pass by email." : "Your pass is emailed to you after paying.",
+    },
+  ];
+  return (
+    <ul className="grid gap-2 sm:grid-cols-3 mt-4">
+      {rules.map((r) => (
+        <li key={r.text} className="flex sm:flex-col items-start gap-2.5 sm:gap-2 rounded-xl border border-white/8 bg-white/[0.02] px-3.5 py-3">
+          <span className="text-[#FFFF00] shrink-0">{r.icon}</span>
+          <span className="text-xs text-gray-400 leading-snug">{r.text}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -93,18 +216,22 @@ function Confirm({ reference }: { reference: string }) {
   if (error) {
     return (
       <Shell>
-        <div className="flex flex-col items-center text-center gap-4 pt-10">
-          <div className="text-5xl">{error.review ? "⏳" : "❌"}</div>
-          <h1 className="text-2xl font-bold uppercase tracking-wide text-white">
-            {error.review ? "Payment awaiting review" : "Couldn't confirm"}
-          </h1>
+        <div className="rounded-2xl border border-white/10 bg-[#0a0a0a] px-6 py-10 flex flex-col items-center text-center gap-3 mt-6">
+          <div
+            className="w-14 h-14 rounded-full flex items-center justify-center"
+            style={{ background: error.review ? "#FF9F1C14" : "#FF333314", color: error.review ? "#FF9F1C" : "#FF3333" }}
+          >
+            {error.review ? <Clock className="w-6 h-6" /> : <AlertTriangle className="w-6 h-6" />}
+          </div>
+          <h1 className="text-xl font-bold text-white">{error.review ? "Payment awaiting review" : "Couldn't confirm your payment"}</h1>
           <p className="text-gray-400 text-sm max-w-sm leading-relaxed">{error.text}</p>
-          <div className="rounded-lg border border-white/10 bg-white/5 px-5 py-3 w-full max-w-sm text-left">
+          <div className="rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 w-full max-w-sm text-left mt-2">
             <p className="text-gray-600 text-[10px] uppercase tracking-widest">Payment reference</p>
-            <p className="text-gray-400 text-xs font-mono break-all">{reference}</p>
+            <p className="text-gray-300 text-xs font-mono break-all">{reference}</p>
           </div>
           <p className="text-gray-600 text-xs max-w-sm">
-            Screenshot this page and email contact@dineatnight.com if your payment was taken.
+            If money left your account, screenshot this and email{" "}
+            <a href="mailto:contact@dineatnight.com" className="text-gray-400 underline">contact@dineatnight.com</a>.
           </p>
         </div>
       </Shell>
@@ -115,28 +242,33 @@ function Confirm({ reference }: { reference: string }) {
   const many = result.passes.length > 1;
   return (
     <Shell>
-      <div className="text-center space-y-2">
+      <div className="text-center">
         <div className="flex justify-center">
-          <LordIcon size={110} colors="primary:#00FF41,secondary:#00FF41" trigger="in" />
+          <LordIcon size={96} colors="primary:#00FF41,secondary:#00FF41" trigger="in" />
         </div>
-        <h1 className="text-2xl font-bold uppercase tracking-wide text-[#00FF41]" style={{ textShadow: "0 0 18px rgba(0,255,65,0.5)" }}>
+        <h1 className="text-2xl font-bold uppercase tracking-wide text-[#00FF41] mt-1" style={{ textShadow: "0 0 18px rgba(0,255,65,0.45)" }}>
           {many ? `${result.passes.length} staff passes issued` : "Staff pass issued"}
         </h1>
-        <p className="text-gray-400 text-sm">
+        <p className="text-gray-400 text-sm mt-1">
           {result.brandName} · {result.eventTitle}
         </p>
       </div>
-      <div className="mt-8 rounded-2xl border border-[#00FF41]/25 bg-[#0a0a0a] divide-y divide-white/5">
-        {result.passes.map((p) => (
-          <div key={p.reference} className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-white text-sm font-semibold">{p.name}</p>
-              <p className="text-gray-500 text-xs break-all">Emailed to {p.email}</p>
+
+      <div className="mt-7 space-y-2.5">
+        {result.passes.map((p, i) => (
+          <div key={p.reference || i} className="relative rounded-xl border border-[#00FF41]/20 bg-[#0a0a0a] flex items-stretch overflow-hidden">
+            <div className="w-1.5 bg-[#00FF41]/70 shrink-0" />
+            <div className="flex-1 min-w-0 px-4 py-3.5">
+              <p className="flex items-center gap-2 text-white text-sm font-semibold">
+                <Ticket className="w-4 h-4 text-[#00FF41] shrink-0" />
+                <span className="truncate">{p.name}</span>
+              </p>
+              <p className="text-gray-500 text-xs truncate mt-0.5">Emailed to {p.email}</p>
             </div>
             {p.reference && (
               <Link
                 href={`/tickets/${p.reference}`}
-                className="text-[10px] font-bold uppercase tracking-widest px-3 py-2 rounded-full border border-[#00FF41]/40 text-[#00FF41] hover:bg-[#00FF41] hover:text-black transition-all"
+                className="self-center mr-3 shrink-0 text-[10px] font-bold uppercase tracking-widest px-3 py-2 rounded-full border border-[#00FF41]/40 text-[#00FF41] hover:bg-[#00FF41] hover:text-black transition-colors"
               >
                 View pass
               </Link>
@@ -144,10 +276,11 @@ function Confirm({ reference }: { reference: string }) {
           </div>
         ))}
       </div>
+
       <p className="mt-6 text-gray-500 text-xs text-center leading-relaxed">
-        {many ? "Each person has their own QR code. " : ""}Names are checked against ID at the gate. Staff passes have no entry time.
+        {many ? "Each person has their own QR code. " : ""}Names are checked against ID at the gate.
         <br />
-        Don&apos;t see an email? Check Promotions or Spam.
+        Don&apos;t see the email? Check Promotions or Spam.
       </p>
     </Shell>
   );
@@ -183,16 +316,18 @@ function Buy({ token }: { token: string }) {
 
   if (loadError) {
     return loadError.invalid ? (
-      <Message icon="🔒" title="Link not valid" text={loadError.text} color="#FF3333" />
+      <Notice icon={<Lock className="w-6 h-6" />} title="This link isn't valid" text={loadError.text} color="#FF3333" />
     ) : (
-      <Message icon="⚠️" title="Something went wrong" text={loadError.text} color="#FF3333" />
+      <Notice icon={<AlertTriangle className="w-6 h-6" />} title="Something went wrong" text={loadError.text} color="#FF9F1C" />
     );
   }
   if (!view) return <Spinner label="Loading…" />;
 
   const vendorPays = view.payer === "vendor";
-  const count = vendorPays ? rows.length : 1;
+  const list = vendorPays ? rows : rows.slice(0, 1);
+  const count = list.length;
   const total = view.priceNaira * count;
+  const tooMany = count > view.left;
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const pay = async (e: React.FormEvent) => {
@@ -205,7 +340,7 @@ function Buy({ token }: { token: string }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          staff: vendorPays ? rows : rows.slice(0, 1),
+          staff: list,
           ...(vendorPays ? { payerName, payerEmail } : {}),
           termsAccepted: true,
         }),
@@ -224,116 +359,139 @@ function Buy({ token }: { token: string }) {
     }
   };
 
-  const header = (
-    <div className="text-center space-y-3">
-      {view.logoUrl && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={view.logoUrl} alt="" className="w-20 h-20 mx-auto rounded-full object-cover border border-white/10" />
-      )}
-      <p className="text-[10px] tracking-[0.35em] uppercase text-[#FFFF00]">Vendor staff passes</p>
-      <h1 className="text-3xl font-bold uppercase tracking-wide text-white">{view.brandName}</h1>
-      <p className="text-gray-400 text-sm">
-        {view.eventTitle}
-        {view.eventDateMs ? ` · ${eventDate(view.eventDateMs)}` : ""}
-        {view.venue ? ` · ${view.venue}` : ""}
-      </p>
-    </div>
-  );
-
   if (view.state !== "open") {
-    const text = {
-      paused: "This link isn't available right now. Please contact Dine At Night.",
-      closed: "Staff passes for this event are closed.",
-      sold_out: `All of ${view.brandName}'s staff passes have been bought.`,
+    const s = {
+      paused: { title: "Not available right now", text: "This link has been paused. Please contact Dine At Night.", color: "#9CA3AF", icon: <PauseCircle className="w-5 h-5" /> },
+      closed: { title: "Closed", text: "Staff passes for this event are closed.", color: "#FF9F1C", icon: <Lock className="w-5 h-5" /> },
+      sold_out: { title: "All passes bought", text: `All of ${view.brandName}'s staff passes for this event have been bought.`, color: "#FF9F1C", icon: <Ticket className="w-5 h-5" /> },
     }[view.state];
     return (
       <Shell>
-        {header}
-        <div className="mt-10 rounded-2xl border border-[#FF9F1C]/30 bg-[#0a0a0a] p-6 text-center">
-          <p className="text-[#FF9F1C] text-sm font-bold uppercase tracking-widest">
-            {view.state === "sold_out" ? "Sold out" : view.state === "closed" ? "Closed" : "Not available"}
-          </p>
-          <p className="text-gray-400 text-sm mt-2">{text}</p>
+        <PassHeader view={view} />
+        <div className="mt-4 rounded-2xl border bg-[#0a0a0a] p-5 flex items-start gap-3.5" style={{ borderColor: `${s.color}40` }}>
+          <span className="w-10 h-10 rounded-full flex items-center justify-center shrink-0" style={{ background: `${s.color}14`, color: s.color }}>
+            {s.icon}
+          </span>
+          <div>
+            <p className="text-sm font-bold" style={{ color: s.color }}>{s.title}</p>
+            <p className="text-gray-400 text-sm mt-1 leading-relaxed">{s.text}</p>
+            <p className="text-gray-600 text-xs mt-3">
+              Questions? Email{" "}
+              <a href="mailto:contact@dineatnight.com" className="text-gray-400 underline">contact@dineatnight.com</a>
+            </p>
+          </div>
         </div>
       </Shell>
     );
   }
 
   return (
-    <Shell>
-      {header}
+    <Shell bottomSpace>
+      <PassHeader view={view} />
+      <Rules vendorPays={vendorPays} />
 
-      <div className="mt-8 grid grid-cols-2 gap-3">
-        <div className="rounded-xl border border-[#FFFF00]/20 bg-[#0a0a0a] p-4">
-          <p className="text-[10px] text-gray-500 uppercase tracking-widest">Price per pass</p>
-          <p className="text-xl font-bold text-[#FFFF00] mt-1">{naira(view.priceNaira)}</p>
-        </div>
-        <div className="rounded-xl border border-[#00FF41]/20 bg-[#0a0a0a] p-4">
-          <p className="text-[10px] text-gray-500 uppercase tracking-widest">Passes left</p>
-          <p className="text-xl font-bold text-[#00FF41] mt-1">{view.left}</p>
-        </div>
-      </div>
-
-      <ul className="mt-4 space-y-1 text-xs text-gray-500 leading-relaxed">
-        <li>• One pass per person, with their name on it. Security checks ID at the gate, so use real names.</li>
-        <li>• Staff passes have no entry time.</li>
-        <li>• {vendorPays ? "You pay once for everyone listed; each person gets their own pass by email." : "Fill in your own details and pay for your pass."}</li>
-      </ul>
-
-      <form onSubmit={pay} className="mt-6 rounded-2xl border border-white/10 bg-[#0a0a0a] p-5 space-y-5">
-        <div className="space-y-4">
-          <p className="text-xs font-bold text-white uppercase tracking-widest">{vendorPays ? "Staff members" : "Your details"}</p>
-          {(vendorPays ? rows : rows.slice(0, 1)).map((r, i) => (
-            <div key={i} className={vendorPays ? "rounded-xl border border-white/8 p-3 space-y-3" : "space-y-3"}>
-              {vendorPays && (
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-gray-500 uppercase tracking-widest">Staff member {i + 1}</span>
-                  {rows.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
-                      className="text-gray-600 hover:text-[#FF3333] p-1"
-                      aria-label={`Remove staff member ${i + 1}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              )}
-              <div>
-                <label className={labelCls} htmlFor={`name-${i}`}>Full name (as on their ID)</label>
-                <input
-                  id={`name-${i}`}
-                  className={inputCls}
-                  value={r.name}
-                  onChange={(e) => setRow(i, { name: e.target.value })}
-                  autoComplete={vendorPays ? "off" : "name"}
-                  required
-                  minLength={2}
-                  maxLength={100}
-                />
-              </div>
-              <div>
-                <label className={labelCls} htmlFor={`email-${i}`}>Email (the pass is sent here)</label>
-                <input
-                  id={`email-${i}`}
-                  type="email"
-                  inputMode="email"
-                  className={inputCls}
-                  value={r.email}
-                  onChange={(e) => setRow(i, { email: e.target.value })}
-                  autoComplete={vendorPays ? "off" : "email"}
-                  required
-                  maxLength={200}
-                />
-              </div>
+      <form onSubmit={pay} className="mt-6 space-y-6" noValidate={false}>
+        {vendorPays && (
+          <section className="space-y-3">
+            <div>
+              <h2 className={sectionTitle}>Your details</h2>
+              <p className="text-xs text-gray-500 mt-1">For the Paystack receipt. You don&apos;t need a pass yourself unless you add yourself below.</p>
             </div>
-          ))}
-          {vendorPays && rows.length < view.maxPerOrder && (
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <input
+                aria-label="Your name"
+                placeholder="Your name"
+                className={inputCls}
+                value={payerName}
+                onChange={(e) => setPayerName(e.target.value)}
+                autoComplete="name"
+                required
+                minLength={2}
+                maxLength={100}
+              />
+              <input
+                aria-label="Your email"
+                placeholder="Your email"
+                type="email"
+                inputMode="email"
+                className={inputCls}
+                value={payerEmail}
+                onChange={(e) => setPayerEmail(e.target.value)}
+                autoComplete="email"
+                required
+                maxLength={200}
+              />
+            </div>
+          </section>
+        )}
+
+        <section className="space-y-3">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h2 className={sectionTitle}>{vendorPays ? "Staff" : "Your pass"}</h2>
+              <p className="text-xs text-gray-500 mt-1">
+                {vendorPays ? "Full name as on their ID, and the email their pass goes to." : "Your full name as on your ID, and the email your pass goes to."}
+              </p>
+            </div>
+            {vendorPays && (
+              <span className={`text-[11px] shrink-0 ${tooMany ? "text-[#FF9F1C]" : "text-gray-500"}`}>
+                {count} of {view.left} left
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            {list.map((r, i) => (
+              <div key={i} className="rounded-xl border border-white/8 bg-white/[0.02] p-2.5 flex items-start gap-2.5">
+                {vendorPays && (
+                  <span className="w-7 h-7 mt-2 rounded-full bg-white/5 text-gray-400 text-xs font-bold flex items-center justify-center shrink-0">
+                    {i + 1}
+                  </span>
+                )}
+                <div className="flex-1 min-w-0 grid sm:grid-cols-2 gap-2">
+                  <input
+                    aria-label={vendorPays ? `Staff member ${i + 1} full name` : "Your full name"}
+                    placeholder="Full name (as on ID)"
+                    className={inputCls}
+                    value={r.name}
+                    onChange={(e) => setRow(i, { name: e.target.value })}
+                    autoComplete={vendorPays ? "off" : "name"}
+                    required
+                    minLength={2}
+                    maxLength={100}
+                  />
+                  <input
+                    aria-label={vendorPays ? `Staff member ${i + 1} email` : "Your email"}
+                    placeholder="Email"
+                    type="email"
+                    inputMode="email"
+                    className={inputCls}
+                    value={r.email}
+                    onChange={(e) => setRow(i, { email: e.target.value })}
+                    autoComplete={vendorPays ? "off" : "email"}
+                    required
+                    maxLength={200}
+                  />
+                </div>
+                {vendorPays && rows.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
+                    className="w-8 h-8 mt-1.5 rounded-lg flex items-center justify-center text-gray-600 hover:text-[#FF3333] hover:bg-[#FF3333]/10 transition-colors shrink-0"
+                    aria-label={`Remove staff member ${i + 1}`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {vendorPays && rows.length < Math.min(view.maxPerOrder, view.left) && (
             <button
               type="button"
               onClick={() => setRows((rs) => [...rs, { name: "", email: "" }])}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-dashed border-white/15 text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/40 text-xs font-bold uppercase tracking-widest transition-all"
+              className="w-full flex items-center justify-center gap-2 h-11 rounded-xl border border-dashed border-white/15 text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/40 text-xs font-bold uppercase tracking-widest transition-colors"
             >
               <Plus className="w-4 h-4" /> Add staff member
             </button>
@@ -341,24 +499,15 @@ function Buy({ token }: { token: string }) {
           {vendorPays && rows.length >= view.maxPerOrder && view.left > view.maxPerOrder && (
             <p className="text-xs text-gray-500">You can pay for up to {view.maxPerOrder} at a time. Come back to this link for more.</p>
           )}
-        </div>
-
-        {vendorPays && (
-          <div className="space-y-3 border-t border-white/5 pt-5">
-            <p className="text-xs font-bold text-white uppercase tracking-widest">Who&apos;s paying</p>
-            <div>
-              <label className={labelCls} htmlFor="payer-name">Your name</label>
-              <input id="payer-name" className={inputCls} value={payerName} onChange={(e) => setPayerName(e.target.value)} autoComplete="name" required minLength={2} maxLength={100} />
-            </div>
-            <div>
-              <label className={labelCls} htmlFor="payer-email">Your email (for the receipt)</label>
-              <input id="payer-email" type="email" inputMode="email" className={inputCls} value={payerEmail} onChange={(e) => setPayerEmail(e.target.value)} autoComplete="email" required maxLength={200} />
-            </div>
-          </div>
-        )}
+          {tooMany && (
+            <p className="text-xs text-[#FF9F1C]">
+              Only {view.left} pass{view.left === 1 ? "" : "es"} left. Remove {count - view.left}.
+            </p>
+          )}
+        </section>
 
         <label className="flex items-start gap-3 text-xs text-gray-400 leading-relaxed cursor-pointer">
-          <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} className="mt-0.5 accent-[#FFFF00]" />
+          <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} className="mt-0.5 w-4 h-4 accent-[#FFFF00] shrink-0" />
           <span>
             I agree to the{" "}
             <Link href={TICKET_TERMS_URL} target="_blank" className="text-[#FFFF00] underline">
@@ -368,24 +517,30 @@ function Buy({ token }: { token: string }) {
           </span>
         </label>
 
-        {error && <p className="text-sm text-[#FF3333]" role="alert">{error}</p>}
+        {error && (
+          <p className="text-sm text-[#FF3333]" role="alert">
+            {error}
+          </p>
+        )}
 
-        <div className="flex items-center justify-between gap-4 border-t border-white/5 pt-5">
-          <div>
-            <p className="text-[10px] text-gray-500 uppercase tracking-widest">Total</p>
-            <p className="text-lg font-bold text-white">
-              {naira(total)} <span className="text-xs text-gray-500 font-normal">({count} pass{count === 1 ? "" : "es"})</span>
-            </p>
+        {/* Total and Pay: pinned to the bottom of the screen on phones */}
+        <div className="fixed sm:static inset-x-0 bottom-0 z-40 border-t sm:border border-white/10 bg-[#0a0a0a]/95 sm:bg-[#0a0a0a] backdrop-blur sm:rounded-2xl px-4 py-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="max-w-xl mx-auto flex items-center gap-4">
+            <div className="min-w-0">
+              <p className="text-[10px] text-gray-500 uppercase tracking-widest">Total</p>
+              <p className="text-lg font-bold text-white leading-tight">
+                {naira(total)} <span className="text-xs text-gray-500 font-normal">· {count} pass{count === 1 ? "" : "es"}</span>
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={paying || tooMany}
+              className="ml-auto h-12 px-6 rounded-full bg-[#FFFF00] text-black text-xs font-black uppercase tracking-widest disabled:opacity-40 transition-shadow hover:shadow-[0_0_20px_rgba(255,255,0,0.45)] whitespace-nowrap"
+            >
+              {paying ? "Opening Paystack…" : `Pay ${naira(total)}`}
+            </button>
           </div>
-          <button
-            type="submit"
-            disabled={paying || count > view.left}
-            className="px-6 py-3 rounded-full bg-[#FFFF00] text-black text-xs font-black uppercase tracking-widest disabled:opacity-40 transition-all hover:shadow-[0_0_20px_rgba(255,255,0,0.5)]"
-          >
-            {paying ? "Opening Paystack…" : "Pay"}
-          </button>
         </div>
-        {count > view.left && <p className="text-xs text-[#FF9F1C]">Only {view.left} pass{view.left === 1 ? "" : "es"} left. Remove {count - view.left}.</p>}
       </form>
     </Shell>
   );
