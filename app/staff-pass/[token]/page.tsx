@@ -381,7 +381,7 @@ function Buy({ token }: { token: string }) {
                 <a href={moreStaffPassesMailto(view.brandName, view.eventTitle)} className="text-[#FFFF00] underline">
                   {STAFF_PASS_HELP_EMAIL}
                 </a>{" "}
-                with how many more you need and we&apos;ll add them to this link.
+                to request more. Tell us how many and who they&apos;re for, and we&apos;ll review it and get back to you.
               </p>
             ) : (
               <p className="text-gray-600 text-xs mt-3">
@@ -511,7 +511,7 @@ function Buy({ token }: { token: string }) {
           )}
           {vendorPays && !tooMany && rows.length >= view.left && (
             <p className="text-xs text-gray-500">
-              That&apos;s every pass left. Need more? Email{" "}
+              That&apos;s every pass left. To request more, email{" "}
               <a href={moreStaffPassesMailto(view.brandName, view.eventTitle)} className="text-[#FFFF00] underline">
                 {STAFF_PASS_HELP_EMAIL}
               </a>

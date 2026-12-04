@@ -8,7 +8,7 @@ import type { DanEvent, DanTicket, DanMerchOrder } from "@/lib/firestore";
 import { getAllTickets, subscribeMerchOrders } from "@/lib/firestore";
 import Link from "next/link";
 import {
-  Calendar, Ticket, TrendingUp, Users, AlertCircle, ShoppingBag,
+  Calendar, Ticket, Users, AlertCircle,
   Download, X, IdCardLanyard, type LucideIcon,
 } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -48,28 +48,66 @@ const BASIC_FIELDS: Record<string, string[]> = {
   Vendors:        ["Brand Name", "Contact Name", "Email", "Phone", "Instagram", "Status", "Categories", "Event Applied", "Description"],
 };
 
-/* ── StatCard ─────────────────────────────────────────────────── */
-function StatCard({ label, value, icon: Icon, color, glow, hint }: {
-  label: string; value: string | number; icon: LucideIcon; color: string; glow: string;
-  /** A short line under the value */
-  hint?: string;
+/* ── Tile ─────────────────────────────────────────────────────── */
+function Tile({ label, value, sub, icon: Icon, color }: {
+  label: string; value: string | number; sub?: string; icon: LucideIcon; color: string;
 }) {
   return (
-    <motion.div
-      className="rounded-xl border p-5 flex items-start gap-4"
-      style={{ borderColor: `${color}20`, background: "#0a0a0a", boxShadow: `0 0 20px ${glow}08` }}
-      whileHover={{ borderColor: `${color}50`, boxShadow: `0 0 25px ${glow}20` }}
-      transition={{ duration: 0.2 }}
-    >
-      <div className="w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${color}12`, border: `1px solid ${color}25` }}>
-        <Icon className="w-5 h-5" color={color} />
+    <div className="rounded-xl border border-white/8 bg-[#0a0a0a] p-4 flex flex-col gap-3 min-h-[118px]">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-gray-500 text-[10px] uppercase tracking-widest">{label}</p>
+        <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: `${color}14`, color }}>
+          <Icon className="w-3.5 h-3.5" />
+        </span>
       </div>
-      <div>
-        <p className="text-gray-600 text-xs uppercase tracking-widest">{label}</p>
-        <p className="text-2xl font-bold mt-0.5" style={{ color, textShadow: `0 0 15px ${glow}` }}>{value}</p>
-        {hint && <p className="text-gray-600 text-[11px] mt-0.5">{hint}</p>}
+      <div className="mt-auto">
+        <p className="text-2xl font-bold text-white tabular-nums leading-none">{value}</p>
+        <p className="text-gray-600 text-[11px] mt-1.5 truncate">{sub ?? " "}</p>
       </div>
-    </motion.div>
+    </div>
+  );
+}
+
+/* ── Revenue ──────────────────────────────────────────────────── */
+const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
+
+function RevenuePanel({ loading, parts }: {
+  loading: boolean;
+  parts: { label: string; value: number; sub: string; color: string }[];
+}) {
+  const total = parts.reduce((s, p) => s + p.value, 0);
+  return (
+    <div className="rounded-2xl border border-[#FFFF00]/15 bg-[#0a0a0a] p-5 sm:p-6">
+      <div className="flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <p className="text-gray-500 text-[10px] uppercase tracking-widest">Total revenue</p>
+          <p className="text-3xl sm:text-4xl font-bold text-[#FFFF00] mt-1 tabular-nums" style={{ textShadow: "0 0 20px rgba(255,255,0,0.35)" }}>
+            {loading ? "—" : naira(total)}
+          </p>
+        </div>
+        <p className="text-gray-600 text-xs">Paid tickets, staff passes and shop orders</p>
+      </div>
+
+      {/* Share of each */}
+      <div className="mt-5 h-2 rounded-full bg-white/6 overflow-hidden flex">
+        {!loading && total > 0 && parts.map((p) => (
+          <div key={p.label} className="h-full" style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />
+        ))}
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
+        {parts.map((p) => (
+          <div key={p.label} className="flex items-start gap-2.5">
+            <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: p.color }} />
+            <div className="min-w-0">
+              <p className="text-gray-400 text-xs">{p.label}</p>
+              <p className="text-white text-lg font-bold tabular-nums leading-tight">{loading ? "—" : naira(p.value)}</p>
+              <p className="text-gray-600 text-[11px] truncate">{loading ? " " : p.sub}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -355,16 +393,28 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* Stats grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Active Events"  value={loading ? "—" : activeEvents}                                  icon={Calendar}    color="#FFFF00" glow="rgba(255,255,0,0.5)" />
-        <StatCard label="Tickets Sold"   value={loading ? "—" : paidTickets}                                  icon={Ticket}      color="#FF3333" glow="rgba(255,51,51,0.5)" />
-        <StatCard label="Confirmed"      value={loading ? "—" : confirmedTickets}                             icon={Users}       color="#00FF41" glow="rgba(0,255,65,0.5)" />
-        <StatCard label="Ticket Revenue" value={loading ? "—" : `₦${totalRevenue.toLocaleString()}`}         icon={TrendingUp}  color="#FFFF00" glow="rgba(255,255,0,0.5)" hint={!loading && staffRevenue > 0 ? `incl. ₦${staffRevenue.toLocaleString()} from staff passes` : undefined} />
-        <StatCard label="Staff Passes"   value={loading ? "—" : staffPasses}                                  icon={IdCardLanyard} color="#00FF41" glow="rgba(0,255,65,0.5)" hint={loading ? undefined : `${staffCheckedIn} checked in · not in Tickets Sold`} />
-        <StatCard label="Staff Pass Revenue" value={loading ? "—" : `₦${staffRevenue.toLocaleString()}`}     icon={TrendingUp}  color="#00FF41" glow="rgba(0,255,65,0.5)" hint="Vendor staff passes" />
-        <StatCard label="Merch Orders"   value={loading ? "—" : paidOrders.length}                           icon={ShoppingBag} color="#00FF41" glow="rgba(0,255,65,0.5)" />
-        <StatCard label="Merch Revenue"  value={loading ? "—" : `₦${merchRevenue.toLocaleString()}`}         icon={TrendingUp}  color="#FF3333" glow="rgba(255,51,51,0.5)" />
+      {/* Revenue */}
+      <RevenuePanel
+        loading={loading}
+        parts={[
+          { label: "Tickets", value: totalRevenue - staffRevenue, sub: `${paidTickets.toLocaleString()} sold`, color: "#FFFF00" },
+          { label: "Vendor staff passes", value: staffRevenue, sub: `${staffPasses.toLocaleString()} pass${staffPasses === 1 ? "" : "es"}`, color: "#22D3EE" },
+          { label: "Shop", value: merchRevenue, sub: `${paidOrders.length.toLocaleString()} order${paidOrders.length === 1 ? "" : "s"}`, color: "#FF3333" },
+        ]}
+      />
+
+      {/* Key numbers */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Tile label="Active events" value={loading ? "—" : activeEvents} sub={loading ? undefined : `of ${events.length} event${events.length === 1 ? "" : "s"}`} icon={Calendar} color="#FFFF00" />
+        <Tile label="Tickets sold" value={loading ? "—" : paidTickets.toLocaleString()} sub="Public tickets" icon={Ticket} color="#FF3333" />
+        <Tile
+          label="Checked in"
+          value={loading ? "—" : confirmedTickets.toLocaleString()}
+          sub={loading ? undefined : `${paidTickets + staffPasses > 0 ? Math.round((confirmedTickets / (paidTickets + staffPasses)) * 100) : 0}% of ${(paidTickets + staffPasses).toLocaleString()} admissions`}
+          icon={Users}
+          color="#00FF41"
+        />
+        <Tile label="Staff passes" value={loading ? "—" : staffPasses.toLocaleString()} sub={loading ? undefined : `${staffCheckedIn} checked in`} icon={IdCardLanyard} color="#22D3EE" />
       </div>
 
       {/* Events summary */}

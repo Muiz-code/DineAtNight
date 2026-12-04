@@ -1029,96 +1029,99 @@ export default function AdminVendorsPage() {
         </div>
       )}
 
-      {/* ── Approved tab: site visibility + bulk publish ── */}
+      {/* ── Approved tab: filters, staff passes, and actions for the ticked vendors ── */}
       {activeTab === "approved" && byTab.approved.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3 rounded-xl border border-[#00FF41]/15 bg-[#00FF41]/[0.03]">
-          <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={allInViewSelected}
-              disabled={currentList.length === 0}
-              onChange={() =>
-                setSelectedIds(
-                  allInViewSelected ? [] : currentList.map((v) => v.id!),
-                )
-              }
-              className="w-4 h-4 accent-[#00FF41] cursor-pointer"
-            />
-            Select all
-            <span className="text-gray-600">
-              ({selectedInView.length}/{currentList.length})
-            </span>
-          </label>
-          <div className="flex gap-1">
-            {(
-              [
+        <div className="rounded-xl border border-[#00FF41]/15 bg-[#00FF41]/[0.03] overflow-hidden">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+            <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={allInViewSelected}
+                disabled={currentList.length === 0}
+                onChange={() => setSelectedIds(allInViewSelected ? [] : currentList.map((v) => v.id!))}
+                className="w-4 h-4 accent-[#00FF41] cursor-pointer"
+              />
+              Select all
+              <span className="text-gray-600 tabular-nums">
+                {selectedInView.length}/{currentList.length}
+              </span>
+            </label>
+            <Segmented
+              label="Show on site"
+              value={visibilityFilter}
+              onChange={(key) => {
+                setVisibilityFilter(key);
+                setSelectedIds([]);
+              }}
+              options={[
                 ["all", "All"],
                 ["live", "Live"],
                 ["hidden", "Hidden"],
-              ] as [VisibilityFilter, string][]
-            ).map(([key, label]) => (
-              <FilterChip
-                key={key}
-                active={visibilityFilter === key}
-                onClick={() => {
-                  setVisibilityFilter(key);
-                  setSelectedIds([]);
-                }}
-                label={label}
-              />
-            ))}
-          </div>
-          <div className="flex gap-1">
-            {(
-              [
-                ["all", "All packages"],
-                ["standard", PACKAGE_LABELS.standard],
+              ]}
+            />
+            <Segmented
+              label="Package"
+              value={packageFilter}
+              onChange={(key) => {
+                setPackageFilter(key);
+                setSelectedIds([]);
+              }}
+              options={[
+                ["all", "Any package"],
+                ["standard", "Standard"],
                 ["mini_market", PACKAGE_LABELS.mini_market],
-              ] as ["all" | VendorPackage, string][]
-            ).map(([key, label]) => (
-              <FilterChip
-                key={key}
-                active={packageFilter === key}
-                onClick={() => {
-                  setPackageFilter(key);
-                  setSelectedIds([]);
-                }}
-                label={label}
-              />
-            ))}
-          </div>
-          <div className="flex gap-2 sm:ml-auto flex-wrap">
+              ]}
+            />
             <button
               onClick={() => setBulkStaffPassOpen(true)}
-              title="Give the selected vendors (or every approved vendor) their own staff-pass link for an event, and email it"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10"
+              title="Give the ticked vendors (or every approved vendor) their own staff-pass link for an event, and email it"
+              className="ml-auto flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10 transition-colors"
             >
-              <IdCardLanyard className="w-3.5 h-3.5" /> Staff passes
-            </button>
-            <button
-              onClick={() => setEmailModal({ mode: "email", vendors: selectedInView })}
-              disabled={selectedInView.length === 0}
-              title="Set the package and send an approval email to the selected vendors"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-white/10 text-gray-300 hover:text-white disabled:opacity-30"
-            >
-              <Mail className="w-3.5 h-3.5" /> Email
-            </button>
-            <button
-              onClick={() => handlePublish(selectedInView, true)}
-              disabled={publishing || selectedInView.length === 0}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all disabled:opacity-30"
-              style={{ borderColor: "rgba(0,255,65,0.4)", color: "#00FF41" }}
-            >
-              <Eye className="w-3.5 h-3.5" /> Publish to site
-            </button>
-            <button
-              onClick={() => handlePublish(selectedInView, false)}
-              disabled={publishing || selectedInView.length === 0}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-white/10 text-gray-400 hover:text-white disabled:opacity-30"
-            >
-              <EyeOff className="w-3.5 h-3.5" /> Hide
+              <IdCardLanyard className="w-3.5 h-3.5" />
+              Staff passes
+              {selectedInView.length > 0 && (
+                <span className="ml-0.5 px-1.5 rounded-full bg-[#FFFF00]/15 text-[10px] tabular-nums">{selectedInView.length}</span>
+              )}
             </button>
           </div>
+
+          {/* Actions for the ticked vendors */}
+          {selectedInView.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-t border-white/6 bg-black/30">
+              <span className="text-xs text-white font-bold whitespace-nowrap">
+                {selectedInView.length} selected
+              </span>
+              <button
+                onClick={() => setSelectedIds([])}
+                className="text-[11px] text-gray-500 hover:text-white underline-offset-2 hover:underline"
+              >
+                Clear
+              </button>
+              <div className="flex flex-wrap gap-2 ml-auto">
+                <button
+                  onClick={() => setEmailModal({ mode: "email", vendors: selectedInView })}
+                  title="Set the package and send an approval email to the selected vendors"
+                  className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border border-white/10 text-gray-300 hover:text-white hover:border-white/25 transition-colors"
+                >
+                  <Mail className="w-3.5 h-3.5" /> Email
+                </button>
+                <button
+                  onClick={() => handlePublish(selectedInView, true)}
+                  disabled={publishing}
+                  className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border border-[#00FF41]/40 text-[#00FF41] hover:bg-[#00FF41]/10 transition-colors disabled:opacity-40"
+                >
+                  <Eye className="w-3.5 h-3.5" /> Publish
+                </button>
+                <button
+                  onClick={() => handlePublish(selectedInView, false)}
+                  disabled={publishing}
+                  className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border border-white/10 text-gray-400 hover:text-white hover:border-white/25 transition-colors disabled:opacity-40"
+                >
+                  <EyeOff className="w-3.5 h-3.5" /> Hide
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2429,6 +2432,40 @@ export default function AdminVendorsPage() {
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/** A small one-line switch between a few options (e.g. All · Live · Hidden). */
+function Segmented<K extends string>({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: K;
+  onChange: (key: K) => void;
+  options: [K, string][];
+}) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex p-0.5 rounded-lg border border-white/10 bg-black/40">
+      {options.map(([key, text]) => {
+        const on = value === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onChange(key)}
+            aria-pressed={on}
+            className={`h-7 px-2.5 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors ${
+              on ? "bg-[#FFFF00]/12 text-[#FFFF00]" : "text-gray-500 hover:text-white"
+            }`}
+          >
+            {text}
+          </button>
+        );
+      })}
     </div>
   );
 }

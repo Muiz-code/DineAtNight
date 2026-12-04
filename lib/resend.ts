@@ -852,7 +852,7 @@ export function renderStaffPassLinkEmail(
     <!-- Need more -->
     <div style="margin-top:28px;padding:14px 18px;background:#0d0d0d;border:1px solid #ffffff12;border-radius:10px;">
       <p style="margin:0 0 4px;color:#ddd;font-size:13px;font-weight:700;">Need more passes?</p>
-      <p style="margin:0;color:#808080;font-size:12px;line-height:1.6;">If they sell out or more of your staff are coming, email <a href="${moreMailto}" style="color:${accent};text-decoration:underline;">${STAFF_PASS_HELP_EMAIL}</a> with how many more you need and we'll add them to this link.</p>
+      <p style="margin:0;color:#808080;font-size:12px;line-height:1.6;">If they sell out or more of your staff are coming, email <a href="${moreMailto}" style="color:${accent};text-decoration:underline;">${STAFF_PASS_HELP_EMAIL}</a> to request more. Tell us how many and who they are for. We'll review the request and let you know.</p>
     </div>
 
     ${renderTextHtml(fields.outro, vars, { paragraph: "margin:20px 0 0;color:#808080;font-size:12px;line-height:1.7;", accent })}
@@ -875,7 +875,7 @@ export function renderStaffPassLinkEmail(
         .join("\n"),
       steps.map((s, i) => `${i + 1}. ${s.replace(/<[^>]+>/g, "")}`).join("\n"),
       `Get staff passes: ${data.link}`,
-      `Need more passes? If they sell out or more of your staff are coming, email ${STAFF_PASS_HELP_EMAIL} with how many more you need.`,
+      `Need more passes? If they sell out or more of your staff are coming, email ${STAFF_PASS_HELP_EMAIL} to request more. Tell us how many and who they are for. We'll review the request and let you know.`,
       plain(fields, "outro", vars),
     ),
   };
