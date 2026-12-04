@@ -1,5 +1,6 @@
 "use client";
 
+import { cleanText } from "@/lib/text";
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import SectionFadeIn from "../_components/SectionFadeIn";
@@ -198,13 +199,13 @@ function VendorDetailModal({
         {/* Body */}
         <div className="px-6 py-5 space-y-5">
           {/* Description */}
-          {vendor.description && (
+          {cleanText(vendor.description) && (
             <div>
               <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-1.5">
                 About
               </p>
               <p className="text-gray-300 text-sm leading-relaxed">
-                {vendor.description}
+                {cleanText(vendor.description)}
               </p>
             </div>
           )}
@@ -753,7 +754,7 @@ export default function VendorsClient({
                         </div>
                         {/* 2 lines + "…"; the full text is in the detail popup */}
                         <p className="text-gray-400 text-sm leading-relaxed line-clamp-2">
-                          {vendor.description}
+                          {cleanText(vendor.description)}
                         </p>
                       </div>
                     </motion.div>

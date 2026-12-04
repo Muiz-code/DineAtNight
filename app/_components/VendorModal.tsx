@@ -1,5 +1,6 @@
 "use client";
 
+import { cleanText } from "@/lib/text";
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import LordIcon from "@/app/_components/LordIcon";
@@ -341,7 +342,7 @@ export default function VendorModal({ isOpen, onClose }: VendorModalProps) {
         instagram: form.instagram,
         categories: form.categories,
         events: form.eventTitle ? [form.eventTitle] : [],
-        description: form.description,
+        description: cleanText(form.description),
         // The "Brand Logo" upload is both the main picture and the small logo (vendor strip)
         ...(form.logoUrl || form.imageUrl ? { logoUrl: form.logoUrl || form.imageUrl } : {}),
         imageUrl: form.imageUrl,
@@ -363,7 +364,7 @@ export default function VendorModal({ isOpen, onClose }: VendorModalProps) {
             phone: form.phone || undefined,
             instagram: form.instagram || undefined,
             categories: form.categories,
-            description: form.description || undefined,
+            description: cleanText(form.description) || undefined,
           }),
         }).catch((err) =>
           console.error("[vendor-applied] email notify failed:", err),

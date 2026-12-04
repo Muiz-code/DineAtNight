@@ -12,6 +12,7 @@ import VendorExportModal from "@/app/admin/_components/VendorExportModal";
 import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
 import StaffPassModal from "@/app/admin/_components/StaffPassModal";
 import ActionMenu, { type ActionMenuItem } from "@/app/admin/_components/ActionMenu";
+import { cleanText, instagramUrl } from "@/lib/text";
 import { eventFixGroups, eventVendorSummary, isReturningVendor, returningVendorIds } from "@/lib/vendorEvents";
 import { NO_EVENT, eventKey, vendorEventGroups, vendorEventKeys } from "@/lib/vendorExport";
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
@@ -54,6 +55,7 @@ import {
   Eye,
   EyeOff,
   Download,
+  Copy,
 } from "lucide-react";
 
 const inputCls =
@@ -1352,7 +1354,7 @@ export default function AdminVendorsPage() {
               </div>
 
               {/* Body */}
-              <div className="flex-1 px-6 py-5 space-y-5">
+              <div className="flex-1 px-6 py-5 space-y-6">
                 {/* Re-applicant notice + View Previous button */}
                 {(detailVendor.reapplyCount ?? 0) > 0 && (
                   <div className="rounded-lg border border-[#FFFF00]/20 bg-[#FFFF00]/5 px-4 py-3 space-y-3">
@@ -1472,164 +1474,143 @@ export default function AdminVendorsPage() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-3">
-                  <DetailRow
+                {/* Contact */}
+                <div className="rounded-xl border border-white/8 divide-y divide-white/6 overflow-hidden">
+                  <ContactRow
                     icon={<Mail className="w-3.5 h-3.5" />}
                     label="Email"
                     value={detailVendor.email}
+                    href={detailVendor.email ? `mailto:${detailVendor.email}` : undefined}
                   />
-                  <DetailRow
+                  <ContactRow
                     icon={<Phone className="w-3.5 h-3.5" />}
                     label="Phone"
                     value={detailVendor.phone}
+                    href={detailVendor.phone ? `tel:${detailVendor.phone.replace(/[^\d+]/g, "")}` : undefined}
                   />
                   {detailVendor.instagram && (
-                    <DetailRow
+                    <ContactRow
                       icon={<Instagram className="w-3.5 h-3.5" />}
                       label="Instagram"
-                      value={detailVendor.instagram}
+                      value={detailVendor.instagram.startsWith("@") || /^https?:/i.test(detailVendor.instagram) ? detailVendor.instagram : `@${detailVendor.instagram}`}
+                      href={instagramUrl(detailVendor.instagram) ?? undefined}
+                      external
                     />
-                  )}
-                  {/* Categories chips */}
-                  <div className="flex items-start gap-3">
-                    <span className="text-gray-600 mt-0.5 flex-shrink-0">
-                      <Tag className="w-3.5 h-3.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-1.5">
-                        Categories
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {(detailVendor.categories?.length
-                          ? detailVendor.categories
-                          : detailVendor.category
-                            ? [detailVendor.category]
-                            : ["—"]
-                        ).map((cat) => (
-                          <span
-                            key={cat}
-                            className="text-[10px] px-2 py-0.5 rounded border border-[#FFFF00]/25 text-[#FFFF00] uppercase tracking-wide font-bold"
-                          >
-                            {cat}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  {/* Events */}
-                  {(detailVendor.events?.length ?? 0) > 0 && (
-                    <div className="flex items-start gap-3">
-                      <span className="text-gray-600 mt-0.5 flex-shrink-0">
-                        <Calendar className="w-3.5 h-3.5" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-1.5">
-                          Events
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {detailVendor.events!.map((ev) => (
-                            <span
-                              key={ev}
-                              className="text-[10px] px-2 py-0.5 rounded border border-white/15 text-gray-400 uppercase tracking-wide"
-                            >
-                              {ev}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
                   )}
                 </div>
 
-                <div className="border-t border-white/6 pt-4 space-y-3">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-gray-600 text-[10px] uppercase tracking-widest mb-1.5">
-                      <FileText className="w-3 h-3" /> About
-                    </div>
-                    <p className="text-gray-300 text-sm leading-relaxed">
-                      {detailVendor.description}
+                {/* About */}
+                {cleanText(detailVendor.description) && (
+                  <section>
+                    <SectionTitle icon={<FileText className="w-3 h-3" />}>About</SectionTitle>
+                    <p className="text-gray-300 text-sm leading-relaxed whitespace-pre-line">
+                      {cleanText(detailVendor.description)}
                     </p>
+                  </section>
+                )}
+
+                {/* Categories and events */}
+                <section className="grid grid-cols-[auto_1fr] items-start gap-x-4 gap-y-3">
+                  <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-gray-600 pt-1">
+                    <Tag className="w-3 h-3" /> Sells
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {getVendorCategories(detailVendor).length ? (
+                      getVendorCategories(detailVendor).map((cat) => (
+                        <span key={cat} className="text-[11px] px-2 py-0.5 rounded-md bg-[#FFFF00]/10 text-[#FFFF00] font-bold">
+                          {cat}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-xs text-gray-600">Not given</span>
+                    )}
                   </div>
-                  {[
-                    { label: "Menu Pictures", urls: detailVendor.menuImages ?? [] },
-                    { label: "Product Pictures", urls: detailVendor.productImages ?? [] },
-                  ]
-                    .filter((g) => g.urls.length > 0)
-                    .map((g) => (
-                      <div key={g.label}>
-                        <div className="flex items-center gap-1.5 text-gray-600 text-[10px] uppercase tracking-widest mb-2">
-                          <BookOpen className="w-3 h-3" /> {g.label}
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          {g.urls.map((url, i) => (
-                            <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="block aspect-[3/4] rounded-lg overflow-hidden border border-white/10">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={url} alt={`${g.label} ${i + 1}`} loading="lazy" className="w-full h-full object-cover" />
-                            </a>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  {(detailVendor.menu?.length ?? 0) > 0 && (
-                    <div>
-                      <div className="flex items-center gap-1.5 text-gray-600 text-[10px] uppercase tracking-widest mb-2">
-                        <BookOpen className="w-3 h-3" /> Structured Menu
-                      </div>
-                      <div className="space-y-3">
-                        {detailVendor.menu!.map((cat, ci) => (
-                          <div
-                            key={ci}
-                            className="rounded-lg border border-white/8 bg-white/[0.02] p-3"
+                  <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-gray-600 pt-1">
+                    <Calendar className="w-3 h-3" /> Events
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(detailVendor.events?.length ?? 0) > 0 ? (
+                      detailVendor.events!.map((ev) => (
+                        <span key={ev} className="text-[11px] px-2 py-0.5 rounded-md bg-white/6 text-gray-300">
+                          {ev}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-xs text-gray-600">None chosen</span>
+                    )}
+                  </div>
+                </section>
+
+                {/* Pictures */}
+                {[
+                  { label: "Menu pictures", urls: detailVendor.menuImages ?? [] },
+                  { label: "Product pictures", urls: detailVendor.productImages ?? [] },
+                ]
+                  .filter((g) => g.urls.length > 0)
+                  .map((g) => (
+                    <section key={g.label}>
+                      <SectionTitle icon={<BookOpen className="w-3 h-3" />} count={g.urls.length}>
+                        {g.label}
+                      </SectionTitle>
+                      <div className="grid grid-cols-3 gap-2">
+                        {g.urls.map((url, i) => (
+                          <a
+                            key={url}
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block aspect-square rounded-lg overflow-hidden border border-white/10 hover:border-white/30 transition-colors"
+                            title="Open full size"
                           >
-                            <p className="text-[11px] font-bold text-[#FFFF00] uppercase tracking-widest mb-2">
-                              {cat.name}
-                            </p>
-                            <div className="space-y-1.5">
-                              {cat.items.map((item, ii) => (
-                                <div
-                                  key={ii}
-                                  className="flex items-center justify-between gap-4"
-                                >
-                                  <span className="text-gray-300 text-xs">
-                                    {item.name}
-                                  </span>
-                                  {item.price && (
-                                    <span className="text-gray-500 text-xs font-medium flex-shrink-0">
-                                      ₦{item.price}
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={url} alt={`${g.label} ${i + 1}`} loading="lazy" className="w-full h-full object-cover" />
+                          </a>
                         ))}
                       </div>
+                    </section>
+                  ))}
+
+                {/* Menu */}
+                {(detailVendor.menu?.length ?? 0) > 0 && (
+                  <section>
+                    <SectionTitle icon={<BookOpen className="w-3 h-3" />}>Menu</SectionTitle>
+                    <div className="rounded-xl border border-white/8 divide-y divide-white/6">
+                      {detailVendor.menu!.map((cat, ci) => (
+                        <div key={ci} className="px-4 py-3">
+                          <p className="text-[10px] font-bold text-[#FFFF00] uppercase tracking-widest mb-2">{cleanText(cat.name)}</p>
+                          <div className="space-y-1.5">
+                            {cat.items.map((item, ii) => (
+                              <div key={ii} className="flex items-baseline gap-2">
+                                <span className="text-gray-300 text-xs">{cleanText(item.name)}</span>
+                                <span className="flex-1 border-b border-dotted border-white/10 translate-y-[-3px]" />
+                                {item.price && <span className="text-gray-400 text-xs font-medium shrink-0">₦{item.price}</span>}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  )}
-                  {detailVendor.declineReason &&
-                    detailVendor.status === "declined" && (
-                      <div className="rounded-lg border border-[#FF3333]/20 bg-[#FF3333]/5 p-3">
-                        <p className="text-[10px] uppercase tracking-widest text-[#FF3333] mb-1">
-                          Decline Reason
-                        </p>
-                        <p className="text-gray-400 text-sm">
-                          {detailVendor.declineReason}
-                        </p>
-                      </div>
-                    )}
-                  {detailVendor.submittedAt && (
-                    <p className="text-gray-700 text-xs">
-                      Applied{" "}
-                      {new Date(
-                        detailVendor.submittedAt.seconds * 1000,
-                      ).toLocaleDateString("en-NG", {
-                        day: "numeric",
-                        month: "long",
-                        year: "numeric",
-                      })}
-                    </p>
-                  )}
-                </div>
+                  </section>
+                )}
+
+                {detailVendor.declineReason && detailVendor.status === "declined" && (
+                  <div className="rounded-xl border border-[#FF3333]/25 bg-[#FF3333]/5 px-4 py-3">
+                    <p className="text-[10px] uppercase tracking-widest text-[#FF3333] font-bold mb-1">Decline reason</p>
+                    <p className="text-gray-300 text-sm">{detailVendor.declineReason}</p>
+                  </div>
+                )}
+
+                {detailVendor.submittedAt && (
+                  <p className="text-gray-600 text-xs pt-1">
+                    Applied{" "}
+                    {new Date(detailVendor.submittedAt.seconds * 1000).toLocaleDateString("en-NG", {
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })}
+                    {(detailVendor.reapplyCount ?? 0) > 0 && ` · re-applied ${detailVendor.reapplyCount}×`}
+                  </p>
+                )}
               </div>
 
               {/* Drawer footer: main actions; the rest are in ⋯ */}
@@ -2484,6 +2465,81 @@ function StatusDot({ status }: { status: DanVendor["status"] }) {
   );
 }
 
+/** A heading for a section of the vendor details window. */
+function SectionTitle({ icon, count, children }: { icon: React.ReactNode; count?: number; children: React.ReactNode }) {
+  return (
+    <h4 className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-gray-500 font-bold mb-2.5">
+      {icon}
+      {children}
+      {count !== undefined && <span className="text-gray-700 font-normal">· {count}</span>}
+    </h4>
+  );
+}
+
+/** One line of the contact box: icon, value (a link when possible) and a copy button. */
+function ContactRow({
+  icon,
+  label,
+  value,
+  href,
+  external,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value?: string | null;
+  href?: string;
+  external?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const text = (value ?? "").trim();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (err) {
+      console.error(`[vendors] copy ${label} failed:`, err);
+      toast.error(`Couldn't copy the ${label.toLowerCase()}. Select it and copy it yourself.`);
+    }
+  };
+  return (
+    <div className="flex items-center gap-3 px-4 py-2.5 group/row" title={label}>
+      <span className="text-gray-600 shrink-0" aria-hidden>
+        {icon}
+      </span>
+      <span className="sr-only">{label}: </span>
+      {text ? (
+        href ? (
+          <a
+            href={href}
+            {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+            className="flex-1 min-w-0 text-sm text-gray-200 hover:text-[#FFFF00] truncate transition-colors"
+          >
+            {text}
+          </a>
+        ) : (
+          <span className="flex-1 min-w-0 text-sm text-gray-200 truncate">{text}</span>
+        )
+      ) : (
+        <span className="flex-1 text-sm text-gray-600">Not given</span>
+      )}
+      {text && (
+        <button
+          type="button"
+          onClick={copy}
+          className={`shrink-0 w-7 h-7 rounded-md flex items-center justify-center transition-colors ${
+            copied ? "text-[#00FF41]" : "text-gray-600 hover:text-white hover:bg-white/5"
+          }`}
+          aria-label={`Copy ${label.toLowerCase()}`}
+          title={`Copy ${label.toLowerCase()}`}
+        >
+          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Switch that shows / hides an approved vendor on the public site. */
 function PublishToggle({
   live,
@@ -2520,27 +2576,5 @@ function PublishToggle({
       </span>
       {live ? "Live" : "Hidden"}
     </button>
-  );
-}
-
-function DetailRow({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="flex items-start gap-3">
-      <span className="text-gray-600 mt-0.5 flex-shrink-0">{icon}</span>
-      <div className="min-w-0">
-        <p className="text-[10px] uppercase tracking-widest text-gray-600">
-          {label}
-        </p>
-        <p className="text-gray-300 text-sm break-all">{value}</p>
-      </div>
-    </div>
   );
 }
