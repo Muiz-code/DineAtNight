@@ -1,0 +1,202 @@
+"use client";
+
+/**
+ * Dashboard card: what Paystack collected vs what the site recorded as paid,
+ * payment by payment (GET /api/admin/paystack-check). Shows fees and payout,
+ * and lists anything that doesn't match.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, ChevronDown, Copy, RefreshCw } from "lucide-react";
+import { adminFetch } from "@/lib/adminSessionClient";
+import { toast } from "@/app/admin/_components/toastStore";
+import type { CheckIssue, PaystackCheck } from "@/lib/paystackCheck";
+
+const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+const when = (ms: number) => new Date(ms).toLocaleTimeString("en-US", { timeZone: "Africa/Lagos", hour: "numeric", minute: "2-digit" });
+const day = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "";
+
+const ISSUE: Record<CheckIssue["kind"], { title: string; help: string }> = {
+  not_marked_paid: {
+    title: "Paid on Paystack, not marked paid on the site",
+    help: "Paystack took the money but the site never issued the ticket or order. Check with the buyer and contact the developer.",
+  },
+  not_on_paystack: {
+    title: "Marked paid on the site, not found on Paystack",
+    help: "No successful Paystack payment has this reference. It may have been a test payment, or refunded or reversed.",
+  },
+  amount_differs: {
+    title: "Amounts don't match",
+    help: "Paystack charged a different amount from what the site recorded.",
+  },
+};
+
+function Figure({ label, value, sub, tone = "text-white" }: { label: string; value: string; sub?: string; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-gray-500 text-[10px] uppercase tracking-widest">{label}</p>
+      <p className={`text-lg font-bold tabular-nums leading-tight mt-1 ${tone}`}>{value}</p>
+      {sub && <p className="text-gray-600 text-[11px] truncate">{sub}</p>}
+    </div>
+  );
+}
+
+export default function PaystackCheckCard() {
+  const [check, setCheck] = useState<PaystackCheck | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState(false);
+
+  const load = useCallback(async (fresh = false) => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await adminFetch(`/api/admin/paystack-check${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) {
+        console.error("[PaystackCheckCard] check failed:", res.status, data);
+        setError(data?.error ?? "Couldn't check Paystack. Try again in a minute.");
+        return;
+      }
+      setCheck(data);
+    } catch (err) {
+      console.error("[PaystackCheckCard] check failed:", err);
+      setError("Network error. Check your connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const issues = check?.issues ?? [];
+  const ok = !!check && issues.length === 0 && check.paystack.amount === check.site.amount;
+  const diff = check ? check.paystack.amount - check.site.amount : 0;
+  const color = !check ? "#6B7280" : ok ? "#00FF41" : "#FF9F1C";
+
+  return (
+    <div className="rounded-2xl border bg-[#0a0a0a] p-5 sm:p-6" style={{ borderColor: `${color}33` }}>
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
+          <p className="text-gray-500 text-[10px] uppercase tracking-widest">Paystack check</p>
+          {loading && !check ? (
+            <p className="text-gray-400 text-sm mt-1.5">Checking Paystack…</p>
+          ) : check ? (
+            <p className="flex items-center gap-2 mt-1.5 text-sm font-bold" style={{ color }}>
+              {ok ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
+              {ok
+                ? `Matches: all ${check.matched.toLocaleString()} payments agree`
+                : `${issues.length.toLocaleString()} payment${issues.length === 1 ? "" : "s"} don't match${diff ? ` · ${diff > 0 ? "Paystack" : "Site"} is ${naira(Math.abs(diff))} higher` : ""}`}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          {check && <span className="text-gray-600 text-[11px]">Checked {when(check.checkedAt)}</span>}
+          <button
+            type="button"
+            onClick={() => load(true)}
+            disabled={loading}
+            className="flex items-center gap-1.5 h-8 px-3 rounded-lg border border-white/10 text-[10px] font-bold uppercase tracking-widest text-gray-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-40"
+          >
+            <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} /> Check again
+          </button>
+        </div>
+      </div>
+
+      {error && <p className="text-[#FF3333] text-xs mt-3">{error}</p>}
+
+      {check && (
+        <>
+          <div className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <Figure label="Paystack received" value={naira(check.paystack.amount)} sub={`${check.paystack.count.toLocaleString()} payments`} tone="text-[#00BFFF]" />
+            <Figure label="Site recorded" value={naira(check.site.amount)} sub={`${check.site.count.toLocaleString()} payments`} tone="text-[#FFFF00]" />
+            <Figure label="Paystack fees" value={naira(check.paystack.fees)} sub="Taken before payout" />
+            <Figure label="Your payout" value={naira(check.paystack.amount - check.paystack.fees)} sub="Received minus fees" tone="text-[#00FF41]" />
+          </div>
+          <p className="text-gray-600 text-[11px] mt-4 leading-relaxed">
+            All time, every event (past and deleted ones too), staff passes and shop orders. Free coupon tickets aren&apos;t
+            included. Refunds made on Paystack aren&apos;t taken off.
+            {check.other.count > 0 &&
+              ` ${check.other.count} other Paystack payment${check.other.count === 1 ? "" : "s"} (${naira(check.other.amount)}) didn't come from a site checkout and aren't counted.`}
+            {check.truncated && " Paystack has more payments than we could read at once, so only the newest are compared."}
+          </p>
+
+          {issues.length > 0 && (
+            <div className="mt-4 border-t border-white/8 pt-4">
+              <button
+                type="button"
+                onClick={() => setOpen((o) => !o)}
+                className="flex items-center gap-1.5 text-xs font-bold text-[#FF9F1C] hover:text-white transition-colors"
+                aria-expanded={open}
+              >
+                <ChevronDown className={`w-4 h-4 transition-transform ${open ? "rotate-180" : ""}`} />
+                {open ? "Hide" : "Show"} what doesn&apos;t match
+              </button>
+              {open && (
+                <div className="mt-3 space-y-4">
+                  {(Object.keys(ISSUE) as CheckIssue["kind"][]).map((kind) => {
+                    const list = issues.filter((i) => i.kind === kind);
+                    if (!list.length) return null;
+                    return (
+                      <div key={kind}>
+                        <p className="text-white text-xs font-bold">
+                          {ISSUE[kind].title} <span className="text-gray-500 font-normal">({list.length})</span>
+                        </p>
+                        <p className="text-gray-500 text-[11px] mt-0.5">{ISSUE[kind].help}</p>
+                        <ul className="mt-2 divide-y divide-white/5 rounded-lg border border-white/8">
+                          {list.map((i) => (
+                            <li key={i.reference} className="flex items-center gap-3 px-3 py-2 text-xs">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-gray-200 truncate">
+                                  {i.name || "No name"} <span className="text-gray-500">· {i.what}</span>
+                                </p>
+                                <p className="text-gray-600 font-mono text-[10px] truncate">
+                                  {i.reference}
+                                  {i.kind === "not_marked_paid" && i.paidAt ? ` · paid ${day(i.paidAt)}` : ""}
+                                  {i.kind === "not_marked_paid" && i.email ? ` · ${i.email}` : ""}
+                                </p>
+                              </div>
+                              <span className="text-right tabular-nums shrink-0">
+                                {i.kind === "amount_differs" ? (
+                                  <>
+                                    <span className="text-[#00BFFF]">{naira(i.paystackAmount)}</span>
+                                    <span className="text-gray-600"> vs </span>
+                                    <span className="text-[#FFFF00]">{naira(i.siteAmount)}</span>
+                                  </>
+                                ) : (
+                                  <span className="text-gray-200">{naira(i.kind === "not_marked_paid" ? i.paystackAmount : i.siteAmount)}</span>
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigator.clipboard
+                                    ?.writeText(i.reference)
+                                    .then(() => toast.success("Reference copied"))
+                                    .catch((err) => {
+                                      console.error("[PaystackCheckCard] copy failed:", err);
+                                      toast.error("Couldn't copy the reference");
+                                    })
+                                }
+                                className="text-gray-600 hover:text-white shrink-0"
+                                aria-label={`Copy reference ${i.reference}`}
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

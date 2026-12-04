@@ -1,0 +1,94 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakeFirestore } from "./fakeFirestore";
+
+let fake: ReturnType<typeof createFakeFirestore>;
+vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
+const { comparePayments, loadSitePayments, fetchPaystackSuccesses } = await import("@/lib/paystackCheck");
+
+const tx = (reference: string, amount: number, fees = 0) => ({ reference, amount, fees, paidAt: "2026-12-04T09:31:52Z", email: "a@x.com" });
+const site = (reference: string, amount: number, status: "paid" | "pending" = "paid") => ({ reference, amount, status, what: "1× VIP", name: "Ada" });
+
+describe("comparePayments", () => {
+  it("matches when every payment agrees, and adds up fees", () => {
+    const c = comparePayments([tx("A", 5_000_000, 75_000), tx("B", 1_700_000, 35_500)], [site("A", 5_000_000), site("B", 1_700_000)]);
+    expect(c).toMatchObject({ matched: 2, issues: [], paystack: { count: 2, amount: 6_700_000, fees: 110_500 }, site: { count: 2, amount: 6_700_000 } });
+  });
+
+  it("flags money taken on Paystack for a checkout the site never marked paid", () => {
+    const c = comparePayments([tx("A", 5_000_000)], [site("A", 5_000_000, "pending")]);
+    expect(c.issues).toEqual([expect.objectContaining({ kind: "not_marked_paid", reference: "A", paystackAmount: 5_000_000, email: "a@x.com" })]);
+    expect(c.site.amount).toBe(0);
+  });
+
+  it("flags site payments Paystack has no record of, and different amounts", () => {
+    const c = comparePayments([tx("A", 5_000_000)], [site("A", 4_000_000), site("T", 1_450_000)]);
+    expect(c.issues.map((i) => i.kind).sort()).toEqual(["amount_differs", "not_on_paystack"]);
+  });
+
+  it("keeps other Paystack payments out of the totals", () => {
+    const c = comparePayments([tx("A", 100), tx("ELSEWHERE", 999)], [site("A", 100)]);
+    expect(c).toMatchObject({ matched: 1, issues: [], other: { count: 1, amount: 999 }, paystack: { amount: 100 } });
+  });
+
+  it("doesn't call older site payments missing when only the newest Paystack pages were read", () => {
+    expect(comparePayments([tx("A", 100)], [site("A", 100), site("OLD", 200)], true).issues).toEqual([]);
+  });
+
+  it("ignores pending checkouts Paystack never charged", () => {
+    expect(comparePayments([], [site("P", 100, "pending")]).issues).toEqual([]);
+  });
+});
+
+describe("loadSitePayments", () => {
+  beforeEach(() => {
+    fake = createFakeFirestore({
+      "tickets/ORD": { reference: "ORD", name: "Ada", status: "confirmed", amount: 3_400_000, quantity: 1, orderQuantity: 2, ticketType: "After Dark Pass", guestReferences: ["ORD-2"] },
+      "tickets/ORD-2": { reference: "ORD-2", name: "Bo", status: "paid", amount: 0, quantity: 1, parentReference: "ORD" },
+      "tickets/FREE": { reference: "FREE", name: "Cy", status: "paid", amount: 0, quantity: 1 },
+      "tickets/PEND": { reference: "PEND", name: "Di", status: "pending", amount: 1_450_000, quantity: 1, ticketType: "Night Market Pass" },
+      "tickets/SP": { reference: "SP", kind: "vendor_staff", status: "paid", amount: 1_000_000, quantity: 1 },
+      "tickets/SP-2": { reference: "SP-2", kind: "vendor_staff", status: "paid", amount: 1_000_000, quantity: 1 },
+      "vendor_staff_orders/SP": { reference: "SP", status: "paid", amountKobo: 2_000_000, staff: [{}, {}], brandName: "Suya Spot", payerName: "Chidi" },
+      "merch_orders/M1": { reference: "M1", status: "paid", total: 15000, name: "Eve" },
+    });
+  });
+
+  it("gives one entry per Paystack payment", async () => {
+    const list = await loadSitePayments();
+    const by = Object.fromEntries(list.map((p) => [p.reference, p]));
+    expect(Object.keys(by).sort()).toEqual(["M1", "ORD", "PEND", "SP"]);
+    expect(by.ORD).toMatchObject({ amount: 3_400_000, status: "paid", what: "2× After Dark Pass" });
+    expect(by.PEND).toMatchObject({ status: "pending" });
+    expect(by.SP).toMatchObject({ amount: 2_000_000, what: "2 staff passes · Suya Spot", name: "Chidi" });
+    expect(by.M1).toMatchObject({ amount: 1_500_000, what: "Shop order" });
+  });
+});
+
+describe("fetchPaystackSuccesses", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("reads every page", async () => {
+    vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_x");
+    const page = (n: number, count: number) => ({
+      status: true,
+      data: Array.from({ length: count }, (_, i) => ({ status: "success", reference: `R${n}-${i}`, amount: 100, fees: 2, paid_at: "2026-12-04T09:00:00Z", customer: { email: "a@x.com" } })),
+      meta: { pageCount: 2 },
+    });
+    const fetchMock = vi.fn(async (url: string) => ({ ok: true, status: 200, json: async () => (url.includes("page=1") ? page(1, 100) : page(2, 3)) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { txs, truncated } = await fetchPaystackSuccesses();
+    expect(txs).toHaveLength(103);
+    expect(truncated).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("status=success");
+  });
+
+  it("fails loudly when Paystack refuses", async () => {
+    vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_x");
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 401, json: async () => ({ status: false, message: "Invalid key" }) })));
+    await expect(fetchPaystackSuccesses()).rejects.toThrow(/401.*Invalid key/);
+  });
+});

@@ -14,6 +14,7 @@ import {
 import * as XLSX from "xlsx";
 import { toast } from "@/app/admin/_components/toastStore";
 import { isStaffPass } from "@/lib/staffPassRules";
+import PaystackCheckCard from "@/app/admin/_components/PaystackCheckCard";
 
 /* ── Helpers ─────────────────────────────────────────────────── */
 
@@ -402,6 +403,9 @@ export default function AdminDashboard() {
           { label: "Shop", value: merchRevenue, sub: `${paidOrders.length.toLocaleString()} order${paidOrders.length === 1 ? "" : "s"}`, color: "#FF3333" },
         ]}
       />
+
+      {/* Paystack vs the site's records */}
+      <PaystackCheckCard />
 
       {/* Key numbers */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
