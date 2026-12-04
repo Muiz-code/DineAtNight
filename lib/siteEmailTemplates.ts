@@ -425,12 +425,13 @@ export const SITE_EMAILS: SiteEmailDef[] = [
       FOOTER_FIXED,
     ],
     defaults: {
-      subject: "Your {eventTitle} tickets are waiting | Dine At Night",
-      preview: "You didn't finish checking out. Pick up where you left off.",
-      heading: "Still coming?",
+      subject: "{name}, you left your spot at {eventTitle} 👀",
+      preview: "You didn't finish your checkout. Don't miss the night!",
+      heading: "Don't miss the night!",
       intro:
-        "Hi {name}, you started getting tickets for **{eventTitle}** but didn't finish paying, so no ticket was issued and you weren't charged.",
-      outro: "Tickets are selling, so grab yours while they last.\nHad trouble paying? Email contact@dineatnight.com and we'll help.",
+        "Hey {name}! 👋 You were so close. You started your checkout for **{eventTitle}** but didn't finish.\n\nGood food, great music, neon lights and an amazing crowd… the night won't be the same without you. ✨",
+      outro:
+        "Tickets are going fast, so grab yours before they're gone. 🔥\n\nNo ticket was issued and you weren't charged. Trouble paying? Email contact@dineatnight.com and we'll sort you out.",
     },
   },
 

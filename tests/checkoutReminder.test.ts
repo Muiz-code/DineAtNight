@@ -57,9 +57,9 @@ describe("checkout reminders", () => {
 
   it("previews the email without sending it", async () => {
     const p = await previewCheckoutReminder("P1");
-    expect(p).toMatchObject({ ok: true, to: "Bukunmi@Mail.com", subject: "Your Dine At Night - Edition 2 tickets are waiting | Dine At Night" });
+    expect(p).toMatchObject({ ok: true, to: "Bukunmi@Mail.com", subject: "Bukunmi, you left your spot at Dine At Night - Edition 2 👀" });
     if (!p.ok) throw new Error("expected a preview");
-    expect(p.html).toContain("Hi Bukunmi");
+    expect(p.html).toContain("Hey Bukunmi!");
     expect(p.html).toContain("1× After Dark Pass");
     expect(p.html).toContain("/event");
     expect(sent).toHaveLength(0);
@@ -84,7 +84,7 @@ describe("checkout reminders", () => {
 
   it("has a sample on the email templates page", () => {
     const { subject, html } = renderSiteEmailPreview("ticket_checkout_reminder", defaultFields("ticket_checkout_reminder"));
-    expect(subject).toContain("tickets are waiting");
+    expect(subject).toContain("you left your spot");
     expect(html).toContain("Complete My Purchase");
   });
 });
