@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction } from "@/lib/adminLog";
 import ImageUpload from "@/app/_components/ImageUpload";
@@ -11,6 +11,7 @@ import VendorEmailModal, {
 import VendorExportModal from "@/app/admin/_components/VendorExportModal";
 import VendorEventFixModal from "@/app/admin/_components/VendorEventFixModal";
 import StaffPassModal from "@/app/admin/_components/StaffPassModal";
+import ActionMenu, { type ActionMenuItem } from "@/app/admin/_components/ActionMenu";
 import { eventFixGroups, eventVendorSummary, isReturningVendor, returningVendorIds } from "@/lib/vendorEvents";
 import { NO_EVENT, eventKey, vendorEventGroups, vendorEventKeys } from "@/lib/vendorExport";
 import { PACKAGE_LABELS, type VendorPackage } from "@/lib/vendorEmailTemplates";
@@ -53,7 +54,6 @@ import {
   Eye,
   EyeOff,
   Download,
-  MoreHorizontal,
 } from "lucide-react";
 
 const inputCls =
@@ -234,7 +234,7 @@ export default function AdminVendorsPage() {
   const [staffPassVendor, setStaffPassVendor] = useState<DanVendor | null>(null);
 
   // Re-send approval email: per-vendor status of the last attempt
-  const [resendStatus, setResendStatus] = useState<
+  const [, setResendStatus] = useState<
     Record<string, "sending" | "sent" | "failed">
   >({});
 
@@ -551,6 +551,27 @@ export default function AdminVendorsPage() {
       description: pinned ? `${v.brandName} shows first on the public site.` : v.brandName,
     });
   };
+
+  /** The ⋯ menu for a vendor (list row and details window): less-used and destructive actions. */
+  const menuFor = (v: DanVendor, status: DanVendor["status"]): ActionMenuItem[] => [
+    ...(status === "approved"
+      ? [
+          {
+            label: v.pinned ? "Unpin" : "Pin to top of the site",
+            icon: v.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />,
+            onClick: () => togglePin(v),
+          },
+          { label: "Resend approval email", icon: <Mail className="w-3.5 h-3.5" />, onClick: () => handleResendApproval(v) },
+        ]
+      : []),
+    ...(status === "declined"
+      ? [{ label: "Move back to pending", icon: <RotateCcw className="w-3.5 h-3.5" />, onClick: () => handleResubmit(v) }]
+      : []),
+    ...(status === "approved"
+      ? [{ label: "Revoke approval", icon: <X className="w-3.5 h-3.5" />, onClick: () => openRevoke(v), danger: true }]
+      : []),
+    { label: "Delete vendor", icon: <Trash2 className="w-3.5 h-3.5" />, onClick: () => setDeleteTarget(v), danger: true },
+  ];
 
   const openRevoke = (v: DanVendor) => {
     setRevokeTarget(v);
@@ -1149,25 +1170,7 @@ export default function AdminVendorsPage() {
                 ...getVendorCategories(v),
                 ...((v.events?.length ?? 0) > 0 ? [`${v.events!.length} event${v.events!.length > 1 ? "s" : ""}`] : []),
               ];
-              const menu: RowMenuItem[] = [
-                ...(approved
-                  ? [
-                      {
-                        label: v.pinned ? "Unpin" : "Pin to top of the site",
-                        icon: v.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />,
-                        onClick: () => togglePin(v),
-                      },
-                      { label: "Resend approval email", icon: <Mail className="w-3.5 h-3.5" />, onClick: () => handleResendApproval(v) },
-                    ]
-                  : []),
-                ...(effectiveStatus === "declined"
-                  ? [{ label: "Move back to pending", icon: <RotateCcw className="w-3.5 h-3.5" />, onClick: () => handleResubmit(v) }]
-                  : []),
-                ...(approved
-                  ? [{ label: "Revoke approval", icon: <X className="w-3.5 h-3.5" />, onClick: () => openRevoke(v), danger: true }]
-                  : []),
-                { label: "Delete vendor", icon: <Trash2 className="w-3.5 h-3.5" />, onClick: () => setDeleteTarget(v), danger: true },
-              ];
+              const menu = menuFor(v, effectiveStatus);
               return (
                 <div
                   key={v.id}
@@ -1269,7 +1272,7 @@ export default function AdminVendorsPage() {
                     >
                       View <ChevronRight className="w-3 h-3" />
                     </button>
-                    <RowMenu label={v.brandName} items={menu} />
+                    <ActionMenu label={v.brandName} items={menu} />
                   </div>
                 </div>
               );
@@ -1639,17 +1642,12 @@ export default function AdminVendorsPage() {
                 </div>
               </div>
 
-              {/* Drawer footer — action buttons */}
-              <div className="px-6 py-5 border-t border-white/8 flex-shrink-0 flex flex-wrap gap-2">
+              {/* Drawer footer: main actions; the rest are in ⋯ */}
+              <div className="px-6 py-4 border-t border-white/8 shrink-0 flex items-center gap-2">
                 {detailVendor.status !== "approved" && (
                   <button
                     onClick={() => handleApprove(detailVendor)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-bold uppercase tracking-widest border flex-1 justify-center transition-all"
-                    style={{
-                      borderColor: "rgba(0,255,65,0.4)",
-                      color: "#00FF41",
-                      background: "rgba(0,255,65,0.06)",
-                    }}
+                    className={`${footerBtnCls} border-[#00FF41]/40 text-[#00FF41] bg-[#00FF41]/5 hover:bg-[#00FF41]/10`}
                   >
                     <Check className="w-4 h-4" /> Approve
                   </button>
@@ -1660,73 +1658,36 @@ export default function AdminVendorsPage() {
                       openDecline(detailVendor);
                       setDetailVendor(null);
                     }}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-bold uppercase tracking-widest border flex-1 justify-center transition-all"
-                    style={{
-                      borderColor: "rgba(255,51,51,0.4)",
-                      color: "#FF3333",
-                      background: "rgba(255,51,51,0.06)",
-                    }}
+                    className={`${footerBtnCls} border-[#FF3333]/40 text-[#FF3333] hover:bg-[#FF3333]/10`}
                   >
                     <X className="w-4 h-4" /> Decline
                   </button>
                 )}
                 {detailVendor.status === "approved" && (
-                  <PublishToggle
-                    live={!!detailVendor.published}
-                    disabled={publishing}
-                    onToggle={() =>
-                      handlePublish([detailVendor], !detailVendor.published)
-                    }
-                  />
-                )}
-                {detailVendor.status === "approved" && (
-                  <ResendEmailButton
-                    status={resendStatus[detailVendor.id!]}
-                    onClick={() => handleResendApproval(detailVendor)}
-                  />
-                )}
-                {detailVendor.status === "approved" && (
-                  <button
-                    onClick={() => setStaffPassVendor(detailVendor)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-bold uppercase tracking-widest border flex-1 justify-center transition-all border-[#FFFF00]/30 text-[#FFFF00] hover:border-[#FFFF00]"
-                  >
-                    <IdCardLanyard className="w-4 h-4" /> Staff Passes
-                  </button>
-                )}
-                {detailVendor.status === "approved" && (
-                  <button
-                    onClick={() => openRevoke(detailVendor)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-bold uppercase tracking-widest border flex-1 justify-center transition-all"
-                    style={{
-                      borderColor: "rgba(255,51,51,0.4)",
-                      color: "#FF3333",
-                      background: "rgba(255,51,51,0.06)",
-                    }}
-                  >
-                    <X className="w-4 h-4" /> Revoke Approval
-                  </button>
-                )}
-                {detailVendor.status === "declined" && (
-                  <button
-                    onClick={() => handleResubmit(detailVendor)}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-bold uppercase tracking-widest border flex-1 justify-center transition-all border-white/10 text-gray-400 hover:text-[#FFFF00]"
-                  >
-                    <RotateCcw className="w-4 h-4" /> Allow Resubmit
-                  </button>
+                  <>
+                    <PublishToggle
+                      size="md"
+                      live={!!detailVendor.published}
+                      disabled={publishing}
+                      onToggle={() => handlePublish([detailVendor], !detailVendor.published)}
+                    />
+                    <button
+                      onClick={() => setStaffPassVendor(detailVendor)}
+                      className={`${footerBtnCls} border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10`}
+                    >
+                      <IdCardLanyard className="w-4 h-4" /> Staff passes
+                    </button>
+                  </>
                 )}
                 <button
                   onClick={() => openEdit(detailVendor)}
-                  className="w-10 h-10 rounded-lg border border-white/10 flex items-center justify-center text-gray-500 hover:text-[#FFFF00] hover:border-yellow-400/25 transition-all flex-shrink-0"
+                  className="w-10 h-10 shrink-0 rounded-lg border border-white/10 flex items-center justify-center text-gray-500 hover:text-white hover:border-white/25 transition-colors"
                   title="Edit vendor"
+                  aria-label="Edit vendor"
                 >
                   <Pencil className="w-4 h-4" />
                 </button>
-                <button
-                  onClick={() => setDeleteTarget(detailVendor)}
-                  className="w-10 h-10 rounded-lg border border-white/10 flex items-center justify-center text-gray-500 hover:text-[#FF3333] hover:border-red-400/25 transition-all flex-shrink-0"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <ActionMenu up size="md" label={detailVendor.brandName} items={menuFor(detailVendor, detailVendor.status)} />
               </div>
             </motion.aside>
           </motion.div>
@@ -2535,45 +2496,11 @@ function VisibilityBadge({ live }: { live: boolean }) {
   );
 }
 
-/** Re-sends the "selected" approval email; shows the result of the last attempt. */
-function ResendEmailButton({
-  status,
-  onClick,
-}: {
-  status?: "sending" | "sent" | "failed";
-  onClick: () => void;
-}) {
-  const color =
-    status === "sent" ? "#00FF41" : status === "failed" ? "#FF3333" : "rgba(255,255,255,0.45)";
-  return (
-    <button
-      onClick={onClick}
-      disabled={status === "sending"}
-      title="Re-send the approval email to this vendor"
-      className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-white/10 hover:border-white/25 disabled:opacity-50"
-      style={{ color }}
-    >
-      {status === "sending" ? (
-        <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-      ) : status === "sent" ? (
-        <Check className="w-3.5 h-3.5" />
-      ) : (
-        <Mail className="w-3.5 h-3.5" />
-      )}
-      {status === "sending"
-        ? "Sending…"
-        : status === "sent"
-          ? "Sent"
-          : status === "failed"
-            ? "Failed — retry"
-            : "Resend email"}
-    </button>
-  );
-}
-
 /** Shared look for the small buttons on each vendor row. */
-const rowBtnCls =
-  "flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition-colors disabled:opacity-50";
+const btnBase =
+  "flex items-center gap-1.5 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition-colors disabled:opacity-50";
+const rowBtnCls = `${btnBase} h-8`;
+const footerBtnCls = `${btnBase} h-10 px-4 flex-1 justify-center`;
 
 const STATUS_DOT: Record<DanVendor["status"], { label: string; color: string }> = {
   pending: { label: "Pending", color: "#FFFF00" },
@@ -2592,79 +2519,17 @@ function StatusDot({ status }: { status: DanVendor["status"] }) {
   );
 }
 
-type RowMenuItem = { label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean };
-
-/** The "⋯" menu on a vendor row: less-used and destructive actions. */
-function RowMenu({ label, items }: { label: string; items: RowMenuItem[] }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-  const firstDanger = items.findIndex((i) => i.danger);
-  return (
-    <div ref={ref} className="relative">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`More actions for ${label}`}
-        className={`${rowBtnCls} w-8 px-0 justify-center ${
-          open ? "border-white/25 text-white" : "border-white/10 text-gray-500 hover:text-white hover:border-white/25"
-        }`}
-      >
-        <MoreHorizontal className="w-4 h-4" />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 top-full mt-1 z-30 min-w-48 rounded-lg border border-white/10 bg-[#0d0d0d] shadow-xl shadow-black/60 py-1"
-        >
-          {items.map((it, i) => (
-            <div key={it.label}>
-              {i === firstDanger && i > 0 && <div className="my-1 border-t border-white/8" />}
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  it.onClick();
-                }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs text-left transition-colors ${
-                  it.danger ? "text-[#FF5555] hover:bg-[#FF3333]/10" : "text-gray-300 hover:bg-white/5 hover:text-white"
-                }`}
-              >
-                {it.icon}
-                {it.label}
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Switch that shows / hides an approved vendor on the public site. */
 function PublishToggle({
   live,
   disabled,
   onToggle,
+  size = "sm",
 }: {
   live: boolean;
   disabled?: boolean;
   onToggle: () => void;
+  size?: "sm" | "md";
 }) {
   return (
     <button
@@ -2673,7 +2538,7 @@ function PublishToggle({
       onClick={onToggle}
       disabled={disabled}
       title={live ? "Hide from public site" : "Publish to public site"}
-      className={`${rowBtnCls} gap-2`}
+      className={`${btnBase} gap-2 shrink-0 ${size === "md" ? "h-10 px-4" : "h-8"}`}
       style={{
         borderColor: live ? "rgba(0,255,65,0.4)" : "rgba(255,255,255,0.1)",
         color: live ? "#00FF41" : "rgba(255,255,255,0.45)",

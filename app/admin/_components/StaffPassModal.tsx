@@ -9,26 +9,35 @@
  */
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Copy, Link2, Mail, Pause, Pencil, Play, Plus, RefreshCw, Users, X } from "lucide-react";
+import { Check, ChevronDown, Copy, IdCardLanyard, Mail, Pause, Pencil, Play, Plus, RefreshCw, Store, X } from "lucide-react";
 import { getAllEvents, type DanEvent, type DanVendor } from "@/lib/firestore";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { logAdminAction } from "@/lib/adminLog";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { toast } from "./toastStore";
+import ActionMenu from "./ActionMenu";
 import { DEFAULT_STAFF_PASS_PRICE, PAYER_LABELS, naira, type StaffPassPayer } from "@/lib/staffPassRules";
 import type { StaffPassAdminView, StaffPassReview, StaffPassRow } from "@/lib/staffPasses";
 
 const inputCls =
-  "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
+  "w-full h-10 px-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-colors placeholder:text-gray-700";
 const labelCls = "block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5";
 const btnCls =
-  "flex items-center gap-1.5 px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest border transition-all disabled:opacity-40";
+  "flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition-colors disabled:opacity-40";
+const primaryBtn = `${btnCls} border-[#FFFF00] bg-[#FFFF00] text-black hover:bg-[#FFFF00]/90`;
+const ghostBtn = `${btnCls} border-white/10 text-gray-300 hover:text-white hover:border-white/25`;
+
+/** What each "who pays" choice means, shown under it. */
+const PAYER_HINTS: Record<StaffPassPayer, string> = {
+  vendor: "The vendor enters each staff member's name and email, and pays once.",
+  staff: "Share the link with the staff. Each person buys their own pass.",
+};
 
 const when = (ms: number | null) =>
   ms ? new Date(ms).toLocaleString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "";
 
 function statusOf(o: StaffPassAdminView): { label: string; color: string } {
-  if (!o.active) return { label: "Paused", color: "#888" };
+  if (!o.active) return { label: "Paused", color: "#9CA3AF" };
   if (o.left <= 0) return { label: o.held ? "All held" : "All bought", color: "#FF9F1C" };
   return { label: "Active", color: "#00FF41" };
 }
@@ -36,12 +45,15 @@ function statusOf(o: StaffPassAdminView): { label: string; color: string } {
 type Settings = { priceNaira: string; limit: string; payer: StaffPassPayer };
 
 function SettingsFields({ value, onChange }: { value: Settings; onChange: (v: Settings) => void }) {
+  const price = Number(value.priceNaira);
+  const limit = Number(value.limit);
   return (
     <>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <label className={labelCls}>Price per pass (₦)</label>
+          <label className={labelCls} htmlFor="sp-price">Price per pass (₦)</label>
           <input
+            id="sp-price"
             className={inputCls}
             type="number"
             min={100}
@@ -53,8 +65,9 @@ function SettingsFields({ value, onChange }: { value: Settings; onChange: (v: Se
           />
         </div>
         <div>
-          <label className={labelCls}>How many passes</label>
+          <label className={labelCls} htmlFor="sp-limit">Number of passes</label>
           <input
+            id="sp-limit"
             className={inputCls}
             type="number"
             min={1}
@@ -67,24 +80,71 @@ function SettingsFields({ value, onChange }: { value: Settings; onChange: (v: Se
           />
         </div>
       </div>
+      {price > 0 && limit > 0 && (
+        <p className="text-[11px] text-gray-500 -mt-1">
+          Up to <span className="text-gray-300">{naira(price * limit)}</span> if every pass is bought.
+        </p>
+      )}
       <div>
         <span className={labelCls}>Who pays</span>
         <div className="grid sm:grid-cols-2 gap-2">
-          {(Object.keys(PAYER_LABELS) as StaffPassPayer[]).map((p) => (
-            <label
-              key={p}
-              className={
-                "flex items-center gap-2 rounded-lg border px-3 py-2.5 text-xs cursor-pointer transition-all " +
-                (value.payer === p ? "border-[#FFFF00] text-[#FFFF00] bg-[#FFFF00]/5" : "border-white/10 text-gray-400 hover:border-white/25")
-              }
-            >
-              <input type="radio" name="payer" className="accent-[#FFFF00]" checked={value.payer === p} onChange={() => onChange({ ...value, payer: p })} />
-              {PAYER_LABELS[p]}
-            </label>
-          ))}
+          {(Object.keys(PAYER_LABELS) as StaffPassPayer[]).map((p) => {
+            const on = value.payer === p;
+            return (
+              <label
+                key={p}
+                className={`relative rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                  on ? "border-[#FFFF00]/60 bg-[#FFFF00]/5" : "border-white/10 hover:border-white/25"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="payer"
+                  className="sr-only"
+                  checked={on}
+                  onChange={() => onChange({ ...value, payer: p })}
+                />
+                <span className={`flex items-center gap-2 text-xs font-bold ${on ? "text-[#FFFF00]" : "text-gray-300"}`}>
+                  <span
+                    className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${on ? "border-[#FFFF00]" : "border-white/25"}`}
+                  >
+                    {on && <span className="w-1.5 h-1.5 rounded-full bg-[#FFFF00]" />}
+                  </span>
+                  {PAYER_LABELS[p]}
+                </span>
+                <span className="block text-[11px] text-gray-500 mt-1 pl-5.5 leading-snug">{PAYER_HINTS[p]}</span>
+              </label>
+            );
+          })}
         </div>
       </div>
     </>
+  );
+}
+
+/** Bought / being paid for / left, as one bar. */
+function UsageBar({ offer }: { offer: StaffPassAdminView }) {
+  const pct = (n: number) => (offer.limit > 0 ? Math.min(100, (n / offer.limit) * 100) : 0);
+  return (
+    <div className="space-y-1.5">
+      <div className="h-1.5 rounded-full bg-white/8 overflow-hidden flex">
+        <div className="h-full bg-[#00FF41]" style={{ width: `${pct(offer.issued)}%` }} />
+        <div className="h-full bg-[#FFFF00]/70" style={{ width: `${pct(offer.held)}%` }} />
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-gray-500">
+        <span>
+          <span className="font-bold text-[#00FF41]">{offer.issued}</span> bought
+        </span>
+        {offer.held > 0 && (
+          <span>
+            <span className="font-bold text-[#FFFF00]">{offer.held}</span> paying now
+          </span>
+        )}
+        <span>
+          <span className="font-bold text-gray-200">{offer.left}</span> left of {offer.limit}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -102,6 +162,7 @@ function OfferCard({
   const [editError, setEditError] = useState("");
   const [details, setDetails] = useState<{ passes: StaffPassRow[]; review: StaffPassReview[] } | null>(null);
   const [showPasses, setShowPasses] = useState(false);
+  const [copied, setCopied] = useState(false);
   const status = statusOf(offer);
   const entity = { type: "vendor", id: offer.vendorId, name: offer.brandName };
 
@@ -128,6 +189,8 @@ function OfferCard({
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(offer.url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
       toast.success("Link copied", { description: "Send it to the vendor. Anyone with the link can buy these passes." });
     } catch (err) {
       console.error("[staff passes] copy failed:", err);
@@ -239,118 +302,138 @@ function OfferCard({
   };
 
   return (
-    <div className="rounded-xl border border-white/8 bg-white/[0.02] p-4 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-bold text-white">{offer.eventTitle}</p>
+    <div className="rounded-xl border border-white/8 bg-white/2 overflow-hidden">
+      {/* Event, status, settings summary */}
+      <div className="flex items-start gap-3 px-4 pt-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <p className="text-sm font-bold text-white truncate">{offer.eventTitle}</p>
+            <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider shrink-0" style={{ color: status.color }}>
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: status.color }} />
+              {status.label}
+            </span>
+          </div>
           <p className="text-xs text-gray-500 mt-0.5">
-            {naira(offer.priceNaira)} each · {PAYER_LABELS[offer.payer]}
+            {naira(offer.priceNaira)} per pass · {PAYER_LABELS[offer.payer]}
           </p>
         </div>
-        <span className="text-[10px] uppercase font-bold tracking-widest px-2.5 py-1 rounded-full" style={{ background: `${status.color}15`, color: status.color }}>
-          {status.label}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-3 gap-2 text-center">
-        {[
-          { label: "Bought", value: offer.issued, color: "#00FF41" },
-          { label: "Paying now", value: offer.held, color: "#FFFF00" },
-          { label: "Left", value: `${offer.left} / ${offer.limit}`, color: "#ccc" },
-        ].map((s) => (
-          <div key={s.label} className="rounded-lg border border-white/5 bg-black/40 py-2">
-            <p className="text-[9px] text-gray-600 uppercase tracking-widest">{s.label}</p>
-            <p className="text-sm font-bold" style={{ color: s.color }}>{s.value}</p>
-          </div>
-        ))}
-      </div>
-
-      <div>
-        <span className={labelCls}>Private link</span>
-        <div className="flex gap-2">
-          <input readOnly value={offer.url} onFocus={(e) => e.target.select()} className={inputCls + " font-mono text-xs"} aria-label="Private staff-pass link" />
-          <button type="button" onClick={copy} className={btnCls + " border-[#FFFF00]/40 text-[#FFFF00] shrink-0"}>
-            <Copy className="w-3 h-3" /> Copy
-          </button>
-        </div>
-        <p className="text-[11px] text-gray-600 mt-1.5">
-          Link made {when(offer.linkCreatedAt)}
-          {offer.lastEmailedAt ? ` · emailed to ${offer.lastEmailedTo} ${when(offer.lastEmailedAt)}` : " · not emailed yet"}
-        </p>
-      </div>
-
-      {edit ? (
-        <form onSubmit={saveEdit} className="space-y-3 rounded-lg border border-[#FFFF00]/20 p-3">
-          <SettingsFields value={edit} onChange={setEdit} />
-          <p className="text-[11px] text-gray-500">A new price only applies to passes bought from now on.</p>
-          {editError && <p className="text-xs text-[#FF3333]">{editError}</p>}
-          <div className="flex gap-2 justify-end">
-            <button type="button" onClick={() => { setEdit(null); setEditError(""); }} className={btnCls + " border-white/10 text-gray-400"}>
-              Cancel
-            </button>
-            <button type="submit" disabled={busy === "edit"} className={btnCls + " border-[#00FF41]/40 text-[#00FF41]"}>
-              {busy === "edit" ? "Saving…" : "Save"}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
+        {!edit && (
           <button
             type="button"
             onClick={() => setEdit({ priceNaira: String(offer.priceNaira), limit: String(offer.limit), payer: offer.payer })}
-            className={btnCls + " border-white/10 text-gray-300 hover:border-white/25"}
+            className="w-8 h-8 flex items-center justify-center rounded-lg border border-white/10 text-gray-500 hover:text-white hover:border-white/25 transition-colors"
+            aria-label="Edit price, number of passes and who pays"
+            title="Edit"
           >
-            <Pencil className="w-3 h-3" /> Edit
+            <Pencil className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={togglePause} disabled={!!busy} className={btnCls + " border-white/10 text-gray-300 hover:border-white/25"}>
-            {offer.active ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />} {offer.active ? "Pause" : "Resume"}
+        )}
+        <ActionMenu
+          label={`${offer.brandName} staff passes for ${offer.eventTitle}`}
+          items={[
+            {
+              label: offer.active ? "Pause link" : "Resume link",
+              icon: offer.active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />,
+              onClick: togglePause,
+              disabled: !!busy,
+            },
+            { label: "Make a new link", icon: <RefreshCw className="w-3.5 h-3.5" />, onClick: newLink, danger: true, disabled: !!busy },
+          ]}
+        />
+      </div>
+
+      <div className="px-4 py-4 space-y-4">
+        {edit ? (
+          <form onSubmit={saveEdit} className="space-y-3">
+            <SettingsFields value={edit} onChange={setEdit} />
+            <p className="text-[11px] text-gray-500">A new price only applies to passes bought from now on.</p>
+            {editError && <p className="text-xs text-[#FF3333]">{editError}</p>}
+            <div className="flex gap-2 justify-end">
+              <button type="button" onClick={() => { setEdit(null); setEditError(""); }} className={ghostBtn}>
+                Cancel
+              </button>
+              <button type="submit" disabled={busy === "edit"} className={primaryBtn}>
+                {busy === "edit" ? "Saving…" : "Save changes"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <UsageBar offer={offer} />
+        )}
+
+        {/* The private link */}
+        <div className="rounded-lg border border-white/8 bg-black/40 p-2 pl-3 flex items-center gap-2">
+          <input
+            readOnly
+            value={offer.url}
+            onFocus={(e) => e.target.select()}
+            className="flex-1 min-w-0 bg-transparent font-mono text-xs text-gray-300 focus:outline-none truncate"
+            aria-label="Private staff-pass link"
+          />
+          <button type="button" onClick={copy} className={`${btnCls} h-8 ${copied ? "border-[#00FF41]/50 text-[#00FF41]" : "border-white/10 text-gray-300 hover:text-white hover:border-white/25"}`}>
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copied ? "Copied" : "Copy"}
           </button>
-          <button type="button" onClick={newLink} disabled={!!busy} className={btnCls + " border-[#FF3333]/40 text-[#FF3333]"}>
-            <RefreshCw className="w-3 h-3" /> New link
-          </button>
-          <button type="button" onClick={email} disabled={!!busy} className={btnCls + " border-white/10 text-gray-300 hover:border-white/25"}>
-            <Mail className="w-3 h-3" /> {busy === "email" ? "Sending…" : "Email link"}
-          </button>
-          <button type="button" onClick={loadPasses} disabled={busy === "passes"} className={btnCls + " border-[#00FF41]/30 text-[#00FF41]"}>
-            <Users className="w-3 h-3" /> {showPasses ? "Hide passes" : busy === "passes" ? "Loading…" : `Passes bought (${offer.issued})`}
+          <button type="button" onClick={email} disabled={!!busy} className={`${btnCls} h-8 border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10`}>
+            <Mail className="w-3.5 h-3.5" /> {busy === "email" ? "Sending…" : "Email"}
           </button>
         </div>
-      )}
+        <p className="text-[11px] text-gray-600 -mt-2">
+          Made {when(offer.linkCreatedAt)}
+          {offer.lastEmailedAt ? ` · emailed to ${offer.lastEmailedTo}, ${when(offer.lastEmailedAt)}` : " · not emailed yet"}
+          {!offer.active && <span className="text-gray-400"> · paused: the link shows &quot;not available&quot;</span>}
+        </p>
+      </div>
+
+      {/* Passes bought */}
+      <button
+        type="button"
+        onClick={loadPasses}
+        disabled={busy === "passes"}
+        aria-expanded={showPasses}
+        className="w-full flex items-center justify-between px-4 py-2.5 border-t border-white/6 text-xs text-gray-400 hover:text-white hover:bg-white/3 transition-colors disabled:opacity-60"
+      >
+        <span className="font-bold uppercase tracking-wider text-[11px]">
+          {busy === "passes" ? "Loading…" : `Passes bought (${offer.issued})`}
+        </span>
+        <ChevronDown className={`w-4 h-4 transition-transform ${showPasses ? "rotate-180" : ""}`} />
+      </button>
 
       {showPasses && details && (
-        <div className="space-y-3">
+        <div className="border-t border-white/6">
           {details.review.length > 0 && (
-            <div className="rounded-lg border border-[#FF3333]/40 p-3 space-y-2">
-              <p className="text-xs font-bold text-[#FF3333]">Payments awaiting review / refund ({details.review.length})</p>
+            <div className="m-3 rounded-lg border border-[#FF3333]/40 bg-[#FF3333]/5 p-3 space-y-1.5">
+              <p className="text-xs font-bold text-[#FF3333]">Paid but no pass issued: refund in Paystack ({details.review.length})</p>
               {details.review.map((r) => (
                 <p key={r.reference} className="text-xs text-gray-400 break-all">
                   {r.payerName} ({r.payerEmail}) · {r.count} pass{r.count === 1 ? "" : "es"} · {naira(r.amountKobo / 100)} · {r.reference}
                 </p>
               ))}
-              <p className="text-[11px] text-gray-500">No passes were issued for these. Refund them in Paystack.</p>
             </div>
           )}
           {details.passes.length === 0 ? (
-            <p className="text-xs text-gray-500 py-2">No passes bought yet.</p>
+            <p className="text-xs text-gray-500 px-4 py-4">No passes bought yet.</p>
           ) : (
-            <div className="rounded-lg border border-white/5 divide-y divide-white/5">
-              {details.passes.map((p) => (
-                <div key={p.reference} className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm text-white">{p.name}</p>
-                    <p className="text-xs text-gray-500 break-all">
-                      {p.email} · {p.reference}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs text-gray-300">{naira(p.amountKobo / 100)} · {p.paidByVendor ? "paid by vendor" : "paid by staff"}</p>
-                    <p className={"text-[11px] " + (p.status === "confirmed" ? "text-[#00FF41]" : "text-gray-500")}>
-                      {p.status === "confirmed" ? `Scanned ${when(p.scannedAt)}${p.scannedBy ? ` by ${p.scannedBy}` : ""}` : "Not scanned yet"}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <ul className="divide-y divide-white/5">
+              {details.passes.map((p) => {
+                const scanned = p.status === "confirmed";
+                return (
+                  <li key={p.reference} className="px-4 py-2.5 flex items-center gap-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-white truncate">{p.name}</p>
+                      <p className="text-[11px] text-gray-500 truncate" title={`${p.email} · ${p.reference}`}>
+                        {p.email} · {naira(p.amountKobo / 100)} · {p.paidByVendor ? "vendor paid" : "staff paid"}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider shrink-0 ${scanned ? "text-[#00FF41]" : "text-gray-600"}`}
+                      title={scanned ? `Scanned ${when(p.scannedAt)}${p.scannedBy ? ` by ${p.scannedBy}` : ""}` : undefined}
+                    >
+                      {scanned ? `In · ${when(p.scannedAt)}` : "Not in yet"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
       )}
@@ -437,6 +520,8 @@ export default function StaffPassModal({ vendor, onClose }: { vendor: DanVendor;
     }
   };
 
+  const logo = vendor.logoUrl || vendor.imageUrl;
+
   return (
     <motion.div
       className="fixed inset-0 z-[500] flex items-end sm:items-center justify-center sm:p-4"
@@ -448,28 +533,45 @@ export default function StaffPassModal({ vendor, onClose }: { vendor: DanVendor;
     >
       <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={saving ? undefined : onClose} />
       <motion.div
-        className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-white/10 bg-[#0a0a0a] overflow-hidden"
+        className="relative w-full max-w-xl max-h-[92vh] flex flex-col rounded-t-2xl sm:rounded-2xl border border-white/10 bg-[#0a0a0a] overflow-hidden"
         initial={{ y: 30, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
       >
-        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-white/8 flex-shrink-0">
-          <div>
-            <h2 className="text-base font-bold uppercase tracking-widest text-[#FFFF00]">Staff passes · {vendor.brandName}</h2>
-            <p className="text-gray-500 text-xs mt-1 leading-relaxed max-w-xl">
-              Passes for {vendor.brandName}&apos;s staff, bought on a private link. Each pass has the staff member&apos;s name,
-              has no entry time, and doesn&apos;t count towards the event&apos;s public tickets. Coupons don&apos;t apply.
-            </p>
+        {/* Header */}
+        <div className="flex items-center gap-3 px-5 py-4 border-b border-white/8 shrink-0">
+          <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/5 flex items-center justify-center shrink-0">
+            {logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={logo} alt="" className="w-full h-full object-cover" />
+            ) : (
+              <Store className="w-5 h-5 text-gray-700" />
+            )}
           </div>
-          <button onClick={onClose} className="text-gray-600 hover:text-white" aria-label="Close">
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] uppercase tracking-widest text-[#FFFF00] flex items-center gap-1.5">
+              <IdCardLanyard className="w-3 h-3" /> Staff passes
+            </p>
+            <h2 className="text-base font-bold text-white truncate">{vendor.brandName}</h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-gray-500 hover:text-white hover:bg-white/5 transition-colors"
+            aria-label="Close"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+          <p className="text-xs text-gray-500 leading-relaxed">
+            Staff buy on a private link. Each pass carries the person&apos;s name for the ID check at the gate, has no entry
+            time, and doesn&apos;t use up the event&apos;s public tickets. Coupons don&apos;t apply.
+          </p>
+
           {loading ? (
             <div className="space-y-3">
               {[1, 2].map((i) => (
-                <div key={i} className="h-32 rounded-xl bg-white/5 animate-pulse" />
+                <div key={i} className="h-40 rounded-xl bg-white/5 animate-pulse" />
               ))}
             </div>
           ) : loadError ? (
@@ -481,26 +583,28 @@ export default function StaffPassModal({ vendor, onClose }: { vendor: DanVendor;
               ))}
 
               {creating ? (
-                <form onSubmit={create} className="rounded-xl border border-[#FFFF00]/25 p-4 space-y-4">
-                  <p className="text-xs font-bold text-white uppercase tracking-widest flex items-center gap-2">
-                    <Link2 className="w-3.5 h-3.5 text-[#FFFF00]" /> New staff passes
-                  </p>
+                <form onSubmit={create} className="rounded-xl border border-white/10 bg-white/2 p-4 space-y-4">
+                  <p className="text-sm font-bold text-white">{offers.length ? "Passes for another event" : "Set up staff passes"}</p>
                   <div>
-                    <label className={labelCls}>Event</label>
-                    <select
-                      className={inputCls + " cursor-pointer"}
-                      value={form.eventId}
-                      onChange={(e) => setForm({ ...form, eventId: e.target.value })}
-                      required
-                    >
-                      <option value="" className="bg-[#0a0a0a]">Choose an event…</option>
-                      {openEvents.map((ev) => (
-                        <option key={ev.id} value={ev.id} className="bg-[#0a0a0a]">
-                          {ev.title}
-                          {ev.status === "draft" ? " (draft)" : ""}
-                        </option>
-                      ))}
-                    </select>
+                    <label className={labelCls} htmlFor="sp-event">Event</label>
+                    <div className="relative">
+                      <select
+                        id="sp-event"
+                        className={inputCls + " cursor-pointer appearance-none pr-9"}
+                        value={form.eventId}
+                        onChange={(e) => setForm({ ...form, eventId: e.target.value })}
+                        required
+                      >
+                        <option value="" className="bg-[#0a0a0a]">Choose an event…</option>
+                        {openEvents.map((ev) => (
+                          <option key={ev.id} value={ev.id} className="bg-[#0a0a0a]">
+                            {ev.title}
+                            {ev.status === "draft" ? " (draft)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-gray-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
                     {openEvents.length === 0 && (
                       <p className="text-[11px] text-gray-500 mt-1.5">
                         {events.some((e) => !e.isPast && e.status !== "ended")
@@ -511,13 +615,13 @@ export default function StaffPassModal({ vendor, onClose }: { vendor: DanVendor;
                   </div>
                   <SettingsFields value={form} onChange={(v) => setForm({ ...form, ...v })} />
                   {formError && <p className="text-xs text-[#FF3333]">{formError}</p>}
-                  <div className="flex gap-2 justify-end">
+                  <div className="flex gap-2 justify-end pt-1">
                     {offers.length > 0 && (
-                      <button type="button" onClick={() => { setCreating(false); setFormError(""); }} className={btnCls + " border-white/10 text-gray-400"}>
+                      <button type="button" onClick={() => { setCreating(false); setFormError(""); }} className={ghostBtn}>
                         Cancel
                       </button>
                     )}
-                    <button type="submit" disabled={saving} className={btnCls + " border-[#00FF41]/40 text-[#00FF41]"}>
+                    <button type="submit" disabled={saving || openEvents.length === 0} className={primaryBtn}>
                       {saving ? "Creating…" : "Create link"}
                     </button>
                   </div>
@@ -526,9 +630,9 @@ export default function StaffPassModal({ vendor, onClose }: { vendor: DanVendor;
                 <button
                   type="button"
                   onClick={() => setCreating(true)}
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-dashed border-white/15 text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/40 text-xs font-bold uppercase tracking-widest transition-all"
+                  className="w-full flex items-center justify-center gap-2 h-11 rounded-xl border border-dashed border-white/15 text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/40 text-[11px] font-bold uppercase tracking-wider transition-colors"
                 >
-                  <Plus className="w-4 h-4" /> Staff passes for another event
+                  <Plus className="w-4 h-4" /> Passes for another event
                 </button>
               )}
             </>
