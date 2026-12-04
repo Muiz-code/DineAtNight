@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction } from "@/lib/adminLog";
 import ImageUpload from "@/app/_components/ImageUpload";
@@ -53,6 +53,7 @@ import {
   Eye,
   EyeOff,
   Download,
+  MoreHorizontal,
 } from "lucide-react";
 
 const inputCls =
@@ -1138,235 +1139,141 @@ export default function AdminVendorsPage() {
               </span>
             </div>
           ) : (
-            currentList.map((v) => (
-              <div
-                key={v.id}
-                className="flex flex-col sm:flex-row sm:items-center gap-4 px-5 py-4 rounded-xl border border-white/8 bg-white/[0.02] group"
-              >
-                <div className="flex items-center gap-4 flex-shrink-0">
-                {activeTab === "approved" && (
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.includes(v.id!)}
-                    onChange={() => toggleSelected(v.id!)}
-                    className="w-4 h-4 accent-[#00FF41] cursor-pointer flex-shrink-0"
-                    aria-label={`Select ${v.brandName}`}
-                  />
-                )}
-                {/* Thumbnail — logo circle overlaid on food photo */}
-                <div className="relative flex-shrink-0">
-                  {v.imageUrl || v.logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={v.imageUrl || v.logoUrl}
-                      alt={v.brandName}
-                      className="w-14 h-14 rounded-lg object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
-                    />
-                  ) : (
-                    <div className="w-14 h-14 rounded-lg bg-white/5 flex items-center justify-center">
-                      <Store className="w-6 h-6 text-gray-700" />
-                    </div>
-                  )}
-                  {v.logoUrl && v.imageUrl && v.logoUrl !== v.imageUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={v.logoUrl}
-                      alt="logo"
-                      className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full object-contain border border-[#FFFF00]/40 bg-[#080808] p-0.5"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = "none";
-                      }}
-                    />
-                  )}
-                  {!v.logoUrl && (v.imageUrls?.length ?? 0) > 1 && (
-                    <span className="absolute -bottom-1 -right-1 text-[8px] font-bold px-1 py-0.5 rounded bg-[#FFFF00] text-black leading-none">
-                      {v.imageUrls!.length}
-                    </span>
-                  )}
-                </div>
-                </div>
-
-                {/* Info */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-white text-sm">
-                      {v.brandName}
-                    </span>
-                    <StatusBadge status={v.status} />
-                    {v.pinned && (
-                      <span className="flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border border-[#FFFF00]/40 text-[#FFFF00] uppercase tracking-widest font-bold">
-                        <Pin className="w-3 h-3" /> Pinned
-                      </span>
+            currentList.map((v) => {
+              // In the re-applying tab, actions are based on the vendor's actual status
+              const effectiveStatus =
+                activeTab === "reapplying" ? v.status : (activeTab as DanVendor["status"]);
+              const approved = effectiveStatus === "approved";
+              const thumb = v.logoUrl || v.imageUrl;
+              const tags = [
+                ...getVendorCategories(v),
+                ...((v.events?.length ?? 0) > 0 ? [`${v.events!.length} event${v.events!.length > 1 ? "s" : ""}`] : []),
+              ];
+              const menu: RowMenuItem[] = [
+                ...(approved
+                  ? [
+                      {
+                        label: v.pinned ? "Unpin" : "Pin to top of the site",
+                        icon: v.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />,
+                        onClick: () => togglePin(v),
+                      },
+                      { label: "Resend approval email", icon: <Mail className="w-3.5 h-3.5" />, onClick: () => handleResendApproval(v) },
+                    ]
+                  : []),
+                ...(effectiveStatus === "declined"
+                  ? [{ label: "Move back to pending", icon: <RotateCcw className="w-3.5 h-3.5" />, onClick: () => handleResubmit(v) }]
+                  : []),
+                ...(approved
+                  ? [{ label: "Revoke approval", icon: <X className="w-3.5 h-3.5" />, onClick: () => openRevoke(v), danger: true }]
+                  : []),
+                { label: "Delete vendor", icon: <Trash2 className="w-3.5 h-3.5" />, onClick: () => setDeleteTarget(v), danger: true },
+              ];
+              return (
+                <div
+                  key={v.id}
+                  className="flex flex-col md:flex-row md:items-center gap-3 md:gap-5 px-4 py-3 rounded-xl border border-white/8 bg-white/2 hover:border-white/15 transition-colors"
+                >
+                  {/* Who */}
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    {activeTab === "approved" && (
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(v.id!)}
+                        onChange={() => toggleSelected(v.id!)}
+                        className="w-4 h-4 accent-[#00FF41] cursor-pointer shrink-0"
+                        aria-label={`Select ${v.brandName}`}
+                      />
                     )}
-                    {v.status === "approved" && <VisibilityBadge live={!!v.published} />}
-                    {v.package === "mini_market" && <PackageBadge />}
-                    {isReapplicant(v) && (
-                      <span
-                        title="This vendor applied before (an older record has the same brand name or email)"
-                        className="text-[10px] px-2 py-0.5 rounded-full border border-[#FFFF00]/40 text-[#FFFF00] uppercase tracking-widest font-bold"
-                      >
-                        ↩ Re-applicant
-                      </span>
-                    )}
-                  </div>
-                  {/* Category chips */}
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {getVendorCategories(v).map((cat) => (
-                      <span
-                        key={cat}
-                        className="text-[9px] px-1.5 py-0.5 rounded border border-white/10 text-gray-500 uppercase tracking-wide"
-                      >
-                        {cat}
-                      </span>
-                    ))}
-                    {(v.events?.length ?? 0) > 0 && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded border border-white/8 text-gray-600 uppercase tracking-wide">
-                        {v.events!.length} event
-                        {v.events!.length > 1 ? "s" : ""}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-gray-500 text-xs mt-0.5 truncate">
-                    {v.ownerName} · {v.email}
-                  </p>
-                  {v.declineReason && activeTab === "declined" && (
-                    <p className="text-[#FF3333] text-xs mt-0.5 truncate opacity-70">
-                      Reason: {v.declineReason}
-                    </p>
-                  )}
-                </div>
-
-                {/* Actions */}
-                {(() => {
-                  // In the re-applying tab, actions are based on the vendor's actual status
-                  const effectiveStatus =
-                    activeTab === "reapplying"
-                      ? v.status
-                      : (activeTab as DanVendor["status"]);
-                  return (
-                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap flex-shrink-0">
-                      {/* Pin to top of the public list (approved vendors only) */}
-                      {v.status === "approved" && (
-                        <button
-                          onClick={() => togglePin(v)}
-                          title={v.pinned ? "Unpin — stop showing first" : "Pin — always show first on the site"}
-                          className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all ${
-                            v.pinned
-                              ? "border-[#FFFF00]/50 text-[#FFFF00] hover:border-[#FFFF00]"
-                              : "border-white/10 text-gray-400 hover:text-white hover:border-white/25"
-                          }`}
-                        >
-                          {v.pinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
-                          {v.pinned ? "Unpin" : "Pin"}
-                        </button>
-                      )}
-
-                      {/* View details */}
-                      <button
-                        onClick={() => setDetailVendor(v)}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-white/10 text-gray-400 hover:text-white hover:border-white/25"
-                      >
-                        View <ChevronRight className="w-3 h-3" />
-                      </button>
-
-                      {effectiveStatus === "pending" && (
-                        <>
-                          <button
-                            onClick={() => handleApprove(v)}
-                            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all"
-                            style={{
-                              borderColor: "rgba(0,255,65,0.4)",
-                              color: "#00FF41",
-                            }}
-                          >
-                            <Check className="w-3.5 h-3.5" /> Approve
-                          </button>
-                          <button
-                            onClick={() => openDecline(v)}
-                            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all"
-                            style={{
-                              borderColor: "rgba(255,51,51,0.4)",
-                              color: "#FF3333",
-                            }}
-                          >
-                            <X className="w-3.5 h-3.5" /> Decline
-                          </button>
-                        </>
-                      )}
-
-                      {effectiveStatus === "approved" && (
-                        <PublishToggle
-                          live={!!v.published}
-                          disabled={publishing}
-                          onToggle={() => handlePublish([v], !v.published)}
-                        />
-                      )}
-
-                      {effectiveStatus === "approved" && (
-                        <ResendEmailButton
-                          status={resendStatus[v.id!]}
-                          onClick={() => handleResendApproval(v)}
-                        />
-                      )}
-
-                      {effectiveStatus === "approved" && (
-                        <button
-                          onClick={() => setStaffPassVendor(v)}
-                          title="Event passes for this vendor's staff: private link, price, how many"
-                          className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-[#FFFF00]/30 text-[#FFFF00] hover:border-[#FFFF00]"
-                        >
-                          <IdCardLanyard className="w-3.5 h-3.5" /> Staff passes
-                        </button>
-                      )}
-
-                      {effectiveStatus === "approved" && (
-                        <button
-                          onClick={() => openRevoke(v)}
-                          className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all"
-                          style={{
-                            borderColor: "rgba(255,51,51,0.4)",
-                            color: "#FF3333",
+                    <button
+                      onClick={() => setDetailVendor(v)}
+                      className="shrink-0 w-11 h-11 rounded-lg overflow-hidden bg-white/5 flex items-center justify-center"
+                      aria-label={`View ${v.brandName}`}
+                    >
+                      {thumb ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={thumb}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).style.display = "none";
                           }}
+                        />
+                      ) : (
+                        <Store className="w-5 h-5 text-gray-700" />
+                      )}
+                    </button>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          onClick={() => setDetailVendor(v)}
+                          className="font-bold text-white text-sm truncate hover:text-[#FFFF00] transition-colors text-left"
                         >
-                          <X className="w-3.5 h-3.5" /> Revoke
+                          {v.brandName}
                         </button>
-                      )}
-
-                      {effectiveStatus === "declined" && (
-                        <>
-                          <button
-                            onClick={() => handleApprove(v)}
-                            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all"
-                            style={{
-                              borderColor: "rgba(0,255,65,0.4)",
-                              color: "#00FF41",
-                            }}
+                        {v.pinned && <Pin className="w-3 h-3 text-[#FFFF00] shrink-0" aria-label="Pinned" />}
+                      </div>
+                      <p className="text-gray-500 text-xs truncate">
+                        {v.ownerName} · {v.email}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[10px] uppercase tracking-wider">
+                        <StatusDot status={v.status} />
+                        {v.package === "mini_market" && <span className="text-[#C084FC]">{PACKAGE_LABELS.mini_market}</span>}
+                        {isReapplicant(v) && (
+                          <span
+                            className="text-[#FFFF00]"
+                            title="This vendor applied before (an older record has the same brand name or email)"
                           >
-                            <Check className="w-3.5 h-3.5" /> Approve
-                          </button>
-                          <button
-                            onClick={() => handleResubmit(v)}
-                            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all border-white/10 text-gray-400 hover:text-[#FFFF00] hover:border-yellow-400/30"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
-                        </>
+                            Re-applicant
+                          </span>
+                        )}
+                        {tags.map((t) => (
+                          <span key={t} className="text-gray-600">
+                            · {t}
+                          </span>
+                        ))}
+                      </div>
+                      {v.declineReason && activeTab === "declined" && (
+                        <p className="text-[#FF3333]/70 text-xs mt-0.5 truncate">Reason: {v.declineReason}</p>
                       )}
-
-                      <button
-                        onClick={() => setDeleteTarget(v)}
-                        className="w-8 h-8 rounded-lg border transition-all border-white/8 text-gray-600 hover:text-[#FF3333] hover:border-red-400/25 flex items-center justify-center"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
                     </div>
-                  );
-                })()}
-              </div>
-            ))
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex items-center gap-2 shrink-0 pl-7 md:pl-0">
+                    {(effectiveStatus === "pending" || effectiveStatus === "declined") && (
+                      <button onClick={() => handleApprove(v)} className={`${rowBtnCls} border-[#00FF41]/40 text-[#00FF41] hover:bg-[#00FF41]/10`}>
+                        <Check className="w-3.5 h-3.5" /> Approve
+                      </button>
+                    )}
+                    {effectiveStatus === "pending" && (
+                      <button onClick={() => openDecline(v)} className={`${rowBtnCls} border-[#FF3333]/40 text-[#FF3333] hover:bg-[#FF3333]/10`}>
+                        <X className="w-3.5 h-3.5" /> Decline
+                      </button>
+                    )}
+                    {approved && (
+                      <PublishToggle live={!!v.published} disabled={publishing} onToggle={() => handlePublish([v], !v.published)} />
+                    )}
+                    {approved && (
+                      <button
+                        onClick={() => setStaffPassVendor(v)}
+                        title="Event passes for this vendor's staff: private link, price, how many"
+                        className={`${rowBtnCls} border-white/10 text-gray-300 hover:text-[#FFFF00] hover:border-[#FFFF00]/40`}
+                      >
+                        <IdCardLanyard className="w-3.5 h-3.5" /> Staff passes
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setDetailVendor(v)}
+                      className={`${rowBtnCls} border-white/10 text-gray-300 hover:text-white hover:border-white/25`}
+                    >
+                      View <ChevronRight className="w-3 h-3" />
+                    </button>
+                    <RowMenu label={v.brandName} items={menu} />
+                  </div>
+                </div>
+              );
+            })
           )}
         </motion.div>
       </AnimatePresence>
@@ -2664,6 +2571,91 @@ function ResendEmailButton({
   );
 }
 
+/** Shared look for the small buttons on each vendor row. */
+const rowBtnCls =
+  "flex items-center gap-1.5 h-8 px-3 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition-colors disabled:opacity-50";
+
+const STATUS_DOT: Record<DanVendor["status"], { label: string; color: string }> = {
+  pending: { label: "Pending", color: "#FFFF00" },
+  approved: { label: "Approved", color: "#00FF41" },
+  declined: { label: "Declined", color: "#FF3333" },
+};
+
+/** Compact status for list rows: a coloured dot and the word. */
+function StatusDot({ status }: { status: DanVendor["status"] }) {
+  const s = STATUS_DOT[status] ?? STATUS_DOT.pending;
+  return (
+    <span className="flex items-center gap-1.5 font-bold" style={{ color: s.color }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: s.color }} />
+      {s.label}
+    </span>
+  );
+}
+
+type RowMenuItem = { label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean };
+
+/** The "⋯" menu on a vendor row: less-used and destructive actions. */
+function RowMenu({ label, items }: { label: string; items: RowMenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const firstDanger = items.findIndex((i) => i.danger);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`More actions for ${label}`}
+        className={`${rowBtnCls} w-8 px-0 justify-center ${
+          open ? "border-white/25 text-white" : "border-white/10 text-gray-500 hover:text-white hover:border-white/25"
+        }`}
+      >
+        <MoreHorizontal className="w-4 h-4" />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-full mt-1 z-30 min-w-48 rounded-lg border border-white/10 bg-[#0d0d0d] shadow-xl shadow-black/60 py-1"
+        >
+          {items.map((it, i) => (
+            <div key={it.label}>
+              {i === firstDanger && i > 0 && <div className="my-1 border-t border-white/8" />}
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  it.onClick();
+                }}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs text-left transition-colors ${
+                  it.danger ? "text-[#FF5555] hover:bg-[#FF3333]/10" : "text-gray-300 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                {it.icon}
+                {it.label}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Switch that shows / hides an approved vendor on the public site. */
 function PublishToggle({
   live,
@@ -2681,7 +2673,7 @@ function PublishToggle({
       onClick={onToggle}
       disabled={disabled}
       title={live ? "Hide from public site" : "Publish to public site"}
-      className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold uppercase tracking-widest border transition-all disabled:opacity-50"
+      className={`${rowBtnCls} gap-2`}
       style={{
         borderColor: live ? "rgba(0,255,65,0.4)" : "rgba(255,255,255,0.1)",
         color: live ? "#00FF41" : "rgba(255,255,255,0.45)",
@@ -2696,7 +2688,7 @@ function PublishToggle({
           style={{ left: live ? "14px" : "2px" }}
         />
       </span>
-      On site
+      {live ? "Live" : "Hidden"}
     </button>
   );
 }
