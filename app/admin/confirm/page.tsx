@@ -129,13 +129,13 @@ function ScannersPanel({
   reload: () => Promise<void>;
 }) {
   const [name, setName] = useState("");
-  const [giveOverride, setGiveOverride] = useState(false);
   const [busy, setBusy] = useState<string | null>(null); // "create" or a scanner id
   const [issued, setIssued] = useState<{ name: string; code: string } | null>(null);
   const { confirm, dialog } = useConfirm();
 
   // The one gate agent who can override (admins always can)
   const holder = scanners.find((s) => s.kind === "staff" && s.canOverride) ?? null;
+  const overrideChoices = scanners.filter((s) => s.kind === "staff" && s.status !== "revoked");
 
   const act = async (body: Record<string, string | boolean>, key: string, log: { action: string; details: string; name: string }) => {
     setBusy(key);
@@ -155,10 +155,7 @@ function ScannersPanel({
       // New codes open the one-time code window; a revoke gets a toast
       if (data.code) setIssued({ name: log.name, code: data.code });
       if (body.action === "revoke") toast.success("Scanner revoked", { description: `${log.name} is signed out and their code no longer works.` });
-      if (body.action === "create") {
-        setName("");
-        setGiveOverride(false);
-      }
+      if (body.action === "create") setName("");
       if (body.action === "set-override") {
         toast.success(body.on ? `${log.name} can now override` : `Override removed from ${log.name}`, {
           description: body.on
@@ -246,22 +243,6 @@ function ScannersPanel({
   const Actions = ({ s }: { s: ScannerSummary }) =>
     s.kind === "staff" ? (
       <div className="flex gap-2 justify-end">
-        {s.status !== "revoked" && (
-          <button
-            onClick={() => toggleOverride(s)}
-            disabled={busy === s.id}
-            title={s.canOverride ? "Take override away" : "Let them Admit anyway and change entry times (only one agent can)"}
-            aria-label={s.canOverride ? `Remove override from ${s.name}` : `Give override to ${s.name}`}
-            aria-pressed={s.canOverride}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest border transition-all disabled:opacity-40 whitespace-nowrap ${
-              s.canOverride
-                ? "border-[#FF9F1C]/50 bg-[#FF9F1C]/10 text-[#FF9F1C] hover:bg-[#FF9F1C]/20"
-                : "border-white/10 text-gray-300 hover:text-[#FF9F1C] hover:border-[#FF9F1C]/40"
-            }`}
-          >
-            <ShieldCheck className="w-3 h-3" /> Override
-          </button>
-        )}
         <button
           onClick={() => newCode(s)}
           disabled={busy === s.id}
@@ -303,13 +284,12 @@ function ScannersPanel({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            act({ action: "create", name, canOverride: giveOverride }, "create", {
+            act({ action: "create", name }, "create", {
               action: "CREATE_SCANNER",
-              details: `Added ticket scanner "${name.trim()}"${giveOverride ? ` with gate override${holder ? ` (removed from "${holder.name}")` : ""}` : ""}`,
+              details: `Added ticket scanner "${name.trim()}"`,
               name: name.trim(),
             });
           }}
-          className="space-y-2"
         >
           <div className="flex gap-2">
           <input
@@ -328,30 +308,46 @@ function ScannersPanel({
             <Plus className="w-4 h-4" /> Get code
           </button>
           </div>
-          <label className="flex items-start gap-2.5 text-xs text-gray-400 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={giveOverride}
-              onChange={(e) => setGiveOverride(e.target.checked)}
-              className="mt-0.5 w-4 h-4 accent-[#FF9F1C] cursor-pointer shrink-0"
-            />
-            <span>
-              Give them <strong className="text-[#FF9F1C]">override</strong>: Admit anyway, and change entry times for everyone at the gate.
-              {giveOverride && holder && <span className="text-gray-500"> {holder.name} will lose it, as only one gate agent can have it.</span>}
-            </span>
-          </label>
         </form>
 
-        <p className="flex items-center gap-1.5 text-[11px] text-gray-500">
-          <ShieldCheck className="w-3.5 h-3.5 text-[#FF9F1C] shrink-0" />
-          {holder ? (
-            <span>
-              Override at the gate: <span className="text-gray-200 font-bold">{holder.name}</span> and admins.
-            </span>
+        {/* Gate override: one seat, so one picker instead of a button per row */}
+        <div className="rounded-xl border border-[#FF9F1C]/25 bg-[#FF9F1C]/[0.04] p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex items-start gap-2.5 flex-1 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#FF9F1C]/10 text-[#FF9F1C] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-white">
+                Gate override: <span className="text-[#FF9F1C]">{holder ? holder.name : "Admins only"}</span>
+              </p>
+              <p className="text-[11px] text-gray-500 leading-relaxed mt-0.5">
+                One gate agent can Admit anyway and move entry times for everyone. Admins always can.
+              </p>
+            </div>
+          </div>
+          {overrideChoices.length > 0 ? (
+            <select
+              aria-label="Who has gate override"
+              value={holder?.id ?? ""}
+              disabled={busy !== null}
+              onChange={(e) => {
+                const next = overrideChoices.find((s) => s.id === e.target.value);
+                if (next) toggleOverride(next);
+                else if (holder) toggleOverride(holder);
+              }}
+              className="sm:w-56 px-3 py-2.5 bg-black/40 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FF9F1C] [color-scheme:dark] disabled:opacity-50 cursor-pointer"
+            >
+              <option value="">Admins only</option>
+              {overrideChoices.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
           ) : (
-            <span>Override at the gate: admins only. Give it to one gate agent with the Override button on their row.</span>
+            <p className="text-[11px] text-gray-500 sm:text-right">Add a gate agent first to give them override.</p>
           )}
-        </p>
+        </div>
 
         {requests.length > 0 && (
           <p className="rounded-lg border border-[#FFFF00]/30 bg-[#FFFF00]/5 px-3 py-2 text-xs text-[#FFFF00]">
