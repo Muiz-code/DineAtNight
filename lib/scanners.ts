@@ -58,6 +58,8 @@ type ScannerDoc = {
   newCodeRequestedAt?: Timestamp | null;
   scanCount?: number; // tickets confirmed
   admittedCount?: number; // people admitted (sum of ticket quantities)
+  /** The same two counts per event (event id → counts), from Dec 2026 on. Test tickets aren't counted. */
+  eventCounts?: Record<string, { scans?: number; admitted?: number }>;
   lastScanAt?: Timestamp | null;
   canOverride?: boolean; // staff only: the one gate agent who may override (see top of file)
 };
@@ -70,8 +72,11 @@ export type ScannerSummary = {
   /** Admins: always. Staff: true for at most one agent. */
   canOverride: boolean;
   status: "code_issued" | "logged_in" | "logged_out" | "revoked";
+  /** All-time counts */
   scanCount: number;
   admittedCount: number;
+  /** Counts per event id (the Scan page shows the current event's) */
+  eventCounts: Record<string, { scans: number; admitted: number }>;
   lastScanAt: number | null;
   createdAt: number | null;
   newCodeRequestedAt: number | null;
@@ -258,6 +263,9 @@ export async function listScanners(): Promise<ScannerSummary[]> {
         status,
         scanCount: s.scanCount ?? 0,
         admittedCount: s.admittedCount ?? 0,
+        eventCounts: Object.fromEntries(
+          Object.entries(s.eventCounts ?? {}).map(([id, c]) => [id, { scans: c?.scans ?? 0, admitted: c?.admitted ?? 0 }]),
+        ),
         lastScanAt: millis(s.lastScanAt),
         createdAt: millis(s.createdAt),
         newCodeRequestedAt: millis(s.newCodeRequestedAt),
@@ -267,6 +275,7 @@ export async function listScanners(): Promise<ScannerSummary[]> {
 }
 
 export type CheckinProgress = {
+  eventId: string;
   eventTitle: string;
   ticketsCheckedIn: number;
   ticketsSold: number; // paid + checked in
@@ -278,14 +287,20 @@ export type CheckinProgress = {
  * Gate progress for the next upcoming active event (or null if there is none).
  * Uses count/sum aggregations, so it reads no ticket documents.
  */
-export async function getCheckinProgress(): Promise<CheckinProgress | null> {
-  const db = adminDb();
-  const events = await db.collection("events").where("status", "==", "active").get();
+/** The event the gate is checking in for: the next active one (still "upcoming" on the night itself). */
+export async function currentGateEvent(): Promise<{ id: string; title: string } | null> {
+  const events = await adminDb().collection("events").where("status", "==", "active").get();
   const now = Date.now();
   const next = events.docs
     .map((d) => ({ id: d.id, title: d.get("title") as string, at: millis(d.get("date")) ?? 0, past: d.get("isPast") === true }))
-    .filter((e) => !e.past && e.at >= now - 24 * 60 * 60 * 1000) // still "upcoming" on the night itself
+    .filter((e) => !e.past && e.at >= now - 24 * 60 * 60 * 1000)
     .sort((a, b) => a.at - b.at)[0];
+  return next ? { id: next.id, title: next.title } : null;
+}
+
+export async function getCheckinProgress(): Promise<CheckinProgress | null> {
+  const db = adminDb();
+  const next = await currentGateEvent();
   if (!next) return null;
 
   const totals = async (status: "paid" | "confirmed") => {
@@ -300,6 +315,7 @@ export async function getCheckinProgress(): Promise<CheckinProgress | null> {
   };
   const [paid, confirmed] = await Promise.all([totals("paid"), totals("confirmed")]);
   return {
+    eventId: next.id,
     eventTitle: next.title,
     ticketsCheckedIn: confirmed.tickets,
     ticketsSold: paid.tickets + confirmed.tickets,
@@ -361,7 +377,15 @@ export async function parseScannerSessionValue(
  */
 export async function getScannerFromCookie(
   value: string | undefined,
-): Promise<(ScanActor & { scanCount: number; admittedCount: number; canOverride: boolean }) | null> {
+): Promise<
+  | (ScanActor & {
+      scanCount: number;
+      admittedCount: number;
+      eventCounts: ScannerDoc["eventCounts"];
+      canOverride: boolean;
+    })
+  | null
+> {
   const parsed = await parseScannerSessionValue(value);
   if (!parsed) return null;
   const snap = await scanners().doc(parsed.scannerId).get();
@@ -373,6 +397,7 @@ export async function getScannerFromCookie(
     kind: "staff",
     scanCount: s.scanCount ?? 0,
     admittedCount: s.admittedCount ?? 0,
+    eventCounts: s.eventCounts ?? {},
     canOverride: s.canOverride === true,
   };
 }
@@ -416,7 +441,14 @@ export function adminScannerId(email: string): string {
  */
 export async function getScanActor(
   req: NextRequest,
-): Promise<{ actor: ScanActor; canOverride: boolean; email?: string; scanCount?: number; admittedCount?: number } | null> {
+): Promise<{
+  actor: ScanActor;
+  canOverride: boolean;
+  email?: string;
+  scanCount?: number;
+  admittedCount?: number;
+  eventCounts?: ScannerDoc["eventCounts"];
+} | null> {
   const adminEmail = await getAdminEmail(req);
   if (adminEmail) {
     return {
@@ -427,8 +459,8 @@ export async function getScanActor(
   }
   const scanner = await getScannerFromCookie(req.cookies.get(SCANNER_COOKIE)?.value);
   if (!scanner) return null;
-  const { scanCount, admittedCount, canOverride, ...actor } = scanner;
-  return { actor, canOverride, scanCount, admittedCount };
+  const { scanCount, admittedCount, eventCounts, canOverride, ...actor } = scanner;
+  return { actor, canOverride, scanCount, admittedCount, eventCounts };
 }
 
 /* ── Gate check-in ───────────────────────────────────────────────────────── */
@@ -556,6 +588,10 @@ export async function confirmTicketScan(
         ...(actorEmail ? { email: actorEmail } : {}),
         scanCount: FieldValue.increment(1),
         admittedCount: FieldValue.increment(t.quantity ?? 1),
+        // Per event, so one event's scans (or tests) don't add to the next one's
+        ...(t.eventId && !(t as { test?: boolean }).test
+          ? { eventCounts: { [t.eventId]: { scans: FieldValue.increment(1), admitted: FieldValue.increment(t.quantity ?? 1) } } }
+          : {}),
         lastScanAt: FieldValue.serverTimestamp(),
       },
       { merge: true },

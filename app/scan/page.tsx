@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { KeyRound, LogOut, QrCode, ShieldCheck } from "lucide-react";
+import { KeyRound, LogOut, QrCode, ShieldCheck, Ticket } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
 import GateControls from "@/app/_components/GateControls";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
@@ -15,6 +15,8 @@ type Me = {
   canOverride: boolean;
   scanCount: number | null;
   admittedCount: number | null;
+  /** The event those counts are for; null = all-time */
+  countsFor?: string | null;
 };
 
 // Remembered after a staff login so a logged-out device can ask for a new code
@@ -35,7 +37,12 @@ const writeLastScanner = (id: string) => {
 const inputCls =
   "w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-center text-xl font-mono tracking-[0.25em] uppercase focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700 placeholder:tracking-normal placeholder:text-sm";
 
-function LoginScreen({ onLoggedIn, notice }: { onLoggedIn: () => void; notice: string }) {
+/**
+ * `fromTicket`: the page was opened from a ticket's QR code by someone who isn't
+ * signed in as gate staff, most likely the guest scanning their own ticket.
+ * Tell them what to do; only signed-in staff can admit a ticket.
+ */
+function LoginScreen({ onLoggedIn, notice, fromTicket = false }: { onLoggedIn: () => void; notice: string; fromTicket?: boolean }) {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -85,9 +92,25 @@ function LoginScreen({ onLoggedIn, notice }: { onLoggedIn: () => void; notice: s
 
   return (
     <div className="max-w-sm mx-auto space-y-6 pt-10">
+      {fromTicket && (
+        <div className="rounded-xl border-2 border-[#00FF41]/40 bg-[#00FF41]/[0.06] px-5 py-6 text-center space-y-2">
+          <Ticket className="w-9 h-9 text-[#00FF41] mx-auto" />
+          <h1 className="text-xl font-bold text-white uppercase tracking-widest">This is your ticket</h1>
+          <p className="text-gray-300 text-sm leading-relaxed">
+            Show this QR code at the entrance and our gate team will scan it to let you in. You don&apos;t need to do
+            anything else.
+          </p>
+          <p className="text-gray-500 text-xs">Your ticket is also in the email we sent you.</p>
+        </div>
+      )}
+
       <div className="text-center space-y-2">
-        <QrCode className="w-8 h-8 text-[#FFFF00] mx-auto" />
-        <h1 className="text-2xl font-bold text-white uppercase tracking-widest">Ticket Scanner</h1>
+        <QrCode className={`${fromTicket ? "w-6 h-6" : "w-8 h-8"} text-[#FFFF00] mx-auto`} />
+        {fromTicket ? (
+          <h2 className="text-sm font-bold text-gray-400 uppercase tracking-widest">Gate staff only</h2>
+        ) : (
+          <h1 className="text-2xl font-bold text-white uppercase tracking-widest">Ticket Scanner</h1>
+        )}
         <p className="text-gray-500 text-sm">Enter the one-time code an admin gave you.</p>
       </div>
 
@@ -107,7 +130,7 @@ function LoginScreen({ onLoggedIn, notice }: { onLoggedIn: () => void; notice: s
           spellCheck={false}
           maxLength={12}
           className={inputCls}
-          autoFocus
+          autoFocus={!fromTicket}
         />
         <button
           type="submit"
@@ -203,6 +226,7 @@ function ScanContent() {
     return (
       <LoginScreen
         notice={notice}
+        fromTicket={!!prefill.trim() && !notice}
         onLoggedIn={() => {
           setNotice("");
           setChecking(true);
@@ -229,7 +253,8 @@ function ScanContent() {
           )}
           {me.scanCount !== null && (
             <p className="text-gray-600 text-xs mt-1">
-              You&apos;ve scanned {me.scanCount} ticket{me.scanCount === 1 ? "" : "s"} · {me.admittedCount} people admitted
+              You&apos;ve scanned {me.scanCount} ticket{me.scanCount === 1 ? "" : "s"} · {me.admittedCount}{" "}
+              {me.admittedCount === 1 ? "person" : "people"} admitted{me.countsFor ? " for this event" : ""}
             </p>
           )}
         </div>

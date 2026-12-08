@@ -152,6 +152,27 @@ describe("confirmTicketScan", () => {
     expect(stats.admittedCount).toEqual(FieldValue.increment(3));
   });
 
+  it("counts scans per event, and leaves test tickets out of the event count", async () => {
+    fake.store.set("tickets/EV1", { name: "Ada", eventId: "ev2", eventTitle: "DAN", quantity: 2, status: "paid" });
+    fake.store.set("tickets/TEST1", { name: "Bo", eventId: "ev2", eventTitle: "DAN", quantity: 1, status: "paid", test: true });
+
+    await confirmTicketScan("EV1", staff);
+    const real = fake.updates.filter((u) => u.path === "scanners/s1").at(-1)!.data;
+    expect(real.eventCounts).toEqual({ ev2: { scans: FieldValue.increment(1), admitted: FieldValue.increment(2) } });
+
+    await confirmTicketScan("TEST1", staff);
+    const test = fake.updates.filter((u) => u.path === "scanners/s1").at(-1)!.data;
+    expect(test.eventCounts).toBeUndefined();
+    expect(test.scanCount).toEqual(FieldValue.increment(1));
+  });
+
+  it("lists each agent's per-event counts", async () => {
+    const { id } = await createScanner("Kemi", "Admin");
+    fake.store.set(`scanners/${id}`, { ...fake.store.get(`scanners/${id}`), eventCounts: { ev2: { scans: 4, admitted: 7 } } });
+    const s = (await listScanners()).find((x) => x.id === id)!;
+    expect(s.eventCounts).toEqual({ ev2: { scans: 4, admitted: 7 } });
+  });
+
   it("refuses a second scan and says who scanned it first", async () => {
     await confirmTicketScan("PAID1", staff);
     const res = await confirmTicketScan("PAID1", { id: "admin_x", name: "Tami", kind: "admin" });

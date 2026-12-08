@@ -69,12 +69,22 @@ function TicketResult({
         </div>
       )}
 
+      {/* Ticket type, big enough to read at a glance (e.g. send VIPs to their area) */}
+      {ticket.ticketType && !ticket.staffPass && (
+        <div className="rounded-xl border-2 px-4 py-3 text-center" style={{ borderColor: `${color}55`, background: `${color}0d` }}>
+          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-gray-400">Ticket type</p>
+          <p className="text-2xl font-black text-white uppercase tracking-wide break-words leading-tight mt-0.5">{ticket.ticketType}</p>
+          <p className="text-xs font-bold mt-1" style={{ color }}>
+            Admits {ticket.quantity} {ticket.quantity === 1 ? "person" : "people"}
+          </p>
+        </div>
+      )}
+
       <div className="border-t border-white/5 pt-4 space-y-2">
         {[
           { label: "Name", value: ticket.name },
           ...(ticket.staffPass ? [{ label: "Pass", value: staffPassLabel(ticket.staffPass.brandName) }] : []),
           { label: "Admits", value: `${ticket.quantity} ${ticket.quantity === 1 ? "person" : "people"}` },
-          ...(ticket.ticketType && !ticket.staffPass ? [{ label: "Type", value: ticket.ticketType }] : []),
           { label: "Event", value: ticket.eventTitle },
           { label: "Reference", value: ticket.reference },
         ].map((row) => (

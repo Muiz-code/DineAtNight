@@ -92,17 +92,29 @@ function Stat({ icon: Icon, label, value, sub }: { icon: typeof Users; label: st
   );
 }
 
+/**
+ * One agent's counts for the current event (so earlier events and test scans
+ * don't add up). With no upcoming event, their all-time totals.
+ */
+function countsFor(s: ScannerSummary, eventId: string | null) {
+  if (!eventId) return { scans: s.scanCount, admitted: s.admittedCount };
+  const c = s.eventCounts?.[eventId];
+  return { scans: c?.scans ?? 0, admitted: c?.admitted ?? 0 };
+}
+
 function StatCards({ scanners, progress }: { scanners: ScannerSummary[]; progress: CheckinProgress | null }) {
-  const scans = scanners.reduce((n, s) => n + s.scanCount, 0);
-  const admitted = scanners.reduce((n, s) => n + s.admittedCount, 0);
+  const eventId = progress?.eventId ?? null;
+  const scans = scanners.reduce((n, s) => n + countsFor(s, eventId).scans, 0);
+  const admitted = scanners.reduce((n, s) => n + countsFor(s, eventId).admitted, 0);
+  const scope = progress ? "This event" : "All time";
   const active = scanners.filter((s) => s.kind === "staff" && s.status === "logged_in").length;
   const pct = progress && progress.peopleSold ? Math.round((progress.peopleCheckedIn / progress.peopleSold) * 100) : 0;
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        <Stat icon={UserCheck} label="People admitted" value={admitted} sub="All scanners" />
-        <Stat icon={Ticket} label="Tickets scanned" value={scans} sub="One ticket can admit several" />
+        <Stat icon={UserCheck} label="People admitted" value={admitted} sub={`${scope} · all scanners`} />
+        <Stat icon={Ticket} label="Tickets scanned" value={scans} sub={`${scope} · one ticket can admit several`} />
         <Stat icon={Users} label="Scanners on duty" value={active} sub={`${scanners.filter((s) => s.kind === "staff").length} staff accounts`} />
         <Stat
           icon={Activity}
@@ -251,15 +263,18 @@ function OverridePicker({
 /* ── Scanner accounts table ── */
 function ScannersPanel({
   scanners,
+  progress,
   loading,
   error,
   reload,
 }: {
   scanners: ScannerSummary[];
+  progress: CheckinProgress | null;
   loading: boolean;
   error: string;
   reload: () => Promise<void>;
 }) {
+  const eventId = progress?.eventId ?? null;
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "create" or a scanner id
   const [issued, setIssued] = useState<{ name: string; code: string } | null>(null);
@@ -370,9 +385,19 @@ function ScannersPanel({
   };
 
   const totals = scanners.reduce(
-    (t, s) => ({ scans: t.scans + s.scanCount, admitted: t.admitted + s.admittedCount }),
+    (t, s) => {
+      const c = countsFor(s, eventId);
+      return { scans: t.scans + c.scans, admitted: t.admitted + c.admitted };
+    },
     { scans: 0, admitted: 0 },
   );
+  /** All-time totals, shown small when they differ from this event's. */
+  const allTime = (s: ScannerSummary) => {
+    const c = countsFor(s, eventId);
+    return eventId && (c.scans !== s.scanCount || c.admitted !== s.admittedCount)
+      ? `All time: ${s.scanCount} ticket${s.scanCount === 1 ? "" : "s"} · ${s.admittedCount} ${s.admittedCount === 1 ? "person" : "people"}`
+      : null;
+  };
   const requests = scanners.filter((s) => s.newCodeRequestedAt && s.status !== "revoked");
 
   const StatusBadge = ({ s }: { s: ScannerSummary }) => {
@@ -522,6 +547,16 @@ function ScannersPanel({
         </div>
       ) : (
         <>
+          <p className="px-5 pt-3 text-[11px] text-gray-500">
+            {progress ? (
+              <>
+                Counts for <span className="text-gray-300">{progress.eventTitle}</span>. Test tickets and earlier events
+                aren&apos;t included.
+              </>
+            ) : (
+              "No upcoming event, so these are all-time counts."
+            )}
+          </p>
           {/* Desktop table */}
           <table className="hidden md:table w-full text-sm">
             <thead>
@@ -540,13 +575,18 @@ function ScannersPanel({
                   <td className="px-5 py-3">
                     <p className="text-white font-medium">{s.name}</p>
                     <OverrideBadge s={s} />
+                    {allTime(s) && <p className="text-[10px] text-gray-600 mt-0.5">{allTime(s)}</p>}
                     {s.newCodeRequestedAt && s.status !== "revoked" && (
                       <p className="text-[10px] text-[#FFFF00] mt-0.5">Wants a new code</p>
                     )}
                   </td>
                   <td className="px-3 py-3"><StatusBadge s={s} /></td>
-                  <td className="px-3 py-3 text-right text-gray-200 font-bold tabular-nums">{s.scanCount}</td>
-                  <td className="px-3 py-3 text-right text-gray-200 font-bold tabular-nums">{s.admittedCount}</td>
+                  <td className="px-3 py-3 text-right text-gray-200 font-bold tabular-nums" title={allTime(s) ?? undefined}>
+                    {countsFor(s, eventId).scans}
+                  </td>
+                  <td className="px-3 py-3 text-right text-gray-200 font-bold tabular-nums" title={allTime(s) ?? undefined}>
+                    {countsFor(s, eventId).admitted}
+                  </td>
                   <td className="px-3 py-3 text-gray-500 text-xs whitespace-nowrap">{timeOf(s.lastScanAt)}</td>
                   <td className="pl-2 pr-4 py-3"><Actions s={s} /></td>
                 </tr>
@@ -578,9 +618,15 @@ function ScannersPanel({
                 )}
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <p className="text-gray-500 text-xs">
-                    <span className="text-gray-200 font-bold">{s.scanCount}</span> tickets ·{" "}
-                    <span className="text-gray-200 font-bold">{s.admittedCount}</span> people
+                    <span className="text-gray-200 font-bold">{countsFor(s, eventId).scans}</span> tickets ·{" "}
+                    <span className="text-gray-200 font-bold">{countsFor(s, eventId).admitted}</span> people
                     <br />
+                    {allTime(s) && (
+                      <>
+                        <span className="text-gray-600 text-[11px]">{allTime(s)}</span>
+                        <br />
+                      </>
+                    )}
                     Last scan {timeOf(s.lastScanAt)}
                   </p>
                   <Actions s={s} />
@@ -719,7 +765,7 @@ function ScanContent() {
         {/* Tracking */}
         <div className="space-y-6 min-w-0">
           <StatCards scanners={data.scanners} progress={data.progress} />
-          <ScannersPanel scanners={data.scanners} loading={data.loading} error={data.error} reload={data.reload} />
+          <ScannersPanel scanners={data.scanners} progress={data.progress} loading={data.loading} error={data.error} reload={data.reload} />
         </div>
       </div>
     </div>
