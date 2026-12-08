@@ -38,6 +38,7 @@ import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "lucide-react";
 import { track } from "@vercel/analytics";
 import Footer from "@/app/_components/Footer";
 import SectionFadeIn from "@/app/_components/SectionFadeIn";
+import TiltCard from "@/app/_components/TiltCard";
 import InstagramProfile from "@/app/_components/InstagramProfile";
 import BigCountdown from "@/app/_components/BigCountdown";
 // import { video } from "framer-motion/client";
@@ -362,33 +363,6 @@ function VendorImageSlideshow({
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-/* ═══════════════════════════════════════════════
-   3D Tilt Card Wrapper
-═══════════════════════════════════════════════ */
-function TiltCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const el = ref.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width - 0.5;
-    const y = (e.clientY - rect.top) / rect.height - 0.5;
-    el.style.transform = `perspective(900px) rotateX(${-y * 7}deg) rotateY(${x * 7}deg) scale3d(1.03,1.03,1.03)`;
-    el.style.transition = "transform 0.12s ease";
-  };
-  const onLeave = () => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.transform = "";
-    el.style.transition = "transform 0.4s ease";
-  };
-  return (
-    <div ref={ref} onMouseMove={onMove} onMouseLeave={onLeave} className={`h-full ${className}`}>
-      {children}
     </div>
   );
 }

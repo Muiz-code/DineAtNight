@@ -4,6 +4,7 @@ import { cleanText } from "@/lib/text";
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import SectionFadeIn from "../_components/SectionFadeIn";
+import TiltCard from "@/app/_components/TiltCard";
 import VendorModal from "../_components/VendorModal";
 import Footer from "../_components/Footer";
 import Image from "next/image";
@@ -480,9 +481,9 @@ export default function VendorsClient({
   const [loadingVendors, setLoadingVendors] = useState(initialVendors === null);
   const [vendorLoadError, setVendorLoadError] = useState(false);
   const [vendorReloadKey, setVendorReloadKey] = useState(0);
-  const [activeEventTitle, setActiveEventTitle] = useState(
-    () => getCache<DanEvent[]>("dan_active_events")?.[0]?.title ?? "",
-  );
+  // Starts empty so the first render matches the server's HTML (the browser
+  // cache isn't visible there); filled from the cache right after, then live.
+  const [activeEventTitle, setActiveEventTitle] = useState("");
   const [selected, setSelected] = useState<{
     v: PublicVendor;
     palette: { color: string; glow: string };
@@ -511,6 +512,8 @@ export default function VendorsClient({
   }, [vendorReloadKey, initialVendors]);
 
   useEffect(() => {
+    const cached = getCache<DanEvent[]>("dan_active_events")?.[0]?.title;
+    if (cached) queueMicrotask(() => setActiveEventTitle((t) => t || cached));
     return subscribeActiveEvents((evs) => {
       setCache("dan_active_events", evs);
       if (evs[0]?.title) setActiveEventTitle(evs[0].title);
@@ -701,8 +704,9 @@ export default function VendorsClient({
                 {filtered.map((vendor, i) => {
                   const palette = COLORS[i % COLORS.length];
                   return (
+                    // Tilts towards the mouse like the home vendor row; h-full keeps cards in a row the same height
+                    <TiltCard key={vendor.id ?? vendor.brandName}>
                     <motion.div
-                      key={vendor.id ?? vendor.brandName}
                       layout
                       className="relative group rounded-2xl overflow-hidden border cursor-pointer flex flex-col h-full"
                       style={{
@@ -758,6 +762,7 @@ export default function VendorsClient({
                         </p>
                       </div>
                     </motion.div>
+                    </TiltCard>
                   );
                 })}
               </motion.div>
