@@ -56,7 +56,9 @@ describe("sold-out checkout controls", () => {
     const html = render();
     expect(inputTag(html)).toContain('max="20"');
     expect(submitTag(html)).not.toContain('disabled=');
-    expect(html).toContain('Early Bird - Sold out');
+    // Sold-out type: tagged, struck-through price, can't be picked; the next one is chosen
+    expect(html).toMatch(/<button[^>]*role="radio"[^>]*aria-checked="false"[^>]*disabled=""[^>]*aria-label="Early Bird, ₦10,000, sold out"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="Standard, ₦16,500"/);
   });
   it("stops selling a ticket type once its entry time has ended", () => {
     state.inventory!.data.tiers[0].available = 30;
@@ -64,7 +66,7 @@ describe("sold-out checkout controls", () => {
     state.inventory!.data.tiers[1].available = 0;
     state.inventory!.data.tiers[1].entryClosed = true;
     const html = render();
-    expect(html).toContain('Early Bird - Entry closed');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Early Bird, ₦10,000, entry closed"/);
     expect(inputTag(html)).toContain('disabled=""');
     expect(submitTag(html)).toContain('disabled=""');
     expect(html).toContain('Entry for this ticket type has closed');

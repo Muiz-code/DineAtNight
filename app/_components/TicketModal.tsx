@@ -384,49 +384,67 @@ export default function TicketModal({
                     {!inventory && <p role="status" className="text-xs text-gray-400">{availabilityError || "Checking ticket availability..."}</p>}
                     {hasTiers && (
                       <div>
-                        <label className={labelCls}>Ticket Type</label>
-                        <div
-                          className="grid gap-2"
-                          style={{ gridTemplateColumns: `repeat(${Math.min(event.ticketTypes!.length, 3)}, 1fr)` }}
-                        >
+                        <p id="ticket-type-label" className={labelCls}>Ticket Type</p>
+                        {/* One row per ticket type, price large on the right so it's obvious */}
+                        <div role="radiogroup" aria-labelledby="ticket-type-label" className="space-y-2">
                           {event.ticketTypes!.map((tier, tierIdx) => {
                             const active = ticketType === tier.name;
                             const closed = !!tierInfo(tier.name)?.entryClosed;
                             const left = closed ? 0 : tierInfo(tier.name)?.available;
-                            const offLabel = closed ? " - Entry closed" : " - Sold out";
+                            const off = left === 0;
+                            const offLabel = closed ? "Entry closed" : "Sold out";
                             return (
                               <button
                                 key={`${tier.name}-${tierIdx}`}
                                 type="button"
-                                disabled={!inventory || left === 0}
-                                aria-label={tier.name + (left === 0 ? offLabel.toLowerCase() : "")}
+                                role="radio"
+                                aria-checked={active}
+                                disabled={!inventory || off}
+                                aria-label={`${tier.name}, ₦${priceOf(tier).toLocaleString()}${off ? `, ${offLabel.toLowerCase()}` : ""}`}
                                 onClick={() => { setTicketType(tier.name); setForm(p => ({ ...p, quantity: 1 })); }}
-                                className="flex flex-col items-center gap-0.5 py-3 px-2 rounded-xl border text-center transition-all duration-200"
+                                className={`w-full flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition-all duration-200 ${
+                                  off ? "cursor-not-allowed" : "cursor-pointer hover:border-white/25"
+                                }`}
                                 style={{
                                   borderColor: active ? "#FFFF00" : "rgba(255,255,255,0.1)",
                                   background: active ? "rgba(255,255,0,0.07)" : "rgba(255,255,255,0.02)",
-                                  boxShadow: active ? "0 0 12px rgba(255,255,0,0.15)" : "none",
-                                  opacity: left === 0 ? 0.45 : 1,
-                                  cursor: left === 0 ? "not-allowed" : "pointer",
+                                  boxShadow: active ? "0 0 14px rgba(255,255,0,0.15)" : "none",
                                 }}
                               >
+                                {/* Radio dot */}
                                 <span
-                                  className="text-xs font-bold uppercase tracking-widest"
-                                  style={{ color: active ? "#FFFF00" : "rgba(255,255,255,0.55)" }}
+                                  aria-hidden
+                                  className="shrink-0 w-[18px] h-[18px] rounded-full border-2 flex items-center justify-center"
+                                  style={{ borderColor: active ? "#FFFF00" : off ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.3)" }}
                                 >
-                                  {tier.name}{left === 0 ? offLabel : ""}
+                                  {active && <span className="w-2 h-2 rounded-full bg-[#FFFF00]" />}
+                                </span>
+                                <span className="flex-1 min-w-0">
+                                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span
+                                      className="text-sm font-bold uppercase tracking-wider leading-tight"
+                                      style={{ color: off ? "rgba(255,255,255,0.3)" : active ? "#FFFF00" : "#fff" }}
+                                    >
+                                      {tier.name}
+                                    </span>
+                                    {off && (
+                                      <span className="rounded-full border border-[#FF3333]/40 px-2 py-px text-[9px] font-bold uppercase tracking-widest text-[#FF3333]/80">
+                                        {offLabel}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {entryLabel(tier) && (
+                                    <span className="block text-[11px] mt-0.5" style={{ color: off ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.45)" }}>
+                                      Entry {entryLabel(tier)}
+                                    </span>
+                                  )}
                                 </span>
                                 <span
-                                  className="text-[11px] font-medium"
-                                  style={{ color: active ? "#FFFF00" : "rgba(255,255,255,0.35)" }}
+                                  className={`shrink-0 text-lg font-black tabular-nums ${off ? "line-through" : ""}`}
+                                  style={{ color: off ? "rgba(255,255,255,0.25)" : active ? "#FFFF00" : "#fff" }}
                                 >
                                   ₦{priceOf(tier).toLocaleString()}
                                 </span>
-                                {entryLabel(tier) && (
-                                  <span className="text-[10px]" style={{ color: active ? "rgba(255,255,0,0.75)" : "rgba(255,255,255,0.3)" }}>
-                                    Entry {entryLabel(tier)}
-                                  </span>
-                                )}
                               </button>
                             );
                           })}

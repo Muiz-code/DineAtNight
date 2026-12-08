@@ -15,7 +15,7 @@ const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://cdn.lordicon.com https://va.vercel-scripts.com`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://firebasestorage.googleapis.com https://*.pinimg.com",
+  "img-src 'self' data: blob: https://images.unsplash.com https://res.cloudinary.com https://firebasestorage.googleapis.com https://*.pinimg.com https://tile.openstreetmap.org",
   "media-src 'self' blob: https://res.cloudinary.com https://firebasestorage.googleapis.com",
   "font-src 'self' data:",
   // Firestore, Auth (identitytoolkit/securetoken), Storage, Lordicon animations, Vercel Analytics

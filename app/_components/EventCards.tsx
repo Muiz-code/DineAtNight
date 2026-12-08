@@ -16,7 +16,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Calendar, Camera, ChevronDown, MapPin } from "lucide-react";
 import CardCountdown from "./CardCountdown";
-import { useDirectionsUrl } from "./VenueLocation";
+import VenueLocation, { useDirectionsUrl } from "./VenueLocation";
 import type { DanEvent } from "@/lib/firestore";
 
 const YELLOW = "#FFFF00";
@@ -271,6 +271,9 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
           </motion.button>
         </div>
       </div>
+
+      {/* Location stub (map under the poster), when the admin has set the venue's map */}
+      <VenueLocation ev={ev} />
     </motion.article>
   );
 }
