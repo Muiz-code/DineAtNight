@@ -15,7 +15,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { Calendar, Camera, ChevronDown, MapPin } from "lucide-react";
-import CardCountdown from "./CardCountdown";
 import VenueLocation, { useDirectionsUrl } from "./VenueLocation";
 import type { DanEvent } from "@/lib/firestore";
 
@@ -37,6 +36,14 @@ function dateParts(ev: DanEvent) {
     time: f({ hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "").toUpperCase(),
   };
 }
+
+/** One half's outline: the card edge, in the card's yellow, brighter on hover. */
+const OUTLINE =
+  "pointer-events-none absolute inset-0 z-10 border border-[#FFFF00]/25 group-hover:border-[#FFFF00]/50 transition-colors duration-300";
+
+/** The outline around a tear-line bite: a ring just outside the 14px hole, so each half draws its own half of it. */
+const RING =
+  "pointer-events-none absolute z-10 w-[30px] h-[30px] rounded-full border border-[#FFFF00]/25 group-hover:border-[#FFFF00]/50 transition-colors duration-300";
 
 const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
 
@@ -94,6 +101,9 @@ function Corners({ color }: { color: string }) {
 
 export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: DanEvent) => void }) {
   const [open, setOpen] = useState(false);
+  // Desktop: description starts at 3 lines so the poster beside it isn't cropped much
+  const [more, setMore] = useState(false);
+  const longDescription = (ev.description?.length ?? 0) > 220;
   const when = dateParts(ev);
   // Venue opens directions once an admin has set its map position
   const directions = useDirectionsUrl(ev.venueLocation?.mapUrl ? ev.venueLocation : null, ev.venue);
@@ -110,18 +120,20 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
   return (
     <motion.article
       data-event-card
-      className="relative w-full max-w-5xl mx-auto rounded-2xl border overflow-hidden grid md:grid-cols-2 group"
-      style={{
-        borderColor: "rgba(255,255,0,0.25)",
-        background: "linear-gradient(135deg, #0b0b0b, #040404)",
-        boxShadow: "0 0 30px rgba(255,255,0,0.06)",
-      }}
-      whileHover={{ borderColor: "rgba(255,255,0,0.5)", boxShadow: "0 0 40px rgba(255,255,0,0.12)" }}
+      className="relative w-full max-w-5xl mx-auto rounded-2xl overflow-hidden grid md:grid-cols-2 group"
+      // drop-shadow (not box-shadow) so the glow follows the tear-line bites instead of a straight edge over them
+      style={{ filter: "drop-shadow(0 0 15px rgba(255,255,0,0.08))" }}
+      whileHover={{ filter: "drop-shadow(0 0 20px rgba(255,255,0,0.16))" }}
     >
       <Corners color={YELLOW} />
 
       {/* Poster. The spacer gives the 4:5 height; on desktop the column can grow taller with the text. */}
-      <div className="relative overflow-hidden bg-black">
+      {/* Each half has its own outline (not the tear side) and see-through bites (.dan-stub-a/-b in globals.css) */}
+      <div className="dan-stub-a relative overflow-hidden bg-black">
+        <span aria-hidden className={`${OUTLINE} rounded-t-2xl border-b-0 md:rounded-none md:rounded-l-2xl md:border-b md:border-r-0`} />
+        {/* Bite outlines: phones bottom-left/right; desktop top-right/bottom-right */}
+        <span aria-hidden className={`${RING} -left-[15px] -bottom-[15px] md:left-auto md:bottom-auto md:-right-[15px] md:-top-[15px]`} />
+        <span aria-hidden className={`${RING} -right-[15px] -bottom-[15px]`} />
         <div className="aspect-[4/5]" />
         <Poster src={ev.imageUrl} alt={ev.title} accent={YELLOW} fill />
         <div className="absolute inset-x-0 bottom-0 h-20 md:hidden" style={{ background: "linear-gradient(to bottom, transparent, #0b0b0b)" }} />
@@ -146,8 +158,15 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
         )}
       </div>
 
-      {/* Details */}
-      <div className="flex flex-col gap-5 p-5 sm:p-6 md:p-8 min-w-0">
+      {/* Details, behind a ticket-stub tear line: across on phones, down the middle on desktop */}
+      <div
+        className="dan-stub-b relative flex flex-col gap-5 p-5 sm:p-6 md:p-8 min-w-0 border-t-[3px] md:border-t-0 md:border-l-[3px] border-dashed"
+        style={{ borderColor: "rgba(255,255,0,0.45)", background: "linear-gradient(135deg, #0b0b0b, #040404)" }}
+      >
+        <span aria-hidden className={`${OUTLINE} rounded-b-2xl border-t-0 md:rounded-none md:rounded-r-2xl md:border-t md:border-l-0`} />
+        {/* Bite outlines (offset 3px for the dashed tear border): phones top-left/right; desktop top-left/bottom-left */}
+        <span aria-hidden className={`${RING} -top-[18px] -left-[15px] md:-top-[15px] md:-left-[18px]`} />
+        <span aria-hidden className={`${RING} -top-[18px] -right-[15px] md:top-auto md:right-auto md:-bottom-[15px] md:-left-[18px]`} />
         <div className="space-y-2">
           <h3
             className="text-2xl md:text-4xl font-bold uppercase tracking-wide leading-tight break-words"
@@ -181,8 +200,6 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
             </p>
           )}
         </div>
-
-        {when && <CardCountdown targetDate={when.date} label="Happening in" />}
 
         {/* One block, so the folded details leave no gap on phones */}
         <div>
@@ -228,7 +245,21 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
                 </ul>
               </div>
             )}
-            {ev.description && <p className="text-gray-400 text-sm leading-relaxed">{ev.description}</p>}
+            {ev.description && (
+              <div>
+                <p className={`text-gray-400 text-sm leading-relaxed ${longDescription && !more ? "md:line-clamp-3" : ""}`}>{ev.description}</p>
+                {longDescription && (
+                  <button
+                    type="button"
+                    onClick={() => setMore((m) => !m)}
+                    aria-expanded={more}
+                    className="hidden md:inline mt-1 text-xs font-bold uppercase tracking-widest text-[#FFFF00]/80 hover:text-[#FFFF00]"
+                  >
+                    {more ? "Show less" : "Read more"}
+                  </button>
+                )}
+              </div>
+            )}
             {ev.highlights?.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {ev.highlights.map((h) => (
@@ -246,34 +277,31 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
         </div>
         </div>
 
+        {/* Venue map, when the admin has set it */}
+        <VenueLocation ev={ev} />
+
         {/* Price + Buy, always at the bottom */}
         <div className="mt-auto pt-4 border-t flex items-center gap-4" style={{ borderColor: "rgba(255,255,255,0.08)" }}>
           <div className="shrink-0 leading-tight">
             <p className="text-[10px] uppercase tracking-widest text-gray-500">{tiers.length > 1 ? "From" : "Price"}</p>
             <p className="text-xl font-bold text-white">{naira(fromPrice)}</p>
           </div>
+          {/* Ticket-shaped button (styles: .dan-ticket in globals.css) */}
           <motion.button
             type="button"
             disabled={soldOut}
             onClick={() => !soldOut && onBuy(ev)}
-            className="flex-1 md:flex-none md:ml-auto px-8 py-3 rounded-full font-bold uppercase tracking-widest text-sm"
-            style={{
-              background: soldOut ? "transparent" : YELLOW,
-              color: soldOut ? "#666" : "#000",
-              border: soldOut ? "2px solid #333" : `2px solid ${YELLOW}`,
-              boxShadow: soldOut ? "none" : "0 0 20px rgba(255,255,0,0.4)",
-              cursor: soldOut ? "not-allowed" : "pointer",
-            }}
-            whileHover={!soldOut ? { scale: 1.03 } : {}}
+            className="dan-ticket-glow flex-1 md:flex-none md:ml-auto disabled:cursor-not-allowed"
+            whileHover={!soldOut ? { scale: 1.04, rotate: -1.5 } : {}}
             whileTap={!soldOut ? { scale: 0.97 } : {}}
           >
-            {soldOut ? "Sold out" : "Buy tickets →"}
+            <span data-off={soldOut || undefined} className="dan-ticket w-full text-sm font-black uppercase tracking-widest">
+              {soldOut ? "Sold out" : "Buy tickets"}
+            </span>
           </motion.button>
         </div>
       </div>
 
-      {/* Location stub (map under the poster), when the admin has set the venue's map */}
-      <VenueLocation ev={ev} />
     </motion.article>
   );
 }

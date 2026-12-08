@@ -262,3 +262,75 @@ select option:disabled {
 }
 .dan-pin-bounce { animation: dan-pin-bounce 1.8s ease-in-out infinite; transform-origin: 50% 100%; }
 @media (prefers-reduced-motion: reduce) { .dan-pin-bounce { animation: none; } }
+
+/* ── Ticket-shaped button (EventCards.tsx "Buy tickets") ──
+   Cut-outs via mask: a half-circle bite top and bottom at each stub, and
+   zigzag edges on both ends. The dashed stub lines are ::before/::after.
+   Glow goes on a wrapper (.dan-ticket-glow): a mask would cut its own shadow. */
+.dan-ticket {
+  --notch: 9px;
+  --stub: 30px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  padding: 0 calc(var(--stub) + 20px);
+  background: #ffff00;
+  color: #000;
+  -webkit-mask:
+    radial-gradient(circle var(--notch) at var(--stub) 0, #0000 98%, #000),
+    radial-gradient(circle var(--notch) at var(--stub) 100%, #0000 98%, #000),
+    radial-gradient(circle var(--notch) at calc(100% - var(--stub)) 0, #0000 98%, #000),
+    radial-gradient(circle var(--notch) at calc(100% - var(--stub)) 100%, #0000 98%, #000),
+    radial-gradient(circle 2.5px at 0 50%, #0000 95%, #000) 0 0 / 100% 7px repeat-y,
+    radial-gradient(circle 2.5px at 100% 50%, #0000 95%, #000) 0 0 / 100% 7px repeat-y;
+  -webkit-mask-composite: source-in;
+  mask:
+    radial-gradient(circle var(--notch) at var(--stub) 0, #0000 98%, #000),
+    radial-gradient(circle var(--notch) at var(--stub) 100%, #0000 98%, #000),
+    radial-gradient(circle var(--notch) at calc(100% - var(--stub)) 0, #0000 98%, #000),
+    radial-gradient(circle var(--notch) at calc(100% - var(--stub)) 100%, #0000 98%, #000),
+    radial-gradient(circle 2.5px at 0 50%, #0000 95%, #000) 0 0 / 100% 7px repeat-y,
+    radial-gradient(circle 2.5px at 100% 50%, #0000 95%, #000) 0 0 / 100% 7px repeat-y;
+  mask-composite: intersect;
+}
+.dan-ticket::before,
+.dan-ticket::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--notch) + 4px);
+  bottom: calc(var(--notch) + 4px);
+  border-left: 2px dashed rgba(0, 0, 0, 0.55);
+}
+.dan-ticket::before { left: calc(var(--stub) - 1px); }
+.dan-ticket::after { right: calc(var(--stub) - 1px); }
+.dan-ticket[data-off] { background: #2a2a2a; color: #777; }
+.dan-ticket[data-off]::before,
+.dan-ticket[data-off]::after { border-color: rgba(255, 255, 255, 0.15); }
+.dan-ticket-glow { filter: drop-shadow(0 0 14px rgba(255, 255, 0, 0.4)); }
+.dan-ticket-glow:disabled { filter: none; }
+
+/* ── Event card tear line (EventCards.tsx) ──
+   Real see-through bites where the tear line meets the card edge: each half
+   is masked at its own corners, so the page background shows through.
+   Phones: the line runs across (under the poster). Desktop: down the middle. */
+.dan-stub-a, .dan-stub-b { --bite: 14px; }
+.dan-stub-a {
+  -webkit-mask: radial-gradient(circle var(--bite) at 0 100%, #0000 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle var(--bite) at 100% 100%, #0000 98%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle var(--bite) at 0 100%, #0000 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle var(--bite) at 100% 100%, #0000 98%, #000) right / 51% 100% no-repeat;
+}
+.dan-stub-b {
+  -webkit-mask: radial-gradient(circle var(--bite) at 0 0, #0000 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle var(--bite) at 100% 0, #0000 98%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle var(--bite) at 0 0, #0000 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle var(--bite) at 100% 0, #0000 98%, #000) right / 51% 100% no-repeat;
+}
+@media (min-width: 768px) {
+  .dan-stub-a {
+    -webkit-mask: radial-gradient(circle var(--bite) at 100% 0, #0000 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--bite) at 100% 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+    mask: radial-gradient(circle var(--bite) at 100% 0, #0000 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--bite) at 100% 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+  }
+  .dan-stub-b {
+    -webkit-mask: radial-gradient(circle var(--bite) at 0 0, #0000 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--bite) at 0 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+    mask: radial-gradient(circle var(--bite) at 0 0, #0000 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--bite) at 0 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+  }
+}
