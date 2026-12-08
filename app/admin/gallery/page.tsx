@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus,
@@ -13,9 +14,12 @@ import {
   UploadCloud,
   CheckCircle2,
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { ref, uploadBytes, uploadBytesResumable, getDownloadURL } from "firebase/storage";
-import { makeVariants, type GalleryVariants } from "@/lib/galleryImages";
+import { galleryFullUrl, galleryVariantUrl, makeVariants, type GalleryVariants } from "@/lib/galleryImages";
+import { timestampMillis } from "@/lib/entryWindow";
 import { storage } from "@/lib/firebase";
 import { getCache, setCache, clearCache } from "@/lib/cache";
 import { logAdminAction } from "@/lib/adminLog";
@@ -34,7 +38,79 @@ const ACCENT = "#00FF41";
 const CONCURRENT = 5;
 const CACHE_KEY = "dan_gallery_items";
 
-type TabId = "all" | string;
+/** Folder id for items whose event no longer exists (or never had one) */
+const NO_EVENT = "none";
+const PAGE = 60;
+
+/** The small copy for grids (about 20 KB instead of the 1–2 MB original). */
+const thumbOf = (item: DanGalleryItem) => galleryVariantUrl(item, 480) ?? (typeof item.src === "string" ? item.src : "");
+
+type Folder = {
+  id: string;
+  title: string;
+  /** Up to three newest photos, for the stack */
+  covers: string[];
+  photos: number;
+  videos: number;
+  eventMs: number | null;
+  latestMs: number;
+};
+
+const shortDate = (ms: number) =>
+  new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Lagos" });
+
+/** One event's media as a stack of photos; opens the event's folder. */
+function FolderCard({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
+  const [front, middle, back] = folder.covers;
+  const total = folder.photos + folder.videos;
+  const sheet = "absolute inset-x-[7%] top-[8%] bottom-[4%] rounded-xl overflow-hidden border border-white/10 bg-[#141414] transition-transform duration-300 ease-out";
+  const img = (src: string) => (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt="" loading="lazy" decoding="async" draggable={false} className="w-full h-full object-cover" />
+  );
+  return (
+    <button type="button" onClick={onOpen} className="group text-left focus:outline-none">
+      <div className="relative aspect-[4/3]">
+        {back && <div className={`${sheet} -rotate-6 opacity-50 group-hover:-rotate-[10deg] group-hover:-translate-x-3`}>{img(back)}</div>}
+        {middle && <div className={`${sheet} rotate-[4deg] opacity-75 group-hover:rotate-[8deg] group-hover:translate-x-3`}>{img(middle)}</div>}
+        <div className={`${sheet} shadow-[0_12px_30px_rgba(0,0,0,0.6)] group-hover:-translate-y-1.5 group-focus-visible:ring-2 group-focus-visible:ring-[#00FF41]`}>
+          {front ? img(front) : (
+            <div className="w-full h-full flex items-center justify-center"><Images className="w-8 h-8 text-white/15" /></div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+          <span className="absolute bottom-2.5 right-2.5 flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 text-[11px] font-bold text-white tabular-nums">
+            <Images className="w-3 h-3" style={{ color: ACCENT }} />{total}
+          </span>
+        </div>
+      </div>
+      <div className="mt-3 px-[7%]">
+        <p className="text-white text-sm font-semibold leading-snug line-clamp-2 group-hover:text-[#00FF41] transition-colors">{folder.title}</p>
+        <p className="text-gray-500 text-xs mt-1">
+          {folder.photos} photo{folder.photos !== 1 ? "s" : ""}
+          {folder.videos > 0 && ` · ${folder.videos} video${folder.videos !== 1 ? "s" : ""}`}
+          {folder.eventMs ? ` · ${shortDate(folder.eventMs)}` : ""}
+        </p>
+      </div>
+    </button>
+  );
+}
+
+/** Shows more as the admin scrolls near the end of the grid. */
+function LoadMoreWhenVisible({ onVisible }: { onVisible: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cb = useRef(onVisible);
+  useEffect(() => {
+    cb.current = onVisible;
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && cb.current(), { rootMargin: "800px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return <div ref={ref} className="h-px" aria-hidden />;
+}
 
 type FileState = {
   id: string;
@@ -80,13 +156,27 @@ const EMPTY_ROW: MediaRow = { type: "photo", src: "", caption: "" };
 let _uid = 0;
 const uid = () => `f${++_uid}`;
 
+/** useSearchParams needs a Suspense boundary */
 export default function AdminGalleryPage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminGallery />
+    </Suspense>
+  );
+}
+
+function AdminGallery() {
+  const router = useRouter();
+  const params = useSearchParams();
+  /** The open event folder (?event=…); none open shows every event as a folder */
+  const folderId = params.get("event");
   const [items, setItems] = useState<DanGalleryItem[]>([]);
   const [events, setEvents] = useState<DanEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [tab, setTab] = useState<TabId>("all");
-  const [visibleCount, setVisibleCount] = useState(25);
+  const [visibleCount, setVisibleCount] = useState(PAGE);
+  /** The photo open in the viewer */
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   /* modal */
   const [showModal, setShowModal] = useState(false);
@@ -148,14 +238,73 @@ export default function AdminGalleryPage() {
     load();
   }, []);
 
-  const eventTabs = events.filter((e) => items.some((i) => i.eventId === e.id));
-  const filtered =
-    tab === "all" ? items : items.filter((i) => i.eventId === tab);
+  const folderOf = (i: DanGalleryItem) => (i.eventId && events.some((e) => e.id === i.eventId) ? i.eventId : events.length ? NO_EVENT : i.eventId || NO_EVENT);
+  const folders: Folder[] = (() => {
+    const map = new Map<string, Folder>();
+    for (const item of items) {
+      const id = folderOf(item);
+      const ev = events.find((e) => e.id === id);
+      let fd = map.get(id);
+      if (!fd) {
+        fd = {
+          id,
+          title: id === NO_EVENT ? "Not linked to an event" : ev?.title ?? item.eventTitle ?? "Event",
+          covers: [],
+          photos: 0,
+          videos: 0,
+          eventMs: ev ? timestampMillis(ev.date) : null,
+          latestMs: 0,
+        };
+        map.set(id, fd);
+      }
+      if (item.type === "video") fd.videos++;
+      else {
+        fd.photos++;
+        if (fd.covers.length < 3) fd.covers.push(thumbOf(item));
+      }
+      fd.latestMs = Math.max(fd.latestMs, timestampMillis(item.createdAt) ?? 0);
+    }
+    // Newest event first; folders without a date go last
+    return [...map.values()].sort((a, b) => (b.eventMs ?? 0) - (a.eventMs ?? 0) || b.latestMs - a.latestMs);
+  })();
+  const folder = folderId ? folders.find((fd) => fd.id === folderId) ?? null : null;
+  const filtered = folderId ? items.filter((i) => folderOf(i) === folderId) : [];
   const visible = filtered.slice(0, visibleCount);
   const hasMore = visibleCount < filtered.length;
+  const previewIdx = previewId ? filtered.findIndex((i) => i.id === previewId) : -1;
+  const previewItem = previewIdx >= 0 ? filtered[previewIdx] : null;
+
+  const openFolder = (id: string | null) => {
+    setVisibleCount(PAGE);
+    setPreviewId(null);
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    router.push(id ? `/admin/gallery?event=${encodeURIComponent(id)}` : "/admin/gallery", { scroll: true });
+  };
+
+  const stepPreview = (dir: 1 | -1) => {
+    if (previewIdx < 0) return;
+    const next = filtered[previewIdx + dir];
+    if (!next?.id) return;
+    setPreviewId(next.id);
+    if (previewIdx + dir >= visibleCount - 1) setVisibleCount((n) => n + PAGE);
+  };
+
+  // Viewer keys: arrows step through, Escape closes
+  useEffect(() => {
+    if (!previewId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (deleteId) return;
+      if (e.key === "Escape") setPreviewId(null);
+      if (e.key === "ArrowRight") stepPreview(1);
+      if (e.key === "ArrowLeft") stepPreview(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const openModal = () => {
-    setEventId("");
+    setEventId(folderId && folderId !== NO_EVENT ? folderId : "");
     setFileStates([]);
     filesMapRef.current.clear();
     queueRef.current = [];
@@ -335,6 +484,11 @@ export default function AdminGalleryPage() {
       );
       clearCache(CACHE_KEY);
       setDeleteId(null);
+      // Keep the viewer open on the next photo, if there is one
+      if (previewId === id) {
+        const idx = filtered.findIndex((i) => i.id === id);
+        setPreviewId(filtered[idx + 1]?.id ?? filtered[idx - 1]?.id ?? null);
+      }
       toast.success("Deleted from the gallery");
       await load(true);
     } catch (err) {
@@ -390,17 +544,36 @@ export default function AdminGalleryPage() {
   return (
     <div className="w-full space-y-6">
       {/* ── Header ── */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1
-            className="text-2xl font-bold uppercase tracking-widest"
-            style={{ color: ACCENT, textShadow: `0 0 20px ${ACCENT}60` }}
-          >
-            Gallery
-          </h1>
-          <p className="text-gray-600 text-xs mt-0.5">
-            {items.length} media items across all events
-          </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          {folderId ? (
+            <>
+              <button
+                onClick={() => openFolder(null)}
+                className="flex items-center gap-1 text-xs font-bold uppercase tracking-widest text-gray-500 hover:text-white transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> All events
+              </button>
+              <h1 className="mt-2 text-xl sm:text-2xl font-bold text-white leading-tight">{folder?.title ?? "Event"}</h1>
+              <p className="text-gray-500 text-xs mt-1">
+                {folder
+                  ? `${folder.photos} photo${folder.photos !== 1 ? "s" : ""}${folder.videos ? ` · ${folder.videos} video${folder.videos !== 1 ? "s" : ""}` : ""}${folder.eventMs ? ` · ${shortDate(folder.eventMs)}` : ""}`
+                  : loading ? "Loading…" : "Nothing in this folder"}
+              </p>
+            </>
+          ) : (
+            <>
+              <h1
+                className="text-2xl font-bold uppercase tracking-widest"
+                style={{ color: ACCENT, textShadow: `0 0 20px ${ACCENT}60` }}
+              >
+                Gallery
+              </h1>
+              <p className="text-gray-600 text-xs mt-0.5">
+                {items.length} media items · {folders.length} event{folders.length !== 1 ? "s" : ""}. Open an event to see, add or delete its photos.
+              </p>
+            </>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {selectMode ? (
@@ -408,31 +581,20 @@ export default function AdminGalleryPage() {
               <button
                 onClick={exitSelectMode}
                 className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all border"
-                style={{
-                  borderColor: "rgba(255,255,255,0.15)",
-                  color: "rgba(255,255,255,0.5)",
-                }}
+                style={{ borderColor: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.5)" }}
               >
                 Cancel
               </button>
               <button
                 onClick={() => {
-                  const allIds = filtered
-                    .map((i) => i.id)
-                    .filter((id): id is string => !!id);
+                  const allIds = filtered.map((i) => i.id).filter((id): id is string => !!id);
                   const allSelected = allIds.every((id) => selectedIds.has(id));
                   setSelectedIds(allSelected ? new Set() : new Set(allIds));
                 }}
                 className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all border"
-                style={{
-                  borderColor: "rgba(255,255,255,0.15)",
-                  color: "rgba(255,255,255,0.6)",
-                }}
+                style={{ borderColor: "rgba(255,255,255,0.15)", color: "rgba(255,255,255,0.6)" }}
               >
-                {filtered.length > 0 &&
-                filtered.every((i) => !!i.id && selectedIds.has(i.id))
-                  ? "Deselect All"
-                  : "Select All"}
+                {filtered.length > 0 && filtered.every((i) => !!i.id && selectedIds.has(i.id)) ? "Deselect All" : "Select All"}
               </button>
               {selectedIds.size > 0 && (
                 <button
@@ -448,14 +610,11 @@ export default function AdminGalleryPage() {
             </>
           ) : (
             <>
-              {filtered.length > 0 && (
+              {folderId && filtered.length > 0 && (
                 <button
                   onClick={() => setSelectMode(true)}
                   className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all border"
-                  style={{
-                    borderColor: "rgba(255,255,255,0.12)",
-                    color: "rgba(255,255,255,0.4)",
-                  }}
+                  style={{ borderColor: "rgba(255,255,255,0.12)", color: "rgba(255,255,255,0.4)" }}
                 >
                   Select
                 </button>
@@ -463,12 +622,7 @@ export default function AdminGalleryPage() {
               <button
                 onClick={openModal}
                 className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all border"
-                style={{
-                  borderColor: ACCENT,
-                  color: ACCENT,
-                  boxShadow: `0 0 14px ${ACCENT}30`,
-                  background: `${ACCENT}10`,
-                }}
+                style={{ borderColor: ACCENT, color: ACCENT, boxShadow: `0 0 14px ${ACCENT}30`, background: `${ACCENT}10` }}
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Media
@@ -478,69 +632,22 @@ export default function AdminGalleryPage() {
         </div>
       </div>
 
-      {/* ── Tabs ── */}
-      <div className="flex gap-2 flex-wrap">
-        {(["all", ...eventTabs.map((e) => e.id!)] as TabId[]).map((t) => {
-          const label =
-            t === "all" ? "All" : (events.find((e) => e.id === t)?.title ?? t);
-          const count =
-            t === "all"
-              ? items.length
-              : items.filter((i) => i.eventId === t).length;
-          const active = tab === t;
-          return (
-            <button
-              key={t}
-              onClick={() => {
-                setTab(t);
-                setVisibleCount(25);
-              }}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest transition-all border"
-              style={{
-                borderColor: active ? ACCENT : "rgba(255,255,255,0.1)",
-                color: active ? ACCENT : "rgba(255,255,255,0.4)",
-                background: active ? `${ACCENT}12` : "transparent",
-                boxShadow: active ? `0 0 10px ${ACCENT}25` : "none",
-              }}
-            >
-              {label}
-              <span
-                className="text-[10px] px-1.5 py-0.5 rounded-full"
-                style={{
-                  background: active ? `${ACCENT}25` : "rgba(255,255,255,0.08)",
-                  color: active ? ACCENT : "rgba(255,255,255,0.3)",
-                }}
-              >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* ── Grid ── */}
+      {/* ── Folders / photos ── */}
       {loading ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div
-              key={i}
-              className="aspect-video rounded-xl animate-pulse"
-              style={{ background: "rgba(255,255,255,0.04)" }}
-            />
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-6 gap-y-8">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i}>
+              <div className="aspect-[4/3] rounded-xl animate-pulse" style={{ background: "rgba(255,255,255,0.04)" }} />
+              <div className="mt-3 h-3 w-2/3 rounded animate-pulse" style={{ background: "rgba(255,255,255,0.04)" }} />
+            </div>
           ))}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : (folderId ? filtered.length === 0 : folders.length === 0) ? (
         <div
           className="flex flex-col items-center justify-center py-20 rounded-2xl border"
-          style={{
-            borderColor: "rgba(255,255,255,0.06)",
-            background: "rgba(255,255,255,0.02)",
-          }}
+          style={{ borderColor: "rgba(255,255,255,0.06)", background: "rgba(255,255,255,0.02)" }}
         >
-          <Images
-            className="w-10 h-10 mb-3"
-            style={{ color: "rgba(255,255,255,0.15)" }}
-          />
+          <Images className="w-10 h-10 mb-3" style={{ color: "rgba(255,255,255,0.15)" }} />
           {loadError ? (
             <>
               <p className="text-gray-600 text-sm">The gallery couldn&apos;t be loaded.</p>
@@ -548,122 +655,170 @@ export default function AdminGalleryPage() {
                 Try again
               </button>
             </>
+          ) : folderId ? (
+            <>
+              <p className="text-gray-600 text-sm">No media in this event yet.</p>
+              <button onClick={() => openFolder(null)} className="mt-3 text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-white">
+                Back to all events
+              </button>
+            </>
           ) : (
-            <p className="text-gray-600 text-sm">
-              No media yet — add the first one
-            </p>
+            <p className="text-gray-600 text-sm">No media yet — add the first one</p>
           )}
         </div>
+      ) : !folderId ? (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-6 gap-y-8">
+          {folders.map((fd) => (
+            <FolderCard key={fd.id} folder={fd} onOpen={() => openFolder(fd.id)} />
+          ))}
+        </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 2xl:grid-cols-8 gap-1.5 sm:gap-2">
           {visible.map((item) => {
             const isSelected = !!item.id && selectedIds.has(item.id);
             return (
               <div
                 key={item.id}
-                className="relative group rounded-xl overflow-hidden border cursor-pointer transition-all"
-                style={{
-                  borderColor: isSelected
-                    ? "#FF3333"
-                    : "rgba(255,255,255,0.07)",
-                  boxShadow: isSelected ? "0 0 0 2px #FF3333" : "none",
-                }}
-                onClick={() => selectMode && item.id && toggleSelect(item.id)}
+                className="relative group aspect-square rounded-lg overflow-hidden cursor-pointer"
+                style={{ background: "#141414", boxShadow: isSelected ? "inset 0 0 0 3px #FF3333" : "none" }}
+                onClick={() => item.id && (selectMode ? toggleSelect(item.id) : setPreviewId(item.id))}
+                title={item.caption || undefined}
               >
-                <div
-                  className="aspect-video relative"
-                  style={{ background: "#1a1a1a" }}
-                >
-                  {item.type === "video" ? (
-                    <video
-                      src={item.src as string}
-                      className="w-full h-full object-cover"
-                      muted
-                      playsInline
-                      preload="metadata"
-                    />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={item.src as string}
-                      alt={item.caption}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover"
-                      style={{ opacity: 0, transition: "opacity 0.25s ease" }}
-                      onLoad={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.opacity =
-                          "1";
-                      }}
-                    />
-                  )}
+                {item.type === "video" ? (
+                  <>
+                    <video src={item.src as string} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+                    <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/70 text-[10px] font-bold uppercase" style={{ color: ACCENT }}>
+                      <Film className="w-3 h-3" /> Video
+                    </span>
+                  </>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={thumbOf(item)}
+                    alt={item.caption}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    style={{ opacity: 0, transition: "opacity 0.25s ease, transform 0.3s ease" }}
+                    onLoad={(e) => {
+                      e.currentTarget.style.opacity = "1";
+                    }}
+                  />
+                )}
+                {selectMode ? (
                   <div
-                    className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
-                    style={{ background: "rgba(0,0,0,0.75)", color: ACCENT }}
+                    className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full border-2 flex items-center justify-center"
+                    style={{ borderColor: isSelected ? "#FF3333" : "rgba(255,255,255,0.7)", background: isSelected ? "#FF3333" : "rgba(0,0,0,0.5)" }}
                   >
-                    {item.type === "video" ? (
-                      <Film className="w-3 h-3" />
-                    ) : (
-                      <Camera className="w-3 h-3" />
-                    )}
-                    {item.type}
+                    {isSelected && <span className="text-white text-[10px] font-bold leading-none">✓</span>}
                   </div>
-                  {selectMode ? (
-                    <div
-                      className="absolute top-2 right-2 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all"
-                      style={{
-                        borderColor: isSelected
-                          ? "#FF3333"
-                          : "rgba(255,255,255,0.5)",
-                        background: isSelected ? "#FF3333" : "rgba(0,0,0,0.6)",
-                      }}
-                    >
-                      {isSelected && (
-                        <span className="text-white text-[10px] font-bold leading-none">
-                          ✓
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => item.id && setDeleteId(item.id)}
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all"
-                      style={{ background: "rgba(255,51,51,0.85)" }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-white" />
-                    </button>
-                  )}
-                </div>
-                <div className="p-3" style={{ background: "#0a0a0a" }}>
-                  <p className="text-white text-xs font-medium line-clamp-1">
-                    {item.caption}
-                  </p>
-                  <p className="text-gray-600 text-[10px] mt-0.5 uppercase tracking-widest">
-                    {item.eventTitle}
-                  </p>
-                </div>
+                ) : (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (item.id) setDeleteId(item.id);
+                    }}
+                    aria-label="Delete"
+                    className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all"
+                    style={{ background: "rgba(255,51,51,0.85)" }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-white" />
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
       )}
 
-      {/* ── Load More ── */}
-      {hasMore && (
-        <div className="flex flex-col items-center gap-1.5 pt-2">
-          <button
-            onClick={() => setVisibleCount((n) => n + 25)}
-            className="px-6 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest border transition-all hover:opacity-80"
-            style={{
-              borderColor: `${ACCENT}40`,
-              color: ACCENT,
-              background: `${ACCENT}08`,
-            }}
-          >
-            Load More — {filtered.length - visibleCount} remaining
-          </button>
-        </div>
+      {/* More photos load as you scroll */}
+      {folderId && hasMore && (
+        <>
+          <LoadMoreWhenVisible onVisible={() => setVisibleCount((n) => n + PAGE)} />
+          <p className="text-center text-gray-600 text-xs">Loading more… {filtered.length - visibleCount} left</p>
+        </>
       )}
+
+      {/* ── Photo viewer ── */}
+      <AnimatePresence>
+        {previewItem && (
+          <motion.div
+            className="fixed inset-0 z-[60] flex flex-col bg-black/95 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPreviewId(null)}
+          >
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3" onClick={(e) => e.stopPropagation()}>
+              <p className="text-gray-400 text-xs tabular-nums">
+                {previewIdx + 1} of {filtered.length}
+                {previewItem.caption ? <span className="text-gray-200"> · {previewItem.caption}</span> : null}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => previewItem.id && setDeleteId(previewItem.id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold uppercase tracking-widest border border-[#FF3333]/40 text-[#FF3333] hover:bg-[#FF3333]/10 transition-all"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete
+                </button>
+                <button onClick={() => setPreviewId(null)} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="relative flex-1 min-h-0 flex items-center justify-center px-2 sm:px-16 pb-6">
+              {previewItem.type === "video" ? (
+                <video
+                  key={previewItem.id}
+                  src={previewItem.src as string}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-w-full max-h-full rounded-lg"
+                  onClick={(e) => e.stopPropagation()}
+                />
+              ) : (
+                <div className="relative w-full h-full">
+                  {/* The small copy shows at once; the large one replaces it when loaded */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img key={`${previewItem.id}-s`} src={thumbOf(previewItem)} alt="" className="absolute inset-0 w-full h-full object-contain blur-[2px]" />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={`${previewItem.id}-l`}
+                    src={galleryFullUrl(previewItem)}
+                    alt={previewItem.caption}
+                    decoding="async"
+                    className="absolute inset-0 w-full h-full object-contain"
+                    style={{ opacity: 0, transition: "opacity 0.2s ease" }}
+                    onLoad={(e) => {
+                      e.currentTarget.style.opacity = "1";
+                    }}
+                  />
+                </div>
+              )}
+              {previewIdx > 0 && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); stepPreview(-1); }}
+                  aria-label="Previous"
+                  className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 border border-white/10 flex items-center justify-center text-white hover:border-white/30"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+              {previewIdx < filtered.length - 1 && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); stepPreview(1); }}
+                  aria-label="Next"
+                  className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/60 border border-white/10 flex items-center justify-center text-white hover:border-white/30"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ── Add Modal ── */}
       <AnimatePresence>
@@ -1115,7 +1270,7 @@ export default function AdminGalleryPage() {
       <AnimatePresence>
         {deleteId && (
           <motion.div
-            className="fixed inset-0 z-50 flex items-center justify-center px-4"
+            className="fixed inset-0 z-[70] flex items-center justify-center px-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

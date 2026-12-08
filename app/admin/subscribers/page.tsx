@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   collection, getDocs, orderBy, query, where,
   doc, deleteDoc, setDoc, serverTimestamp, Timestamp,
@@ -10,7 +10,7 @@ import { db, getAuthClient } from "@/lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Copy, Download, Mail, Ticket, Trash2, Send,
-  X, Link2, ChevronDown, ChevronUp, RotateCcw, Clock, Store, Paperclip, Eye, FileText, Search,
+  X, Link2, RotateCcw, Store, Eye, FileText, Search, Paperclip,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import RichTextEditor from "@/app/admin/_components/RichTextEditor";
@@ -233,7 +233,9 @@ export default function SubscribersPage() {
   const [resendNotice, setResendNotice] = useState("");
 
   // sent history expand
-  const [expanded, setExpanded] = useState<string | null>(null);
+  /** The Sent item open in the preview (the email as sent, with its details) */
+  const [sentPreviewId, setSentPreviewId] = useState<string | null>(null);
+  const [confirmDeleteSent, setConfirmDeleteSent] = useState(false);
 
   // queued campaigns (lib/newsletterQueue.ts): today's allowance and Sent tab actions
   const [quota, setQuota]                 = useState<{ leftToday: number; perDay: number } | null>(null);
@@ -468,7 +470,7 @@ export default function SubscribersPage() {
         await deleteDoc(doc(db, "newsletters", item.id));
       }
       setSent((prev) => prev.filter((n) => n.id !== item.id));
-      if (expanded === item.id) setExpanded(null);
+      if (sentPreviewId === item.id) setSentPreviewId(null);
       toast.success("Sent email deleted", { description: item.subject });
     } catch (err) {
       console.error("[subscribers] couldn't delete sent newsletter:", err);
@@ -583,6 +585,121 @@ export default function SubscribersPage() {
     else toast.error(data.error ?? "That didn't work.");
     setCampaignBusy(null);
     await refreshSent();
+  };
+
+  const openSentPreview = (id: string) => {
+    setConfirmDeleteSent(false);
+    setSentPreviewId(id);
+  };
+  const sentPreviewItem = sentPreviewId ? sent.find((n) => n.id === sentPreviewId) ?? null : null;
+  // Kept stable so the preview isn't fetched again on every render
+  const sentPreviewEmail = useMemo(() => (sentPreviewItem ? itemPayload(sentPreviewItem) : null), [sentPreviewItem]);
+
+  /** The details beside a sent email's preview */
+  const sentDetails = (item: SentNewsletter) => {
+    const c = item.campaign;
+    const sentAt = item.sentAt?.toDate?.();
+    const newCount = newRecipientsFor(item).length;
+    const total = c ? item.recipients.length || c.progress.total : item.recipientCount;
+    const row = (label: string, value: React.ReactNode) => (
+      <div className="flex gap-3 py-2.5">
+        <dt className="w-20 shrink-0 text-[10px] uppercase tracking-widest text-gray-600 pt-0.5">{label}</dt>
+        <dd className="flex-1 min-w-0 text-sm text-gray-200">{value}</dd>
+      </div>
+    );
+    return (
+      <div className="p-5 space-y-5">
+        <dl className="divide-y divide-white/[0.06]">
+          {row("Sent", sentAt ? sentAt.toLocaleString("en-NG", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—")}
+          {row("To", <>{item.audience === "vendors" ? "Approved vendors" : "Newsletter list"}{item.resendOf ? <span className="text-gray-500"> · people who joined later</span> : null}</>)}
+          {row("Delivered", <span className="tabular-nums">{c && c.status !== "done" ? `${c.progress.sent.toLocaleString("en-NG")} of ${c.progress.total.toLocaleString("en-NG")}` : `${item.recipientCount.toLocaleString("en-NG")} people`}</span>)}
+          {item.copiedTo?.length ? row("Copy to", <span className="break-all text-gray-300">{item.copiedTo.join(", ")}</span>) : null}
+          {item.linkUrl ? row("Button", <><span className="text-[#FFFF00]">{item.linkLabel || "Link"}</span><span className="block text-xs text-gray-500 break-all">{item.linkUrl}</span></>) : null}
+        </dl>
+
+        {c && (
+          <CampaignCounter
+            info={c}
+            estimate={estimates[item.id]}
+            leftToday={quota?.leftToday ?? null}
+            now={now}
+            busy={campaignBusy === item.id}
+            onAction={(action) => handleCampaignAction(item, action)}
+          />
+        )}
+
+        {item.attachments.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[10px] uppercase tracking-widest text-gray-600">Attachments · {item.attachments.length}</p>
+            <div className="flex flex-col gap-1.5">
+              {item.attachments.map((a) => (
+                <button
+                  key={a.path}
+                  type="button"
+                  onClick={() => openAttachment(a)}
+                  className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white/[0.04] text-xs text-gray-300 hover:text-[#FFFF00] transition-colors text-left"
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0 text-[#FFFF00]" />
+                  <span className="flex-1 truncate">{a.filename}</span>
+                  <span className="text-gray-600 shrink-0">{formatBytes(a.size)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <p className="text-[10px] uppercase tracking-widest text-gray-600">
+            Recipients · {total.toLocaleString("en-NG")}{c ? " (sent or queued)" : ""}
+          </p>
+          {item.recipients.length > 0 ? (
+            <div className="max-h-48 overflow-y-auto rounded-lg border border-white/[0.06] divide-y divide-white/[0.04]">
+              {item.recipients.slice(0, 300).map((r) => (
+                <p key={r} className="px-3 py-1.5 text-xs text-gray-400 truncate">{r}</p>
+              ))}
+              {item.recipients.length > 300 && <p className="px-3 py-1.5 text-xs text-gray-600">+{item.recipients.length - 300} more</p>}
+            </div>
+          ) : (
+            <p className="text-xs text-gray-600">{item.recipientsLoaded ? "No list saved for this email." : "Couldn't load the list. Refresh the page to try again."}</p>
+          )}
+        </div>
+
+        <div className="space-y-2 pt-1">
+          <button
+            type="button"
+            onClick={() => { setSentPreviewId(null); openResend(item); }}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#00FF41]/50 hover:text-white transition-all"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            {newCount > 0 ? <>Send to <span className="text-[#00FF41]">{newCount.toLocaleString("en-NG")} new</span> {newCount === 1 ? "person" : "people"}</> : "Send to new people"}
+          </button>
+          {confirmDeleteSent ? (
+            <div className="flex items-center gap-2 rounded-lg border border-[#FF3333]/30 p-2">
+              <p className="flex-1 text-xs text-gray-300 pl-1">Delete this from the history? The emails already sent aren&apos;t affected.</p>
+              <button
+                type="button"
+                onClick={() => handleDeleteSent(item)}
+                disabled={deletingSent === item.id}
+                className="px-3 py-1.5 rounded-md bg-[#FF3333] text-white text-[11px] font-bold uppercase tracking-wider disabled:opacity-50"
+              >
+                {deletingSent === item.id ? "Deleting…" : "Delete"}
+              </button>
+              <button type="button" onClick={() => setConfirmDeleteSent(false)} className="px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400 hover:text-white">
+                Keep
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteSent(true)}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-gray-600 text-xs font-bold uppercase tracking-widest hover:text-[#FF3333] transition-all"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Delete from history
+            </button>
+          )}
+        </div>
+      </div>
+    );
   };
 
   const openAttachment = async (a: EmailAttachment) => {
@@ -897,6 +1014,16 @@ export default function SubscribersPage() {
       {/* ── Email preview (compose, resend and Sent items) ── */}
       <AnimatePresence>
         {preview && <EmailPreviewModal email={preview.email} attachments={preview.attachments} onClose={() => setPreview(null)} />}
+        {sentPreviewItem && sentPreviewEmail && (
+          <EmailPreviewModal
+            key={sentPreviewItem.id}
+            email={sentPreviewEmail}
+            attachments={sentPreviewItem.attachments}
+            label="Sent email"
+            details={sentDetails(sentPreviewItem)}
+            onClose={() => setSentPreviewId(null)}
+          />
+        )}
       </AnimatePresence>
 
       {/* ── Tabs ── */}
@@ -976,7 +1103,6 @@ export default function SubscribersPage() {
               </p>
               <div className="rounded-2xl border border-white/[0.08] divide-y divide-white/[0.06] overflow-hidden" style={{ background: "#080808" }}>
             {group.items.map((item) => {
-              const isExpanded = expanded === item.id;
               const newCount = newRecipientsFor(item).length;
               const c = item.campaign;
               // A finished send needs no progress bar; one still going (or with a problem) shows it in the row
@@ -987,8 +1113,8 @@ export default function SubscribersPage() {
                 <div key={item.id}>
                   {/* Header row */}
                   <div
-                    className={`group flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 cursor-pointer transition-colors ${isExpanded ? "bg-white/[0.03]" : "hover:bg-white/[0.02]"}`}
-                    onClick={() => setExpanded(isExpanded ? null : item.id)}
+                    className="group flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 cursor-pointer transition-colors hover:bg-white/[0.02]"
+                    onClick={() => openSentPreview(item.id)}
                   >
                     <div className="hidden sm:flex w-9 h-9 rounded-xl items-center justify-center shrink-0" style={{ background: item.audience === "vendors" ? "rgba(255,159,28,0.08)" : "rgba(255,255,0,0.06)" }}>
                       {item.audience === "vendors"
@@ -1025,7 +1151,12 @@ export default function SubscribersPage() {
                           <span className="hidden sm:inline">Send to</span> <span className="text-[#00FF41]">{newCount.toLocaleString("en-NG")} new</span>
                         </button>
                       )}
-                      <ChevronDown className={`w-4 h-4 text-gray-600 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
+                      <button
+                        onClick={(e) => { e.stopPropagation(); openSentPreview(item.id); }}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 text-gray-400 text-[11px] font-bold uppercase tracking-wider hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
+                      >
+                        <Eye className="w-3.5 h-3.5" /><span className="hidden sm:inline">Preview</span>
+                      </button>
                     </div>
                   </div>
 
@@ -1043,98 +1174,6 @@ export default function SubscribersPage() {
                     </div>
                   )}
 
-                  {/* Expanded body */}
-                  <AnimatePresence>
-                    {isExpanded && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.2 }}
-                        className="overflow-hidden"
-                      >
-                        <div className="px-4 sm:px-5 pb-5 pt-0 space-y-4 sm:pl-[4.25rem] bg-white/[0.015]">
-                          {c && !live && (
-                            <div className="pt-4">
-                              <CampaignCounter
-                                info={c}
-                                estimate={estimates[item.id]}
-                                leftToday={quota?.leftToday ?? null}
-                                now={now}
-                                busy={campaignBusy === item.id}
-                                onAction={(action) => handleCampaignAction(item, action)}
-                              />
-                            </div>
-                          )}
-                          <p className={`text-gray-400 text-sm leading-relaxed whitespace-pre-line ${c && !live ? "" : "pt-4"}`}>{item.body}</p>
-                          {item.copiedTo && item.copiedTo.length > 0 && (
-                            <div className="flex items-start gap-2 text-xs">
-                              <Mail className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: "#FFFF00" }} />
-                              <span className="text-gray-500 shrink-0">Copy sent to:</span>
-                              <span className="text-gray-400 break-all">{item.copiedTo.join(", ")}</span>
-                            </div>
-                          )}
-                          {item.linkUrl && (
-                            <div className="flex items-center gap-2 text-xs">
-                              <Link2 className="w-3.5 h-3.5 shrink-0" style={{ color: "#FFFF00" }} />
-                              <span className="text-gray-500">Link:</span>
-                              <span style={{ color: "#FFFF00" }}>{item.linkLabel}</span>
-                              <span className="text-gray-700">→ {item.linkUrl}</span>
-                            </div>
-                          )}
-                          {item.attachments.length > 0 && (
-                            <div className="space-y-1.5">
-                              <p className="text-[10px] uppercase tracking-widest text-gray-600">Attachments ({item.attachments.length})</p>
-                              <div className="flex flex-wrap gap-2">
-                                {item.attachments.map((a) => (
-                                  <button
-                                    key={a.path}
-                                    type="button"
-                                    onClick={() => openAttachment(a)}
-                                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 text-[11px] text-gray-300 hover:text-[#FFFF00] transition-colors"
-                                  >
-                                    <FileText className="w-3 h-3 text-[#FFFF00]" />{a.filename}
-                                    <span className="text-gray-600">{formatBytes(a.size)}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setPreview({ email: itemPayload(item), attachments: item.attachments })}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
-                            >
-                              <Eye className="w-3 h-3" />Preview email
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openResend(item)}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
-                            >
-                              <RotateCcw className="w-3 h-3" />Send to new people
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteSent(item)}
-                              disabled={deletingSent === item.id}
-                              className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 text-xs font-bold uppercase tracking-widest hover:text-[#FF3333] transition-all disabled:opacity-40"
-                            >
-                              {deletingSent === item.id
-                                ? <span className="w-3 h-3 border border-[#FF3333] border-t-transparent rounded-full animate-spin" />
-                                : <Trash2 className="w-3 h-3" />}
-                              Delete from history
-                            </button>
-                          </div>
-                          <div className="pt-1">
-                            <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-2">{item.campaign ? `Recipients (${item.recipients.length || item.campaign.progress.total}, sent or queued)` : `Recipients (${item.recipientCount})`}</p>
-                            <p className="text-gray-700 text-xs leading-relaxed break-all">
-                              {item.recipients.slice(0, 20).join(", ")}{item.recipients.length > 20 ? ` … +${item.recipients.length - 20} more` : ""}
-                            </p>
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
                 </div>
               );
             })}
