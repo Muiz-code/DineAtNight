@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { createPendingTicket, issueFreeTicket, parseGuests, quoteTicket, quoteTicketCoupon } from "@/lib/payments";
 import { deliverPaidTicket } from "@/lib/ticketDelivery";
+import { isDoorCode } from "@/lib/doorSales";
 import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { allowedAgeRanges, hasAgeLimit } from "@/lib/ageLimits";
 import {
@@ -49,9 +50,11 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Price and availability come from Firestore, never from the client ──
+    // Door QR (lib/doorSales.ts): the door price applies only with a valid code while door sales are on
+    const viaDoor = isDoorCode(eventId, body.doorCode);
     let quote;
     try {
-      quote = await quoteTicket(eventId, qty, typeof ticketType === "string" ? ticketType : undefined);
+      quote = await quoteTicket(eventId, qty, typeof ticketType === "string" ? ticketType : undefined, viaDoor);
     } catch (err) {
       return NextResponse.json({ error: err instanceof Error ? err.message : "Invalid ticket request" }, { status: 400 });
     }
@@ -81,7 +84,7 @@ export async function POST(req: NextRequest) {
     let amountKobo = Math.round(quote.unitPrice * qty * 100); // Paystack uses kobo
     if (couponCode) {
       try {
-        amountKobo = (await quoteTicketCoupon(eventId, qty, quote.ticketType, couponCode)).amountKobo;
+        amountKobo = (await quoteTicketCoupon(eventId, qty, quote.ticketType, couponCode, viaDoor)).amountKobo;
       } catch (err) {
         return NextResponse.json({ error: err instanceof Error ? err.message : "That code can't be used." }, { status: 400 });
       }
@@ -105,6 +108,7 @@ export async function POST(req: NextRequest) {
             marketingConsent: marketingConsent === true,
             quantity: qty,
             ...(quote.ticketType ? { ticketType: quote.ticketType } : {}),
+            ...(quote.atGate ? { soldAtGate: true } : {}),
           },
           couponCode,
         );
@@ -138,6 +142,7 @@ export async function POST(req: NextRequest) {
             quantity: qty,
             ticketType: quote.ticketType ?? "",
             ...(couponCode ? { couponCode } : {}),
+            ...(quote.atGate ? { soldAtGate: true } : {}),
           },
         }),
       }
@@ -167,6 +172,7 @@ export async function POST(req: NextRequest) {
         marketingConsent: marketingConsent === true,
         quantity: qty,
         ...(quote.ticketType ? { ticketType: quote.ticketType } : {}),
+        ...(quote.atGate ? { soldAtGate: true } : {}),
         amount: amountKobo,
         reference,
       }, couponCode);

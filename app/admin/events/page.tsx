@@ -30,10 +30,12 @@ import {
   Ticket,
   DoorOpen,
   Sparkles,
+  QrCode,
 } from "lucide-react";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
+import EventQrModal from "@/app/admin/_components/EventQrModal";
 import { ageLimitLabel, parseAgeLimit } from "@/lib/ageLimits";
 import { isStaffPass } from "@/lib/staffPassRules";
 import { entryLabel, entryWindow, formatLagosMoment, isEntryTime, MAX_ENTRY_GRACE_MINUTES } from "@/lib/entryWindow";
@@ -113,6 +115,19 @@ export default function AdminEventsPage() {
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
   }, [section]);
+  // Create / Save stays off until the must-have details are filled in
+  const missingInfo = (
+    [
+      [form.title, "event name"],
+      [form.date, "date"],
+      [form.time, "start time"],
+      [form.venue, "venue"],
+      [form.description, "description"],
+    ] as const
+  )
+    .filter(([value]) => !value.trim())
+    .map(([, label]) => label);
+  const saveBlocked = missingInfo.length > 0;
   // A required field on another tab: open that tab, then let the browser point at the field
   const revealInvalid = (e: React.MouseEvent) => {
     const f = formRef.current;
@@ -130,6 +145,7 @@ export default function AdminEventsPage() {
       return { ...p, ticketTypes: types };
     });
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [qrEvent, setQrEvent] = useState<DanEvent | null>(null);
   const [togglingPast, setTogglingPast] = useState<string | null>(null);
   const [revenueByEvent, setRevenueByEvent] = useState<Record<string, number>>(
     {},
@@ -269,6 +285,7 @@ export default function AdminEventsPage() {
           ...(t.limit != null && { limit: t.limit }),
           ...(t.description?.trim() && { description: t.description.trim() }),
           ...(isEntryTime(t.entryStart) && isEntryTime(t.entryEnd) && { entryStart: t.entryStart, entryEnd: t.entryEnd }),
+          ...(t.gatePrice != null && t.gatePrice > 0 && { gatePrice: t.gatePrice }),
         }));
       const hasTiers = validTicketTypes.length > 0;
       // Base price = lowest tier price (backward compat); falls back to manual entry
@@ -614,6 +631,16 @@ export default function AdminEventsPage() {
                     </button>
 
                     <div className="flex items-center gap-2">
+                      {!ev.isPast && (
+                        <button
+                          onClick={() => setQrEvent(ev)}
+                          title="Door QR poster"
+                          aria-label={`Door QR poster for ${ev.title}`}
+                          className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/30 transition-all"
+                        >
+                          <QrCode className="w-4 h-4" />
+                        </button>
+                      )}
                       <button
                         onClick={() => openEdit(ev)}
                         className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-white hover:border-white/30 transition-all"
@@ -634,6 +661,17 @@ export default function AdminEventsPage() {
           </motion.div>
         </AnimatePresence>
       )}
+
+      {/* Door QR poster */}
+      <AnimatePresence>
+        {qrEvent && (
+          <EventQrModal
+            event={qrEvent}
+            onClose={() => setQrEvent(null)}
+            onChange={(ev) => setEvents((prev) => prev.map((e) => (e.id === ev.id ? ev : e)))}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Delete confirm */}
       <AnimatePresence>
@@ -1101,6 +1139,11 @@ export default function AdminEventsPage() {
                       Give a ticket type an entry time and the gate refuses it before that time and from its end time on. Buyers see
                       their entry time at checkout and on their ticket. Leave both empty to let a ticket in any time.
                     </p>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      <strong className="text-gray-200">Door price:</strong> what a ticket costs when bought at the venue through the
+                      door QR. Leave it empty to charge the online price. Door prices never show on the site, and only apply once you
+                      switch on door sales (the QR button on the event).
+                    </p>
 
                     {form.ticketTypes.length === 0 ? (
                       <div className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-gray-500">
@@ -1119,7 +1162,7 @@ export default function AdminEventsPage() {
                           return (
                             <div key={idx} className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
                               <p className="text-xs font-bold text-white">{tt.name.trim() || `Ticket type ${idx + 1}`}</p>
-                              <div className="grid grid-cols-2 gap-3">
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                                 <Field label="Entry from" htmlFor={`tt-from-${idx}`} small>
                                   <input
                                     id={`tt-from-${idx}`}
@@ -1137,6 +1180,20 @@ export default function AdminEventsPage() {
                                     onChange={(e) => setTier(idx, { entryEnd: e.target.value || undefined })}
                                     className={inputCls}
                                   />
+                                </Field>
+                                <Field label="Door price" htmlFor={`tt-door-${idx}`} className="col-span-2 sm:col-span-1" small>
+                                  <div className="relative">
+                                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">₦</span>
+                                    <input
+                                      id={`tt-door-${idx}`}
+                                      type="number"
+                                      min="0"
+                                      value={tt.gatePrice || ""}
+                                      onChange={(e) => setTier(idx, { gatePrice: e.target.value === "" ? undefined : Number(e.target.value) })}
+                                      placeholder={tt.price ? `Same: ${tt.price.toLocaleString()}` : "Same as online"}
+                                      className={`${inputCls} pl-8`}
+                                    />
+                                  </div>
                                 </Field>
                               </div>
                               {w ? (
@@ -1294,50 +1351,66 @@ export default function AdminEventsPage() {
                 </div>
 
                 {/* Footer: Back / Next / Save — always visible */}
-                <div className="flex-shrink-0 flex items-center gap-2 px-6 sm:px-8 pt-3 pb-6 sm:pb-7 border-t border-white/8">
-                  <button
-                    type="button"
-                    onClick={() => goSection(-1)}
-                    disabled={sectionIndex === 0}
-                    aria-label="Previous tab"
-                    className="w-12 h-12 flex-shrink-0 rounded-full border border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:border-white/30 transition-all disabled:opacity-25 disabled:cursor-not-allowed"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  {sectionIndex < FORM_SECTIONS.length - 1 && (
+                <div className="flex-shrink-0 px-6 sm:px-8 pt-3 pb-6 sm:pb-7 border-t border-white/8 space-y-2.5">
+                  {saveBlocked && (
+                    <p className="text-[11px] text-gray-500">
+                      To {editing ? "save" : "create the event"}, fill in the{" "}
+                      {missingInfo.length === 1
+                        ? missingInfo[0]
+                        : `${missingInfo.slice(0, -1).join(", ")} and ${missingInfo[missingInfo.length - 1]}`}{" "}
+                      on the{" "}
+                      <button type="button" onClick={() => setSection("details")} className="text-[#FFFF00] hover:underline">
+                        Details
+                      </button>{" "}
+                      tab.
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => goSection(1)}
-                      className="h-12 px-5 flex-shrink-0 rounded-full border border-white/15 flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-gray-300 hover:text-white hover:border-white/30 transition-all"
+                      onClick={() => goSection(-1)}
+                      disabled={sectionIndex === 0}
+                      aria-label="Previous tab"
+                      className="w-12 h-12 flex-shrink-0 rounded-full border border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:border-white/30 transition-all disabled:opacity-25 disabled:cursor-not-allowed"
                     >
-                      Next <ChevronRight className="w-4 h-4" />
+                      <ChevronLeft className="w-4 h-4" />
                     </button>
-                  )}
-                  <motion.button
-                    type="submit"
-                    disabled={saving}
-                    onClick={revealInvalid}
-                    className="flex-1 h-12 rounded-full font-bold uppercase tracking-widest text-sm"
-                    style={{
-                      background: saving ? "transparent" : "#FFFF00",
-                      color: saving ? "#FFFF00" : "#000",
-                      border: "2px solid #FFFF00",
-                      boxShadow: saving ? "0 0 15px rgba(255,255,0,0.2)" : "0 0 25px rgba(255,255,0,0.4)",
-                    }}
-                    whileHover={!saving ? { scale: 1.01 } : {}}
-                    whileTap={!saving ? { scale: 0.98 } : {}}
-                  >
-                    {saving ? (
-                      <span className="flex items-center justify-center gap-3">
-                        <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
-                        Saving…
-                      </span>
-                    ) : editing ? (
-                      "Save Changes"
-                    ) : (
-                      "Create Event"
+                    {sectionIndex < FORM_SECTIONS.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => goSection(1)}
+                        className="h-12 px-5 flex-shrink-0 rounded-full border border-white/15 flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-gray-300 hover:text-white hover:border-white/30 transition-all"
+                      >
+                        Next <ChevronRight className="w-4 h-4" />
+                      </button>
                     )}
-                  </motion.button>
+                    <motion.button
+                      type="submit"
+                      disabled={saving || saveBlocked}
+                      onClick={revealInvalid}
+                      className="flex-1 h-12 rounded-full font-bold uppercase tracking-widest text-sm disabled:cursor-not-allowed"
+                      style={{
+                        background: saving ? "transparent" : "#FFFF00",
+                        color: saving ? "#FFFF00" : "#000",
+                        border: "2px solid #FFFF00",
+                        boxShadow: saving ? "0 0 15px rgba(255,255,0,0.2)" : saveBlocked ? "none" : "0 0 25px rgba(255,255,0,0.4)",
+                        opacity: saveBlocked && !saving ? 0.35 : 1,
+                      }}
+                      whileHover={!saving && !saveBlocked ? { scale: 1.01 } : {}}
+                      whileTap={!saving && !saveBlocked ? { scale: 0.98 } : {}}
+                    >
+                      {saving ? (
+                        <span className="flex items-center justify-center gap-3">
+                          <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+                          Saving…
+                        </span>
+                      ) : editing ? (
+                        "Save Changes"
+                      ) : (
+                        "Create Event"
+                      )}
+                    </motion.button>
+                  </div>
                 </div>
               </form>
             </motion.div>

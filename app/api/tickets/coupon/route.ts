@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { quoteTicketCoupon } from "@/lib/payments";
+import { isDoorCode } from "@/lib/doorSales";
 import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { COUPON_CHECK_RATE_LIMIT, RATE_LIMIT_WINDOW_MS } from "@/lib/constants";
 
 /**
- * POST /api/tickets/coupon — { eventId, ticketType?, quantity, code }
+ * POST /api/tickets/coupon — { eventId, ticketType?, quantity, code, doorCode? }
  * Checkout's "Apply" button: checks a coupon code and prices the order with it.
  * Nothing is reserved here — /api/paystack/initialize re-checks the code and
  * holds it in the same transaction as the tickets. Rate-limited per IP so codes
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const q = await quoteTicketCoupon(eventId, quantity, typeof ticketType === "string" && ticketType ? ticketType : undefined, code);
+    const q = await quoteTicketCoupon(eventId, quantity, typeof ticketType === "string" && ticketType ? ticketType : undefined, code, isDoorCode(eventId, body.doorCode));
     return NextResponse.json({
       ok: true,
       code: q.code,

@@ -83,6 +83,9 @@ export interface DanTicketType {
   // See lib/entryWindow.ts.
   entryStart?: string;
   entryEnd?: string;
+  // Price at the venue door, in Naira — only through the door QR, once the event's
+  // door sales are on (lib/doorSales.ts). Unset = the door sells at `price`.
+  gatePrice?: number;
 }
 
 export interface DanEvent {
@@ -107,6 +110,8 @@ export interface DanEvent {
   entryGraceMinutes?: number | null; // early arrivals admitted this many minutes before a tier's entry time
   /** Extra entry time given at the gate on the night, per tier name (lib/entryWindow.ts). Set only via /api/scan/gate. */
   gateExtensions?: Record<string, GateExtension>;
+  /** Door sales switched on by an admin: the door QR sells at each tier's gatePrice (lib/doorSales.ts). */
+  gateSalesOpen?: boolean;
   createdAt?: Timestamp;
 }
 
@@ -156,6 +161,7 @@ export interface DanTicket {
   staffPassId?: string; // the offer in vendor_staff_passes
   staffOrderReference?: string; // the Paystack payment it came from
   paidByVendor?: boolean; // true = the vendor paid for all their staff
+  soldAtGate?: boolean; // bought through the door QR while door sales were on (door price)
 }
 
 /* ═══════════════════════════════════════════════

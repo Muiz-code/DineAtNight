@@ -207,6 +207,9 @@ export default function EventClient({
 }) {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [ticketEvent, setTicketEvent] = useState<DanEvent | null>(null);
+  // Door QR at the venue (lib/doorSales.ts): /event?buy=<eventId>&door=<code> opens checkout for that event
+  const [doorCode, setDoorCode] = useState<string | undefined>(undefined);
+  const buyLinkHandled = useRef(false);
   const [activeEvents, setActiveEvents] = useState<DanEvent[]>(() => hydrateEvents(initialActive ?? []));
   const [pastEvents, setPastEvents] = useState<DanEvent[]>(() => hydrateEvents(initialPast ?? []));
   const [loading, setLoading] = useState(initialPast === null);
@@ -235,6 +238,21 @@ export default function EventClient({
       pastResolvedRef.current = true;
     }
   }, [initialActive]);
+
+  useEffect(() => {
+    if (buyLinkHandled.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const buyId = params.get("buy");
+    if (!buyId) return;
+    const ev = activeEvents.find((e) => e.id === buyId);
+    if (!ev) return; // not loaded yet (or not on sale): the page shows the events as usual
+    buyLinkHandled.current = true;
+    const door = params.get("door") ?? undefined;
+    // Off the address bar, so a refresh or shared link doesn't reopen checkout
+    window.history.replaceState(null, "", window.location.pathname);
+    setDoorCode(door);
+    setTicketEvent(ev);
+  }, [activeEvents]);
 
   useEffect(() => {
     getAllGalleryItems()
@@ -1133,8 +1151,13 @@ export default function EventClient({
         {ticketEvent && (
           <TicketModal
             initialEvent={ticketEvent}
-            events={activeEvents}
-            onClose={() => setTicketEvent(null)}
+            // From the door QR: just this event, with its door code
+            events={doorCode ? [activeEvents.find((e) => e.id === ticketEvent.id) ?? ticketEvent] : activeEvents}
+            doorCode={doorCode}
+            onClose={() => {
+              setTicketEvent(null);
+              setDoorCode(undefined);
+            }}
           />
         )}
         {toast && (

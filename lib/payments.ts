@@ -12,6 +12,7 @@ import { publicAdmissionsSold, ticketAvailability, RESERVATION_MS } from "./tick
 import { MAX_TICKET_QUANTITY } from "./constants";
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { adminDb } from "./firebase-admin";
+import { doorPrice } from "./doorSales";
 import type { DanEvent, DanMerchOrder, DanProduct, DanTicket } from "./firestore";
 import {
   couponDiscountKobo,
@@ -56,20 +57,25 @@ export type TicketQuote = {
   unitPrice: number; // Naira
   minAge?: number | null;
   maxAge?: number | null;
+  /** Sold at the door price (door QR + door sales on, lib/doorSales.ts) */
+  atGate: boolean;
 };
 
 /**
  * Validates a ticket purchase against the event in Firestore and returns the
  * server-side price. Throws an Error with a user-safe message on failure.
+ * `viaDoor`: the buyer came through a valid door QR; the door price applies
+ * only while the event's door sales are switched on.
  */
-function validateQuote(event: DanEvent, quantity: number, ticketType?: string): TicketQuote {
+function validateQuote(event: DanEvent, quantity: number, ticketType?: string, viaDoor = false): TicketQuote {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_TICKET_QUANTITY) throw new Error("Invalid ticket quantity.");
   if (event.status !== "active" || event.isPast) throw new Error("Tickets for this event are not on sale.");
   const tier = event.ticketTypes?.length ? event.ticketTypes.find(t => t.name === ticketType) : undefined;
   if (event.ticketTypes?.length && !tier) throw new Error("Please choose a valid ticket type.");
-  const unitPrice = tier?.price ?? event.ticketPrice;
+  const atGate = viaDoor && event.gateSalesOpen === true;
+  const unitPrice = atGate ? doorPrice(tier, event.ticketPrice) : tier?.price ?? event.ticketPrice;
   if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new Error("This event has no valid ticket price.");
-  return { eventTitle: event.title, ticketType: tier?.name, unitPrice, minAge: event.minAge, maxAge: event.maxAge };
+  return { eventTitle: event.title, ticketType: tier?.name, unitPrice, minAge: event.minAge, maxAge: event.maxAge, atGate };
 }
 function availableFor(event: DanEvent, tickets: DanTicket[], ticketType?: string, excludeReference?: string) {
   const inventory = ticketAvailability(event, tickets, Date.now(), excludeReference);
@@ -85,12 +91,12 @@ export async function getEventTicketAvailability(eventId: string) {
   const tickets = await db.collection("tickets").where("eventId", "==", eventId).get();
   return ticketAvailability(event.data() as DanEvent, tickets.docs.map(d => d.data() as DanTicket));
 }
-export async function quoteTicket(eventId: string, quantity: number, ticketType?: string): Promise<TicketQuote> {
+export async function quoteTicket(eventId: string, quantity: number, ticketType?: string, viaDoor = false): Promise<TicketQuote> {
   const db = adminDb();
   const snap = await db.collection("events").doc(eventId).get();
   if (!snap.exists) throw new Error("Event not found.");
   const event = snap.data() as DanEvent;
-  const quote = validateQuote(event, quantity, ticketType);
+  const quote = validateQuote(event, quantity, ticketType, viaDoor);
   const tickets = await db.collection("tickets").where("eventId", "==", eventId).get();
   assertAvailable(availableFor(event, tickets.docs.map(d => d.data() as DanTicket), quote.ticketType), quantity);
   return quote;
@@ -161,8 +167,8 @@ function redeemCoupon(tx: Transaction, c: CouponRefs, ticket: { reference: strin
  * Checkout preview: checks a code against the chosen event, tier and quantity and
  * prices the order with it. Throws an Error with a user-safe message.
  */
-export async function quoteTicketCoupon(eventId: string, quantity: number, ticketType: string | undefined, rawCode: unknown) {
-  const quote = await quoteTicket(eventId, quantity, ticketType);
+export async function quoteTicketCoupon(eventId: string, quantity: number, ticketType: string | undefined, rawCode: unknown, viaDoor = false) {
+  const quote = await quoteTicket(eventId, quantity, ticketType, viaDoor);
   const c = await usableCoupon(rawCode, { eventId, ticketType: quote.ticketType });
   return {
     quote,
@@ -188,7 +194,9 @@ export async function createPendingTicket(
     const eventSnap = await tx.get(eventRef);
     if (!eventSnap.exists) throw new Error("Event not found.");
     const event = eventSnap.data() as DanEvent;
-    const quote = validateQuote(event, data.quantity, data.ticketType);
+    const quote = validateQuote(event, data.quantity, data.ticketType, data.soldAtGate === true);
+    // Door sales switched off since the quote: the door price no longer applies
+    if (data.soldAtGate && !quote.atGate) throw new Error("Ticket price changed. Please try again.");
     const tickets = await tx.get(db.collection("tickets").where("eventId", "==", data.eventId));
     const coupon = couponCode
       ? await usableCoupon(couponCode, { eventId: data.eventId, ticketType: quote.ticketType, excludeReference: data.reference }, tx)
@@ -230,7 +238,8 @@ export async function issueFreeTicket(
     const eventSnap = await tx.get(eventRef);
     if (!eventSnap.exists) throw new Error("Event not found.");
     const event = eventSnap.data() as DanEvent;
-    const quote = validateQuote(event, data.quantity, data.ticketType);
+    const quote = validateQuote(event, data.quantity, data.ticketType, data.soldAtGate === true);
+    if (data.soldAtGate && !quote.atGate) throw new Error("Ticket price changed. Please try again.");
     const ticketsSnap = await tx.get(db.collection("tickets").where("eventId", "==", data.eventId));
     const coupon = await usableCoupon(couponCode, { eventId: data.eventId, ticketType: quote.ticketType }, tx);
     // ── reads done ──

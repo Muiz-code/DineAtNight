@@ -36,10 +36,13 @@ export default function TicketModal({
   initialEvent,
   events,
   onClose,
+  doorCode,
 }: {
   initialEvent: DanEvent;
   events: DanEvent[];
   onClose: () => void;
+  /** From the venue's door QR (lib/doorSales.ts): door prices apply while the event's door sales are on */
+  doorCode?: string;
 }) {
   useScrollLock(true);
   // Meta Pixel: opening the ticket form is the start of checkout
@@ -77,7 +80,10 @@ export default function TicketModal({
     ? (event.ticketTypes!.find((t) => t.name === ticketType) ??
       event.ticketTypes![0])
     : null;
-  const activePrice = selectedTier ? selectedTier.price : event.ticketPrice;
+  // Door QR + door sales on: each type at its door price (the server checks the code and charges the same)
+  const atGate = !!doorCode && event.gateSalesOpen === true;
+  const priceOf = (t: { price: number; gatePrice?: number }) => (atGate && t.gatePrice && t.gatePrice > 0 ? t.gatePrice : t.price);
+  const activePrice = selectedTier ? priceOf(selectedTier) : event.ticketPrice;
 
   const tierRemaining = inventory?.tiers.find(t => t.name === selectedTier?.name)?.available ?? remaining;
 
@@ -141,7 +147,7 @@ export default function TicketModal({
       const res = await fetch("/api/tickets/coupon", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId: event.id, ticketType: hasTiers ? (selectedTier?.name ?? "") : undefined, quantity: form.quantity, code }),
+        body: JSON.stringify({ eventId: event.id, ticketType: hasTiers ? (selectedTier?.name ?? "") : undefined, quantity: form.quantity, code, ...(doorCode ? { doorCode } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
@@ -195,6 +201,7 @@ export default function TicketModal({
           marketingConsent,
           ...(guestList.length ? { splitTickets: true, guests: guestList } : {}),
           ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
+          ...(doorCode ? { doorCode } : {}),
           ticketPrice: activePrice,
           ticketType: hasTiers ? (selectedTier?.name ?? "") : undefined,
         }),
@@ -339,6 +346,11 @@ export default function TicketModal({
               >
                 {step === "tickets" && (
                   <>
+                    {atGate && (
+                      <p className="rounded-lg border border-[#FFFF00]/25 bg-[#FFFF00]/[0.05] px-3 py-2 text-xs text-[#FFFF00]">
+                        Buying at the door. Pay on your phone and your ticket is emailed straight away. Show it at the gate.
+                      </p>
+                    )}
                     {events.length > 1 && (
                       <div>
                         <label className={labelCls}>Select Event</label>
@@ -398,7 +410,7 @@ export default function TicketModal({
                                   className="text-[11px] font-medium"
                                   style={{ color: active ? "#FFFF00" : "rgba(255,255,255,0.35)" }}
                                 >
-                                  ₦{tier.price.toLocaleString()}
+                                  ₦{priceOf(tier).toLocaleString()}
                                 </span>
                                 {entryLabel(tier) && (
                                   <span className="text-[10px]" style={{ color: active ? "rgba(255,255,0,0.75)" : "rgba(255,255,255,0.3)" }}>
