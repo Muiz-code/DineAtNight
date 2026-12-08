@@ -166,6 +166,8 @@ export default function TicketModal({
   const soldOut = !!inventory && maxQty === 0;
   const quantityDisabled = !inventory || soldOut;
   const checkoutDisabled = loading || quantityDisabled || form.quantity < 1 || form.quantity > maxQty;
+  // Pay / Claim stays off until the ticket terms are agreed (sponsor sharing is optional)
+  const payBlocked = step === "review" && !termsAccepted;
   const setQuantity = (n: number) => {
     if (quantityDisabled) return;
     setForm((p) => ({ ...p, quantity: Math.max(0, Math.min(maxQty, Math.floor(n) || 0)) }));
@@ -230,7 +232,7 @@ export default function TicketModal({
   // The form's submit = "Continue" (the browser checks this step's required fields first)
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (checkoutDisabled) return;
+    if (checkoutDisabled || payBlocked) return;
     if (step === "tickets") {
       if (!inventory) return setError(availabilityError || "Checking ticket availability. Please wait.");
       if (form.quantity < 1) return setError("Enter how many tickets you want.");
@@ -766,9 +768,6 @@ export default function TicketModal({
                           and partners for marketing and promotional communications.
                         </span>
                       </label>
-                      <p className="text-gray-600 text-[11px]">
-                        Marketing consent is optional and can be withdrawn at any time.
-                      </p>
                     </div>
                   </>
                 )}
@@ -793,16 +792,16 @@ export default function TicketModal({
               )}
               <motion.button
                 type="submit"
-                disabled={checkoutDisabled}
+                disabled={checkoutDisabled || payBlocked}
                 className="flex-1 py-4 rounded-full font-bold uppercase tracking-widest text-sm disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   background: quantityDisabled ? "#1a1a1a" : loading ? "transparent" : "#FFFF00",
                   color: quantityDisabled ? "#888" : loading ? "#FFFF00" : "#000",
                   border: quantityDisabled ? "2px solid #333" : "2px solid #FFFF00",
-                  boxShadow: quantityDisabled ? "none" : loading ? "0 0 15px rgba(255,255,0,0.2)" : "0 0 30px rgba(255,255,0,0.5)",
+                  boxShadow: quantityDisabled || payBlocked ? "none" : loading ? "0 0 15px rgba(255,255,0,0.2)" : "0 0 30px rgba(255,255,0,0.5)",
                 }}
-                whileHover={!checkoutDisabled ? { scale: 1.02 } : {}}
-                whileTap={!checkoutDisabled ? { scale: 0.97 } : {}}
+                whileHover={!checkoutDisabled && !payBlocked ? { scale: 1.02 } : {}}
+                whileTap={!checkoutDisabled && !payBlocked ? { scale: 0.97 } : {}}
               >
                 {loading ? (
                   <span className="flex items-center justify-center gap-3">
@@ -824,7 +823,11 @@ export default function TicketModal({
             </div>
             {isLast && (
               <p className="text-gray-700 text-xs text-center">
-                {isFree ? "No payment needed. Your ticket is emailed straight away." : "Secured by Paystack. Your ticket is emailed after payment."}
+                {payBlocked
+                  ? "Tick the box above to agree to the ticket terms."
+                  : isFree
+                    ? "No payment needed. Your ticket is emailed straight away."
+                    : "Secured by Paystack. Your ticket is emailed after payment."}
               </p>
             )}
           </div>
