@@ -1219,11 +1219,6 @@ export default function HomeClient({
                                         <span className="text-base font-bold text-white">
                                           ₦{tier.price.toLocaleString()}
                                         </span>
-                                        {tier.limit != null && (
-                                          <span className="text-[9px] text-gray-600 uppercase tracking-widest">
-                                            {tier.limit} slots
-                                          </span>
-                                        )}
                                       </div>
                                     ))}
                                   </div>
