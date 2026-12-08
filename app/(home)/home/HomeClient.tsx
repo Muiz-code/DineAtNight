@@ -17,6 +17,7 @@ import {
 } from "framer-motion";
 import CardCountdown from "../../_components/CardCountdown";
 import NeonMarquee from "../../_components/NeonMarquee";
+import SponsorStrip from "@/app/_components/SponsorStrip";
 import {
   subscribeActiveEvents,
   subscribePastEvents,
@@ -1704,63 +1705,6 @@ export default function HomeClient({
             (sp, idx, arr) => arr.findIndex((s) => s.name === sp.name) === idx,
           );
         if (allSponsors.length === 0) return null;
-        const colors = ["#FFFF00", "#00FF41", "#FF3333", "#FFFF00"];
-        const glows = [
-          "rgba(255,255,0,0.5)",
-          "rgba(0,255,65,0.5)",
-          "rgba(255,51,51,0.5)",
-          "rgba(255,255,0,0.5)",
-        ];
-        const useMarquee = isMobile || allSponsors.length > 4;
-        const marqueeDuration = allSponsors.length * (isMobile ? 2 : 5);
-
-        const SponsorCard = ({
-          sp,
-          i,
-        }: {
-          sp: { name: string; logoUrl?: string };
-          i: number;
-        }) => {
-          const c = colors[i % colors.length];
-          const g = glows[i % glows.length];
-          return (
-            <motion.div
-              className="w-36 h-20 md:w-44 md:h-24 flex items-center justify-center rounded-lg overflow-hidden p-3 flex-shrink-0"
-              style={{
-                border: `1.5px solid ${c}`,
-                boxShadow: `0 0 18px ${g}, inset 0 0 12px ${g}20`,
-              }}
-              whileHover={{ scale: 1.05 }}
-            >
-              {sp.logoUrl ? (
-                <div className="flex flex-col items-center justify-center gap-1.5 w-full h-full">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={sp.logoUrl}
-                    alt={sp.name}
-                    className={`max-w-full object-contain ${sp.name ? "max-h-[65%]" : "max-h-full"}`}
-                  />
-                  {sp.name && (
-                    <span
-                      className="text-[10px] md:text-[11px] font-bold uppercase tracking-wider text-center leading-tight"
-                      style={{ color: c, textShadow: `0 0 12px ${g}` }}
-                    >
-                      {sp.name}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <span
-                  className="text-lg md:text-xl font-bold uppercase tracking-wider"
-                  style={{ color: c, textShadow: `0 0 20px ${g}` }}
-                >
-                  {sp.name}
-                </span>
-              )}
-            </motion.div>
-          );
-        };
-
         return (
           <SectionFadeIn>
             <section className="relative z-10 py-14 px-6 md:px-16 bg-black/80 border-t border-white/5">
@@ -1781,48 +1725,7 @@ export default function HomeClient({
                 </p>
               </div>
 
-              {useMarquee ? (
-                <div className="relative overflow-hidden -mx-6 md:-mx-16">
-                  <div
-                    className="pointer-events-none absolute inset-y-0 left-0 w-20 z-10"
-                    style={{
-                      background:
-                        "linear-gradient(to right, #000 0%, transparent 100%)",
-                    }}
-                  />
-                  <div
-                    className="pointer-events-none absolute inset-y-0 right-0 w-20 z-10"
-                    style={{
-                      background:
-                        "linear-gradient(to left, #000 0%, transparent 100%)",
-                    }}
-                  />
-                  <motion.div
-                    className="flex gap-6"
-                    style={{ width: "max-content" }}
-                    animate={{ x: ["0%", "-50%"] }}
-                    transition={{
-                      duration: marqueeDuration,
-                      ease: "linear",
-                      repeat: Infinity,
-                    }}
-                  >
-                    {[...allSponsors, ...allSponsors].map((sp, i) => (
-                      <SponsorCard
-                        key={`${i}-${sp.name}`}
-                        sp={sp}
-                        i={i % allSponsors.length}
-                      />
-                    ))}
-                  </motion.div>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-center gap-6">
-                  {allSponsors.map((sp, i) => (
-                    <SponsorCard key={sp.name} sp={sp} i={i} />
-                  ))}
-                </div>
-              )}
+              <SponsorStrip sponsors={allSponsors} />
             </section>
           </SectionFadeIn>
         );

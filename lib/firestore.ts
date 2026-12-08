@@ -71,6 +71,8 @@ function createSubscription<T>(
 export interface DanSponsor {
   name: string;
   logoUrl: string;
+  /** "light": shown on a light tile (dark logos, or logos on a white box). Unset = dark tile. */
+  logoBg?: "light";
 }
 
 export interface DanTicketType {

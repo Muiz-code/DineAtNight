@@ -1416,7 +1416,7 @@ export default function AdminEventsPage() {
                             style={{
                               borderColor:
                                 logoUploading[idx] === "error" ? "#FF3333" : sp.logoUrl ? "rgba(255,255,0,0.3)" : "rgba(255,255,255,0.12)",
-                              background: "rgba(255,255,255,0.03)",
+                              background: sp.logoBg === "light" ? "#f4f4ef" : "rgba(255,255,255,0.03)",
                             }}
                             title={sp.logoUrl ? "Change logo" : "Upload logo"}
                           >
@@ -1457,6 +1457,37 @@ export default function AdminEventsPage() {
                             {logoUploading[idx] === "error" && (
                               <p className="text-[#FF3333] text-[11px] mt-1">The logo didn&apos;t upload. Tap the box to try again.</p>
                             )}
+                          </div>
+                          {/* Tile behind the logo on the public site */}
+                          <div
+                            role="group"
+                            aria-label={`Logo background for ${sp.name.trim() || "this sponsor"}`}
+                            className="flex flex-shrink-0 rounded-lg border border-white/10 p-0.5"
+                            title="Background behind the logo on the site. Use Light for dark logos or logos on a white box."
+                          >
+                            {(["dark", "light"] as const).map((bg) => {
+                              const on = (sp.logoBg === "light" ? "light" : "dark") === bg;
+                              return (
+                                <button
+                                  key={bg}
+                                  type="button"
+                                  aria-pressed={on}
+                                  onClick={() =>
+                                    setForm((p) => {
+                                      const s = [...p.sponsors];
+                                      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                                      const { logoBg, ...rest } = s[idx];
+                                      s[idx] = bg === "light" ? { ...rest, logoBg: "light" } : rest;
+                                      return { ...p, sponsors: s };
+                                    })
+                                  }
+                                  className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors ${on ? "ring-1 ring-[#FFFF00]" : "opacity-60 hover:opacity-100"}`}
+                                  aria-label={bg === "light" ? "Light background" : "Dark background"}
+                                >
+                                  <span className={`w-4 h-4 rounded ${bg === "light" ? "bg-[#f4f4ef]" : "bg-[#0d0d0d] border border-white/20"}`} />
+                                </button>
+                              );
+                            })}
                           </div>
                           <button
                             type="button"
