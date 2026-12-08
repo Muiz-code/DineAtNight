@@ -15,7 +15,7 @@ import {
   useScroll,
   useTransform,
 } from "framer-motion";
-import CardCountdown from "../../_components/CardCountdown";
+import { PastEventsGrid, UpcomingEventCard } from "@/app/_components/EventCards";
 import NeonMarquee from "../../_components/NeonMarquee";
 import SponsorStrip from "@/app/_components/SponsorStrip";
 import {
@@ -34,7 +34,7 @@ import {
 import { getCache, setCache } from "@/lib/cache";
 import { seededShuffle } from "@/lib/random";
 import type { SerializedEvent, SerializedGalleryItem } from "@/lib/publicData";
-import { Camera, MapPin, ChevronDown } from "lucide-react";
+import { Camera } from "lucide-react";
 import { track } from "@vercel/analytics";
 import Footer from "@/app/_components/Footer";
 import SectionFadeIn from "@/app/_components/SectionFadeIn";
@@ -598,8 +598,6 @@ export default function HomeClient({
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
   const [activeEvents, setActiveEvents] = useState<DanEvent[]>(() => hydrateEvents(initialActive ?? []));
   const [pastEvents, setPastEvents] = useState<DanEvent[]>(() => hydrateEvents(initialPast ?? []));
-  const [isMobile, setIsMobile] = useState(false);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [approvedVendors, setApprovedVendors] = useState<PublicVendor[]>(() =>
     initialVendors ? pickHomeVendors(initialVendors, seed) : [],
   );
@@ -618,10 +616,6 @@ export default function HomeClient({
   useEffect(() => {
     const t = setTimeout(() => setIsLoading(false), 2000);
     return () => clearTimeout(t);
-  }, []);
-
-  useEffect(() => {
-    setIsMobile(window.innerWidth < 768);
   }, []);
 
   // Events — serve cache instantly, subscribe for live updates
@@ -1016,262 +1010,18 @@ export default function HomeClient({
               </p>
 
               <div className="space-y-6">
-                {activeEvents.map((ev) => {
-                  const evDate = ev.date
-                    ?.toDate?.()
-                    ?.toLocaleDateString("en-NG", {
-                      weekday: "long",
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                    });
-                  const evTime = ev.date
-                    ?.toDate?.()
-                    ?.toLocaleTimeString("en-NG", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    });
-                  const sold = ev.soldTickets ?? 0;
-                  const remaining = ev.totalTickets - sold;
-                  const soldOut = remaining <= 0;
-                  const isExpanded = expandedIds.has(ev.id ?? "");
-                  const toggleExpand = () => {
-                    const id = ev.id ?? "";
-                    setExpandedIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(id)) next.delete(id);
-                      else next.add(id);
-                      return next;
-                    });
-                  };
-
-                  return (
-                    <motion.div
-                      key={ev.id}
-                      className="relative rounded-2xl border overflow-hidden flex flex-col md:flex-row group"
-                      style={{
-                        borderColor: "rgba(255,255,0,0.25)",
-                        background: "linear-gradient(135deg, #090909, #040404)",
-                        boxShadow: "0 0 30px rgba(255,255,0,0.06)",
-                      }}
-                      whileHover={{
-                        borderColor: "rgba(255,255,0,0.5)",
-                        boxShadow: "0 0 40px rgba(255,255,0,0.12)",
-                      }}
-                    >
-                      {/* Corner accents */}
-                      <span
-                        className="absolute top-0 left-0 w-8 h-8 z-10"
-                        style={{
-                          borderTop: "2px solid #FFFF00",
-                          borderLeft: "2px solid #FFFF00",
-                        }}
-                      />
-                      <span
-                        className="absolute bottom-0 right-0 w-8 h-8 z-10"
-                        style={{
-                          borderBottom: "2px solid #FFFF00",
-                          borderRight: "2px solid #FFFF00",
-                        }}
-                      />
-
-                      {/* Image — natural height on mobile, fill column on desktop */}
-                      <div className="relative w-full md:w-2/5 lg:w-[45%] shrink-0 overflow-hidden">
-                        {ev.imageUrl ? (
-                          <>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={ev.imageUrl}
-                              alt={ev.title}
-                              className="w-full h-auto block md:absolute md:inset-0 md:h-full md:object-cover md:object-center transition-transform duration-500 group-hover:scale-105"
-                            />
-                            <div
-                              className="absolute bottom-0 left-0 right-0 h-16 md:hidden"
-                              style={{
-                                background:
-                                  "linear-gradient(to bottom, transparent, #090909)",
-                              }}
-                            />
-                            <div
-                              className="absolute inset-0 hidden md:block"
-                              style={{
-                                background:
-                                  "linear-gradient(to right, transparent 55%, #090909 100%)",
-                              }}
-                            />
-                          </>
-                        ) : (
-                          <div
-                            className="w-full min-h-[220px]"
-                            style={{
-                              background:
-                                "radial-gradient(ellipse at center, rgba(255,255,0,0.08), #030303)",
-                            }}
-                          />
-                        )}
-                      </div>
-
-                      {/* Content panel */}
-                      <div className="flex-1 flex flex-col gap-4 p-6 md:p-8">
-                        {/* Title + meta — always visible */}
-                        <div>
-                          <h3
-                            className="text-2xl md:text-3xl font-bold uppercase tracking-wide"
-                            style={{
-                              color: "#FFFF00",
-                              textShadow: "0 0 20px rgba(255,255,0,0.5)",
-                            }}
-                          >
-                            {ev.title}
-                          </h3>
-                          <p className="text-gray-400 text-sm mt-1">
-                            {evDate}
-                            {evTime ? ` · ${evTime}` : ""}
-                          </p>
-                          <p className="text-gray-500 text-sm mt-0.5 flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 shrink-0" />{" "}
-                            {ev.venue}
-                          </p>
-                        </div>
-
-                        {/* Countdown — always visible */}
-                        {ev.date?.toDate?.() && <CardCountdown targetDate={ev.date.toDate()} label="Happening in" />}
-
-                        {/* Mobile: "See Details" accordion toggle */}
-                        <button
-                          className="flex md:hidden items-center justify-between w-full py-2 border-t text-xs font-bold uppercase tracking-widest transition-colors"
-                          style={{
-                            borderColor: "rgba(255,255,0,0.12)",
-                            color: isExpanded
-                              ? "rgba(255,255,0,0.9)"
-                              : "rgba(255,255,0,0.55)",
-                          }}
-                          onClick={toggleExpand}
-                        >
-                          <span>
-                            {isExpanded ? "Hide Details" : "See Details"}
-                          </span>
-                          <ChevronDown
-                            className="w-4 h-4 transition-transform duration-300"
-                            style={{
-                              transform: isExpanded
-                                ? "rotate(180deg)"
-                                : "rotate(0deg)",
-                            }}
-                          />
-                        </button>
-
-                        {/* Collapsible: description, highlights, tiers, progress bar */}
-                        <div
-                          className="grid transition-all duration-300 ease-in-out"
-                          style={{
-                            gridTemplateRows:
-                              !isMobile || isExpanded ? "1fr" : "0fr",
-                            opacity: !isMobile || isExpanded ? 1 : 0,
-                          }}
-                        >
-                          <div className="overflow-hidden flex flex-col gap-4 min-h-0">
-                            {ev.description && (
-                              <p className="text-gray-400 text-sm leading-relaxed">
-                                {ev.description}
-                              </p>
-                            )}
-
-                            {ev.highlights?.length > 0 && (
-                              <div className="flex flex-wrap gap-2">
-                                {ev.highlights.map((h) => (
-                                  <span
-                                    key={h}
-                                    className="text-xs px-3 py-1 rounded-full border"
-                                    style={{
-                                      borderColor: "rgba(255,255,0,0.2)",
-                                      color: "rgba(255,255,0,0.7)",
-                                    }}
-                                  >
-                                    {h}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-
-                            <div className="pt-1 space-y-3">
-                              {ev.ticketTypes && ev.ticketTypes.length > 0 ? (
-                                <div>
-                                  <p className="text-gray-600 text-xs uppercase tracking-widest mb-2">
-                                    Ticket Types
-                                  </p>
-                                  <div className="flex flex-wrap gap-2">
-                                    {ev.ticketTypes.map((tier, tierIdx) => (
-                                      <div
-                                        key={`${ev.id}-${tier.name}-${tierIdx}`}
-                                        className="flex flex-col items-start px-3 py-2 rounded-xl border"
-                                        style={{
-                                          borderColor: "rgba(255,255,0,0.25)",
-                                          background: "rgba(255,255,0,0.05)",
-                                        }}
-                                      >
-                                        <span
-                                          className="text-[10px] font-bold uppercase tracking-widest"
-                                          style={{ color: "#FFFF00" }}
-                                        >
-                                          {tier.name}
-                                        </span>
-                                        <span className="text-base font-bold text-white">
-                                          ₦{tier.price.toLocaleString()}
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              ) : (
-                                <div>
-                                  <p className="text-gray-600 text-xs uppercase tracking-widest">
-                                    Price per ticket
-                                  </p>
-                                  <p
-                                    className="text-2xl font-bold"
-                                    style={{ color: "#FFFF00" }}
-                                  >
-                                    ₦{ev.ticketPrice.toLocaleString()}
-                                  </p>
-                                </div>
-                              )}
-
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Get Tickets button — always visible */}
-                        <motion.button
-                          disabled={soldOut}
-                          onClick={() => {
-                            if (soldOut) return;
-                            // Always use the site's own checkout (event page → TicketModal → Paystack).
-                            // ev.externalTicketUrl is still saved from admin but intentionally not used here.
-                            track("buy_tickets_click", { eventTitle: ev.title, type: "modal" });
-                            window.location.href = "/event";
-                          }}
-                          className="mt-auto w-full sm:w-auto px-8 py-3 rounded-full font-bold uppercase tracking-widest text-sm shrink-0"
-                          style={{
-                            background: soldOut ? "transparent" : "#FFFF00",
-                            color: soldOut ? "#666" : "#000",
-                            border: soldOut
-                              ? "2px solid #333"
-                              : "2px solid #FFFF00",
-                            boxShadow: soldOut
-                              ? "none"
-                              : "0 0 20px rgba(255,255,0,0.4)",
-                            cursor: soldOut ? "not-allowed" : "pointer",
-                          }}
-                          whileHover={!soldOut ? { scale: 1.03 } : {}}
-                          whileTap={!soldOut ? { scale: 0.97 } : {}}
-                        >
-                          {soldOut ? "Sold Out" : "Buy Tickets →"}
-                        </motion.button>
-                      </div>
-                    </motion.div>
-                  );
-                })}
+                {activeEvents.map((ev) => (
+                  <UpcomingEventCard
+                    key={ev.id}
+                    ev={ev}
+                    onBuy={(e) => {
+                      // Always use the site's own checkout (event page → TicketModal → Paystack).
+                      // ev.externalTicketUrl is still saved from admin but intentionally not used here.
+                      track("buy_tickets_click", { eventTitle: e.title, type: "modal" });
+                      window.location.href = "/event";
+                    }}
+                  />
+                ))}
               </div>
             </div>
           </section>
@@ -1297,134 +1047,7 @@ export default function HomeClient({
                 Past Events
               </motion.h2>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {pastEvents.map((ev) => {
-                  const evDate = ev.date
-                    ?.toDate?.()
-                    ?.toLocaleDateString("en-NG", {
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                    });
-
-                  return (
-                    <motion.div
-                      key={ev.id}
-                      className="relative rounded-2xl border overflow-hidden flex flex-col group"
-                      style={{
-                        borderColor: "rgba(255,51,51,0.25)",
-                        background: "linear-gradient(135deg, #090909, #040404)",
-                        boxShadow: "0 0 30px rgba(255,51,51,0.06)",
-                      }}
-                      whileHover={{
-                        borderColor: "rgba(255,51,51,0.5)",
-                        boxShadow: "0 0 40px rgba(255,51,51,0.12)",
-                      }}
-                    >
-                      {/* Corner accents */}
-                      <span
-                        className="absolute top-0 left-0 w-8 h-8 z-10"
-                        style={{
-                          borderTop: "2px solid #FF3333",
-                          borderLeft: "2px solid #FF3333",
-                        }}
-                      />
-                      <span
-                        className="absolute bottom-0 right-0 w-8 h-8 z-10"
-                        style={{
-                          borderBottom: "2px solid #FF3333",
-                          borderRight: "2px solid #FF3333",
-                        }}
-                      />
-
-                      {/* Image */}
-                      <div className="relative w-full shrink-0 overflow-hidden">
-                        {ev.imageUrl ? (
-                          <>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={ev.imageUrl}
-                              alt={ev.title}
-                              className="w-full h-auto block transition-transform duration-500 group-hover:scale-105"
-                            />
-                            <div
-                              className="absolute bottom-0 left-0 right-0 h-16"
-                              style={{
-                                background:
-                                  "linear-gradient(to bottom, transparent, #090909)",
-                              }}
-                            />
-                          </>
-                        ) : (
-                          <div
-                            className="w-full min-h-[220px]"
-                            style={{
-                              background:
-                                "radial-gradient(ellipse at center, rgba(255,51,51,0.08), #030303)",
-                            }}
-                          />
-                        )}
-                      </div>
-
-                      {/* Content */}
-                      <div className="flex-1 flex flex-col gap-4 p-6 md:p-8">
-                        <div>
-                          <h3
-                            className="text-2xl md:text-3xl font-bold uppercase tracking-wide"
-                            style={{
-                              color: "#FF3333",
-                              textShadow: "0 0 20px rgba(255,51,51,0.5)",
-                            }}
-                          >
-                            {ev.title}
-                          </h3>
-                          {evDate && (
-                            <p className="text-gray-400 text-sm mt-1">
-                              {evDate}
-                            </p>
-                          )}
-                          {ev.venue && (
-                            <p className="text-gray-500 text-sm mt-0.5 flex items-center gap-1">
-                              <span style={{ color: "rgba(255,51,51,0.6)" }}>
-                                📍
-                              </span>{" "}
-                              {ev.venue}
-                            </p>
-                          )}
-                        </div>
-
-                        {ev.description && (
-                          <p className="text-gray-400 text-sm leading-relaxed line-clamp-3">
-                            {ev.description}
-                          </p>
-                        )}
-
-                        <Link
-                          href={`/gallery?event=${ev.id}`}
-                          className="mt-auto"
-                        >
-                          <motion.button
-                            className="w-full sm:w-auto px-8 py-3 rounded-full font-bold uppercase tracking-widest text-sm"
-                            style={{
-                              background: "transparent",
-                              color: "#FF3333",
-                              border: "2px solid #FF3333",
-                              boxShadow: "0 0 20px rgba(255,51,51,0.2)",
-                            }}
-                            whileHover={{
-                              scale: 1.03,
-                              boxShadow: "0 0 30px rgba(255,51,51,0.4)",
-                            }}
-                            whileTap={{ scale: 0.97 }}
-                          >
-                            View Gallery →
-                          </motion.button>
-                        </Link>
-                      </div>
-                    </motion.div>
-                  );
-                })}
-              </div>
+              <PastEventsGrid events={pastEvents} />
             </div>
           </section>
         </SectionFadeIn>

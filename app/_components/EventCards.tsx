@@ -1,0 +1,323 @@
+"use client";
+
+/**
+ * The public event cards, shared by the home page and /event so both always
+ * look and size the same:
+ *  - UpcomingEventCard: poster, date badge, countdown, prices and Buy button
+ *  - PastEventsGrid / PastEventCard: compact poster cards linking to the gallery
+ *
+ * Posters sit in a fixed 4:5 frame (the flyer shape) on a blurred copy of
+ * themselves, so a poster of any shape is shown whole and every card is the
+ * same height.
+ */
+
+import { useState } from "react";
+import Link from "next/link";
+import { motion } from "framer-motion";
+import { Calendar, Camera, ChevronDown, MapPin } from "lucide-react";
+import CardCountdown from "./CardCountdown";
+import type { DanEvent } from "@/lib/firestore";
+
+const YELLOW = "#FFFF00";
+const RED = "#FF3333";
+const TZ = "Africa/Lagos";
+
+function dateParts(ev: DanEvent) {
+  const d = ev.date?.toDate?.();
+  if (!d) return null;
+  const f = (o: Intl.DateTimeFormatOptions) => d.toLocaleString("en-GB", { timeZone: TZ, ...o });
+  return {
+    date: d,
+    day: f({ day: "numeric" }),
+    month: f({ month: "short" }).toUpperCase(),
+    weekday: f({ weekday: "short" }).toUpperCase(),
+    long: f({ weekday: "long", day: "numeric", month: "long", year: "numeric" }),
+    monthYear: f({ month: "short", year: "numeric" }).toUpperCase(),
+    time: f({ hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "").toUpperCase(),
+  };
+}
+
+const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
+
+/** A poster in a fixed 4:5 frame, on a blurred copy of itself. */
+function Poster({ src, alt, accent }: { src?: string; alt: string; accent: string }) {
+  if (!src) {
+    return (
+      <div
+        className="absolute inset-0"
+        style={{ background: `radial-gradient(ellipse at center, ${accent}22, #030303)` }}
+      />
+    );
+  }
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-60" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        className="absolute inset-0 w-full h-full object-contain transition-transform duration-500 group-hover:scale-[1.03]"
+      />
+    </>
+  );
+}
+
+function Corners({ color }: { color: string }) {
+  return (
+    <>
+      <span className="pointer-events-none absolute top-0 left-0 w-8 h-8 z-20" style={{ borderTop: `2px solid ${color}`, borderLeft: `2px solid ${color}` }} />
+      <span className="pointer-events-none absolute bottom-0 right-0 w-8 h-8 z-20" style={{ borderBottom: `2px solid ${color}`, borderRight: `2px solid ${color}` }} />
+    </>
+  );
+}
+
+/* ── Upcoming ──────────────────────────────────────────────────────────── */
+
+export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: DanEvent) => void }) {
+  const [open, setOpen] = useState(false);
+  const when = dateParts(ev);
+  const soldOut = ev.totalTickets - (ev.soldTickets ?? 0) <= 0;
+  const tiers = ev.ticketTypes ?? [];
+  const fromPrice = tiers.length ? Math.min(...tiers.map((t) => t.price)) : ev.ticketPrice;
+  const status = soldOut
+    ? { label: "Sold out", color: RED }
+    : ev.gateSalesOpen
+      ? { label: "Door sales open", color: "#00FF41" }
+      : null;
+  const hasDetails = !!ev.description || ev.highlights?.length > 0 || tiers.length > 0;
+
+  return (
+    <motion.article
+      data-event-card
+      className="relative w-full max-w-5xl mx-auto rounded-2xl border overflow-hidden grid md:grid-cols-2 group"
+      style={{
+        borderColor: "rgba(255,255,0,0.25)",
+        background: "linear-gradient(135deg, #0b0b0b, #040404)",
+        boxShadow: "0 0 30px rgba(255,255,0,0.06)",
+      }}
+      whileHover={{ borderColor: "rgba(255,255,0,0.5)", boxShadow: "0 0 40px rgba(255,255,0,0.12)" }}
+    >
+      <Corners color={YELLOW} />
+
+      {/* Poster. The spacer gives the 4:5 height; on desktop the column can grow taller with the text. */}
+      <div className="relative overflow-hidden bg-black">
+        <div className="aspect-[4/5]" />
+        <Poster src={ev.imageUrl} alt={ev.title} accent={YELLOW} />
+        <div className="absolute inset-x-0 bottom-0 h-20 md:hidden" style={{ background: "linear-gradient(to bottom, transparent, #0b0b0b)" }} />
+
+        {when && (
+          <div
+            className="absolute top-4 left-4 z-10 rounded-xl px-3 py-2 text-center leading-none backdrop-blur-md"
+            style={{ background: "rgba(0,0,0,0.65)", border: "1px solid rgba(255,255,0,0.4)" }}
+          >
+            <p className="text-[10px] font-bold tracking-[0.2em] text-gray-300">{when.weekday}</p>
+            <p className="text-3xl font-black text-white mt-1">{when.day}</p>
+            <p className="text-[11px] font-bold tracking-[0.2em] mt-1" style={{ color: YELLOW }}>{when.month}</p>
+          </div>
+        )}
+        {status && (
+          <span
+            className="absolute top-4 right-4 z-10 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest backdrop-blur-md"
+            style={{ background: "rgba(0,0,0,0.65)", color: status.color, border: `1px solid ${status.color}66` }}
+          >
+            {status.label}
+          </span>
+        )}
+      </div>
+
+      {/* Details */}
+      <div className="flex flex-col gap-5 p-5 sm:p-6 md:p-8 min-w-0">
+        <div className="space-y-2">
+          <h3
+            className="text-2xl md:text-4xl font-bold uppercase tracking-wide leading-tight break-words"
+            style={{ color: YELLOW, textShadow: "0 0 20px rgba(255,255,0,0.45)" }}
+          >
+            {ev.title}
+          </h3>
+          {when && (
+            <p className="text-gray-300 text-sm flex items-center gap-2">
+              <Calendar className="w-4 h-4 shrink-0 text-gray-500" />
+              <span>
+                {when.long} · {when.time}
+              </span>
+            </p>
+          )}
+          {ev.venue && (
+            <p className="text-gray-400 text-sm flex items-center gap-2">
+              <MapPin className="w-4 h-4 shrink-0 text-gray-500" />
+              <span>{ev.venue}</span>
+            </p>
+          )}
+        </div>
+
+        {when && <CardCountdown targetDate={when.date} label="Happening in" />}
+
+        {/* One block, so the folded details leave no gap on phones */}
+        <div>
+        {hasDetails && (
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="flex md:hidden items-center justify-between w-full py-2 border-t text-xs font-bold uppercase tracking-widest"
+            style={{ borderColor: "rgba(255,255,0,0.12)", color: open ? "rgba(255,255,0,0.9)" : "rgba(255,255,0,0.6)" }}
+          >
+            {open ? "Hide details" : "Tickets & details"}
+            <ChevronDown className="w-4 h-4 transition-transform duration-300" style={{ transform: open ? "rotate(180deg)" : "none" }} />
+          </button>
+        )}
+
+        {/* Always open on desktop; folds away on phones */}
+        <div
+          className={`grid transition-all duration-300 ease-in-out md:grid-rows-[1fr] md:opacity-100 ${
+            open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+          }`}
+        >
+          <div className="overflow-hidden min-h-0 flex flex-col gap-4 pt-3 md:pt-0">
+            {tiers.length > 0 && (
+              <div>
+                <p className="text-gray-600 text-[10px] uppercase tracking-widest mb-2">Tickets</p>
+                <div className="flex flex-wrap gap-2">
+                  {tiers.map((tier, i) => (
+                    <div
+                      key={`${tier.name}-${i}`}
+                      className="px-3 py-2 rounded-xl border leading-tight"
+                      style={{ borderColor: "rgba(255,255,0,0.22)", background: "rgba(255,255,0,0.04)" }}
+                    >
+                      <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: YELLOW }}>
+                        {tier.name}
+                      </p>
+                      <p className="text-sm font-bold text-white mt-0.5">{naira(tier.price)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {ev.description && <p className="text-gray-400 text-sm leading-relaxed">{ev.description}</p>}
+            {ev.highlights?.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {ev.highlights.map((h) => (
+                  <span
+                    key={h}
+                    className="text-xs px-3 py-1 rounded-full border"
+                    style={{ borderColor: "rgba(255,255,0,0.2)", color: "rgba(255,255,0,0.7)" }}
+                  >
+                    {h}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        </div>
+
+        {/* Price + Buy, always at the bottom */}
+        <div className="mt-auto pt-4 border-t flex items-center gap-4" style={{ borderColor: "rgba(255,255,255,0.08)" }}>
+          <div className="shrink-0 leading-tight">
+            <p className="text-[10px] uppercase tracking-widest text-gray-500">{tiers.length > 1 ? "From" : "Price"}</p>
+            <p className="text-xl font-bold text-white">{naira(fromPrice)}</p>
+          </div>
+          <motion.button
+            type="button"
+            disabled={soldOut}
+            onClick={() => !soldOut && onBuy(ev)}
+            className="flex-1 md:flex-none md:ml-auto px-8 py-3 rounded-full font-bold uppercase tracking-widest text-sm"
+            style={{
+              background: soldOut ? "transparent" : YELLOW,
+              color: soldOut ? "#666" : "#000",
+              border: soldOut ? "2px solid #333" : `2px solid ${YELLOW}`,
+              boxShadow: soldOut ? "none" : "0 0 20px rgba(255,255,0,0.4)",
+              cursor: soldOut ? "not-allowed" : "pointer",
+            }}
+            whileHover={!soldOut ? { scale: 1.03 } : {}}
+            whileTap={!soldOut ? { scale: 0.97 } : {}}
+          >
+            {soldOut ? "Sold out" : "Buy tickets →"}
+          </motion.button>
+        </div>
+      </div>
+    </motion.article>
+  );
+}
+
+/* ── Past ──────────────────────────────────────────────────────────────── */
+
+export function PastEventCard({ ev }: { ev: DanEvent }) {
+  const when = dateParts(ev);
+  return (
+    <Link
+      href={`/gallery?event=${ev.id}`}
+      data-past-event-card
+      className="relative flex flex-row sm:flex-col rounded-2xl border overflow-hidden group transition-all duration-300 hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FF3333]"
+      style={{ borderColor: "rgba(255,51,51,0.25)", background: "linear-gradient(160deg, #0b0b0b, #040404)" }}
+    >
+      <Corners color={RED} />
+
+      {/* Phones: small poster on the left (a compact row). Larger screens: poster on top. */}
+      <div className="relative overflow-hidden bg-black w-28 shrink-0 self-start sm:w-auto sm:self-auto">
+        <div className="aspect-[4/5]" />
+        <Poster src={ev.imageUrl} alt={ev.title} accent={RED} />
+        <div className="hidden sm:block absolute inset-x-0 bottom-0 h-16" style={{ background: "linear-gradient(to bottom, transparent, #0b0b0b)" }} />
+        <span
+          className="hidden sm:inline-block absolute top-4 left-4 z-10 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest backdrop-blur-md"
+          style={{ background: "rgba(0,0,0,0.65)", color: RED, border: "1px solid rgba(255,51,51,0.45)" }}
+        >
+          {when ? when.monthYear : "Past event"}
+        </span>
+      </div>
+
+      <div className="flex-1 min-w-0 flex flex-col gap-2 sm:gap-3 p-4 sm:p-5 sm:pt-3">
+        <p className="sm:hidden text-[10px] font-bold uppercase tracking-widest" style={{ color: RED }}>
+          {when ? when.monthYear : "Past event"}
+        </p>
+        <h3
+          className="text-lg sm:text-xl md:text-2xl font-bold uppercase tracking-wide leading-tight"
+          style={{ color: RED, textShadow: "0 0 18px rgba(255,51,51,0.45)" }}
+        >
+          {ev.title}
+        </h3>
+        <p className="text-gray-400 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+          {when && (
+            <span className="flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-gray-600" />
+              {when.day} {when.month.charAt(0) + when.month.slice(1).toLowerCase()} {when.date.getFullYear()}
+            </span>
+          )}
+          {ev.venue && (
+            <span className="flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-gray-600" />
+              {ev.venue}
+            </span>
+          )}
+        </p>
+        {ev.description && <p className="max-sm:hidden text-gray-500 text-sm leading-relaxed line-clamp-2">{ev.description}</p>}
+        <p
+          className="mt-auto pt-2 sm:pt-3 sm:border-t flex items-center gap-2 text-[11px] sm:text-xs font-bold uppercase tracking-widest"
+          style={{ borderColor: "rgba(255,51,51,0.15)", color: RED }}
+        >
+          <Camera className="w-4 h-4" />
+          View gallery
+          <span className="ml-auto transition-transform duration-300 group-hover:translate-x-1">→</span>
+        </p>
+      </div>
+    </Link>
+  );
+}
+
+/** Past events, centred so one or two cards don't sit off to one side. */
+export function PastEventsGrid({ events }: { events: DanEvent[] }) {
+  return (
+    <div className="max-w-5xl mx-auto flex flex-wrap justify-center gap-6">
+      {events.map((ev) => (
+        <div key={ev.id} className="w-full sm:w-[calc(50%-12px)] lg:w-[calc(33.333%-16px)] flex">
+          <div className="w-full flex flex-col [&>a]:flex-1">
+            <PastEventCard ev={ev} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
