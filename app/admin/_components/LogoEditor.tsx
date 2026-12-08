@@ -24,17 +24,52 @@ async function loadPixels(url: string): Promise<ImageData> {
     ? await fetch(url, { cache: "no-store" })
     : await adminFetch(`/api/admin/logo-source?url=${encodeURIComponent(url)}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`logo fetch ${res.status}`);
-  const bitmap = await createImageBitmap(await res.blob());
-  const k = Math.min(1, WORK_MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const w = Math.max(1, Math.round(bitmap.width * k));
-  const h = Math.max(1, Math.round(bitmap.height * k));
+  const blob = await res.blob();
+  const svg = blob.type.includes("svg") || /\.svg(\?|$)/i.test(url);
+  const img = await decodeImage(svg ? new Blob([blob], { type: "image/svg+xml" }) : blob, svg);
+  // Vector logos are drawn at full working size; photos only ever shrink
+  const k = svg ? WORK_MAX_SIDE / Math.max(img.width, img.height) : Math.min(1, WORK_MAX_SIDE / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * k));
+  const h = Math.max(1, Math.round(img.height * k));
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  bitmap.close();
+  ctx.drawImage(img.source, 0, 0, w, h);
+  img.done();
   return ctx.getImageData(0, 0, w, h);
+}
+
+/**
+ * Decodes an image. createImageBitmap is fastest but can't read SVG files
+ * (some sponsors upload SVG logos), so those, and anything else it refuses,
+ * go through an <img> element instead.
+ */
+async function decodeImage(
+  blob: Blob,
+  svg: boolean,
+): Promise<{ source: CanvasImageSource; width: number; height: number; done: () => void }> {
+  if (!svg) {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, done: () => bitmap.close() };
+    } catch (err) {
+      console.warn("[LogoEditor] createImageBitmap failed, trying <img>:", err);
+    }
+  }
+  const src = URL.createObjectURL(blob);
+  const el = new Image();
+  el.src = src;
+  try {
+    await el.decode();
+  } catch (err) {
+    URL.revokeObjectURL(src);
+    throw err;
+  }
+  // An SVG with only a viewBox can report 0×0; fall back to a 2:1 logo shape
+  const width = el.naturalWidth || 600;
+  const height = el.naturalHeight || 300;
+  return { source: el, width, height, done: () => URL.revokeObjectURL(src) };
 }
 
 function toCanvas(px: { data: Uint8ClampedArray; width: number; height: number }): HTMLCanvasElement {
