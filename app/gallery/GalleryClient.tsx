@@ -21,6 +21,13 @@ const ACCENTS = ["#FFFF00", "#FF3333", "#00FF41"];
 const accentFor = (eventId: string, eventIds: string[]) =>
   ACCENTS[eventIds.indexOf(eventId) % ACCENTS.length] ?? "#FFFF00";
 
+/** Height ÷ width of each photo/video, measured as it loads and kept in the browser. */
+const RATIO_KEY = "dan_gallery_ratios";
+/** Guess for one not measured yet (portrait 3:4, the same as the placeholder size) */
+const DEFAULT_RATIO = 4 / 3;
+/** The gap between tiles, as a share of a column's width */
+const GAP_RATIO = 0.04;
+
 type GalleryProps = {
   /** Server-rendered items; null if the server read failed (client loads instead). */
   initialItems: SerializedGalleryItem[] | null;
@@ -39,6 +46,7 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
   } | null>(null);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [numCols, setNumCols] = useState(4);
+  const [ratios, setRatios] = useState<Record<string, number>>({});
 
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -116,16 +124,55 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
     return items.filter((i) => i.eventId === activeTab);
   }, [items, activeTab]);
 
-  // Masonry columns
-  const cols = useMemo(() => {
+  // Sizes measured on earlier visits, so the layout is right from the start
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(RATIO_KEY) ?? "{}");
+      if (saved && typeof saved === "object") setRatios((r) => ({ ...saved, ...r }));
+    } catch {}
+  }, []);
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        localStorage.setItem(RATIO_KEY, JSON.stringify(ratios));
+      } catch {}
+    }, 800);
+    return () => clearTimeout(id);
+  }, [ratios]);
+
+  const noteRatio = (id: string | undefined, w: number, h: number) => {
+    if (!id || !w || !h) return;
+    const r = h / w;
+    setRatios((prev) => (prev[id] && Math.abs(prev[id] - r) < 0.01 ? prev : { ...prev, [id]: r }));
+  };
+
+  // Masonry columns: each tile goes into the shortest column so far (by its real
+  // shape once known). Then the last tile or two of each shorter column grows
+  // taller (cropped a little, at most half again) so all columns end level.
+  const { cols, stretched } = useMemo(() => {
     const slice = filteredItems.slice(0, visible);
-    const columns: DanGalleryItem[][] = Array.from(
-      { length: numCols },
-      () => [],
-    );
-    slice.forEach((item, i) => columns[i % numCols].push(item));
-    return columns;
-  }, [filteredItems, visible, numCols]);
+    const columns: DanGalleryItem[][] = Array.from({ length: numCols }, () => []);
+    const heights = new Array<number>(numCols).fill(0);
+    const ratioOf = (item: DanGalleryItem) => ratios[item.id ?? ""] ?? DEFAULT_RATIO;
+    slice.forEach((item) => {
+      let c = 0;
+      for (let k = 1; k < numCols; k++) if (heights[k] < heights[c] - 0.001) c = k;
+      columns[c].push(item);
+      heights[c] += ratioOf(item) + GAP_RATIO;
+    });
+    const target = Math.max(...heights);
+    const grown: Record<string, number> = {};
+    columns.forEach((col, c) => {
+      let missing = target - heights[c];
+      for (let k = col.length - 1; k >= 0 && missing > 0.001; k--) {
+        const item = col[k];
+        const extra = Math.min(missing, ratioOf(item) * 0.5);
+        grown[item.id ?? ""] = ratioOf(item) + extra;
+        missing -= extra;
+      }
+    });
+    return { cols: columns, stretched: grown };
+  }, [filteredItems, visible, numCols, ratios]);
 
   // Lightbox
   useScrollLock(!!lightbox);
@@ -310,11 +357,13 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
                           ? item.src
                           : "") || "";
 
+                    // Set when this tile is grown to level the column bottoms
+                    const grownRatio = stretched[item.id ?? ""];
                     return (
                       <div
                         key={item.id}
                         className="relative group cursor-pointer rounded-xl overflow-hidden border border-white/[0.06] hover:border-white/20 transition-all duration-300"
-                        style={{ background: "#111" }}
+                        style={{ background: "#111", ...(grownRatio ? { aspectRatio: `1 / ${grownRatio}` } : {}) }}
                         onClick={() => openLightbox(item.id!)}
                       >
                         {item.type === "video" ? (
@@ -323,10 +372,13 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
                               videoRefs.current[item.id!] = el;
                             }}
                             src={videoUrl}
-                            className="w-full h-auto block"
+                            className={grownRatio ? "w-full h-full object-cover block" : "w-full h-auto block"}
                             muted
                             loop
                             playsInline
+                            onLoadedMetadata={(e) =>
+                              noteRatio(item.id, e.currentTarget.videoWidth, e.currentTarget.videoHeight)
+                            }
                             onMouseEnter={(e) =>
                               (e.currentTarget as HTMLVideoElement)
                                 .play()
@@ -347,15 +399,15 @@ function GalleryContent({ initialItems, seed }: GalleryProps) {
                             height={1066}
                             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
                             loading="lazy"
-                            className="w-full h-auto block"
+                            className={grownRatio ? "w-full h-full object-cover block" : "w-full h-auto block"}
                             style={{
                               opacity: 0,
                               transition: "opacity 0.3s ease",
                             }}
                             onLoad={(e) => {
-                              (
-                                e.currentTarget as HTMLImageElement
-                              ).style.opacity = "1";
+                              const img = e.currentTarget as HTMLImageElement;
+                              img.style.opacity = "1";
+                              noteRatio(item.id, img.naturalWidth, img.naturalHeight);
                             }}
                           />
                         )}

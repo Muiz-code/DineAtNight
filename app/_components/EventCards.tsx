@@ -319,10 +319,10 @@ export function PastEventCard({ ev }: { ev: DanEvent }) {
     >
       <Corners color={RED} />
 
-      {/* Phones: small poster on the left (a compact row). Larger screens: poster on top. */}
-      <div className="relative overflow-hidden bg-black w-28 shrink-0 self-start sm:w-auto sm:self-auto">
+      {/* Phones: poster down the left, full card height (a compact row). Larger screens: poster on top. */}
+      <div className="relative overflow-hidden bg-black w-[104px] shrink-0 sm:w-auto">
         <div className="aspect-[4/5]" />
-        <Poster src={ev.imageUrl} alt={ev.title} accent={RED} />
+        <Poster src={ev.imageUrl} alt={ev.title} accent={RED} fill />
         <div className="hidden sm:block absolute inset-x-0 bottom-0 h-16" style={{ background: "linear-gradient(to bottom, transparent, #0b0b0b)" }} />
         <span
           className="hidden sm:inline-block absolute top-4 left-4 z-10 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest backdrop-blur-md"
@@ -332,38 +332,39 @@ export function PastEventCard({ ev }: { ev: DanEvent }) {
         </span>
       </div>
 
-      <div className="flex-1 min-w-0 flex flex-col gap-2 sm:gap-3 p-4 sm:p-5 sm:pt-3">
+      <div className="flex-1 min-w-0 flex flex-col gap-1.5 sm:gap-3 p-3.5 sm:p-5 sm:pt-3">
         <p className="sm:hidden text-[10px] font-bold uppercase tracking-widest" style={{ color: RED }}>
           {when ? when.monthYear : "Past event"}
         </p>
         <h3
-          className="text-lg sm:text-xl md:text-2xl font-bold uppercase tracking-wide leading-tight"
+          className="text-base sm:text-xl md:text-2xl font-bold uppercase tracking-wide leading-tight max-sm:line-clamp-2"
           style={{ color: RED, textShadow: "0 0 18px rgba(255,51,51,0.45)" }}
         >
           {ev.title}
         </h3>
         <p className="text-gray-400 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+          {/* Phones already show the month tag above, so the full date is sm+ only */}
           {when && (
-            <span className="flex items-center gap-1.5">
+            <span className="max-sm:hidden flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-gray-600" />
               {when.day} {when.month.charAt(0) + when.month.slice(1).toLowerCase()} {when.date.getFullYear()}
             </span>
           )}
           {ev.venue && (
-            <span className="flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-gray-600" />
-              {ev.venue}
+            <span className="flex items-center gap-1.5 min-w-0">
+              <MapPin className="w-3.5 h-3.5 shrink-0 text-gray-600" />
+              <span className="truncate">{ev.venue}</span>
             </span>
           )}
         </p>
         {ev.description && <p className="max-sm:hidden text-gray-500 text-sm leading-relaxed line-clamp-2">{ev.description}</p>}
         <p
-          className="mt-auto pt-2 sm:pt-3 sm:border-t flex items-center gap-2 text-[11px] sm:text-xs font-bold uppercase tracking-widest"
-          style={{ borderColor: "rgba(255,51,51,0.15)", color: RED }}
+          className="mt-auto max-sm:self-start max-sm:mt-2 max-sm:rounded-full max-sm:border max-sm:px-3 max-sm:py-1.5 sm:pt-3 sm:border-t flex items-center gap-2 text-[10px] sm:text-xs font-bold uppercase tracking-widest"
+          style={{ borderColor: "rgba(255,51,51,0.3)", color: RED }}
         >
-          <Camera className="w-4 h-4" />
+          <Camera className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           View gallery
-          <span className="ml-auto transition-transform duration-300 group-hover:translate-x-1">→</span>
+          <span className="sm:ml-auto transition-transform duration-300 group-hover:translate-x-1">→</span>
         </p>
       </div>
     </Link>

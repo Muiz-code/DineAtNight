@@ -152,7 +152,7 @@ const timeline = [
   {
     year: "DECEMBER 2025",
     title: "Edition 1",
-    desc: "The first Dine at Night launches and sells 800+ tickets. Vendors sell out. The energy is undeniable. It is clear Lagos was ready for this.",
+    desc: "The first Dine at Night launches and sells 850+ tickets. Vendors sell out. The energy is undeniable. It is clear Lagos was ready for this.",
     color: "#FF3333",
   },
   {
@@ -224,7 +224,7 @@ export default function AboutPage() {
             {[
               {
                 label: "Tickets Sold",
-                value: 800,
+                value: 850,
                 suffix: "+",
                 color: "#FFFF00",
                 glow: "rgba(255,255,0,0.25)",
@@ -237,7 +237,7 @@ export default function AboutPage() {
                 glow: "rgba(0,255,65,0.25)",
               },
               {
-                label: "of vendors sold out’",
+                label: "of vendors sold out",
                 value: 90,
                 suffix: "%",
                 color: "#FFFF00",
@@ -316,7 +316,7 @@ export default function AboutPage() {
                 distinctly Lagos.
               </p>
               <p>Our first edition proved what was possible.</p>
-              <p>800+ people showed up.</p>
+              <p>850+ people showed up.</p>
               <p>90% of vendors sold out.</p>
               <p>And every vendor said they would return..</p>
             </div>
@@ -602,7 +602,7 @@ export default function AboutPage() {
                         textShadow: "0 0 30px rgba(255,255,0,0.6)",
                       }}
                     >
-                      800+
+                      850+
                     </p>
                     <p className="text-gray-400 text-sm uppercase tracking-widest mt-3">
                       Tickets Sold
@@ -655,7 +655,7 @@ export default function AboutPage() {
                       90%
                     </p>
                     <p className="text-gray-400 text-sm uppercase tracking-widest mt-3">
-                      of vendors sold out’
+                      of vendors sold out
                     </p>
                   </div>
                 ),

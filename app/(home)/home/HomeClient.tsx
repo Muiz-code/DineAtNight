@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { galleryLoader } from "@/lib/galleryImages";
@@ -11,7 +11,7 @@ import {
   AnimatePresence,
   motion,
   useInView,
-  useMotionValue,
+  useReducedMotion,
   useScroll,
   useTransform,
 } from "framer-motion";
@@ -32,12 +32,14 @@ import {
   type DanGalleryItem,
 } from "@/lib/firestore";
 import { getCache, setCache } from "@/lib/cache";
-import { seededShuffle } from "@/lib/random";
+import { newSeed, seededShuffle } from "@/lib/random";
 import type { SerializedEvent, SerializedGalleryItem } from "@/lib/publicData";
-import { Camera } from "lucide-react";
+import { ChevronLeft, ChevronRight, Volume2, VolumeX } from "lucide-react";
 import { track } from "@vercel/analytics";
 import Footer from "@/app/_components/Footer";
 import SectionFadeIn from "@/app/_components/SectionFadeIn";
+import InstagramProfile from "@/app/_components/InstagramProfile";
+import BigCountdown from "@/app/_components/BigCountdown";
 // import { video } from "framer-motion/client";
 
 // Heavy / below-fold components — loaded after initial render
@@ -81,16 +83,21 @@ const NeonButton = ({
   glowColor,
   delay = 0,
   onClick,
+  compact = false,
 }: {
   children: React.ReactNode;
   color?: string;
   glowColor: string;
   delay?: number;
   onClick?: () => void;
+  /** Phones: smaller text so two buttons fit side by side */
+  compact?: boolean;
 }) => (
   <motion.button
     onClick={onClick}
-    className="relative w-full sm:w-auto px-8 py-4 sm:py-3 text-base font-semibold bg-transparent rounded-full uppercase tracking-widest group overflow-hidden cursor-pointer"
+    className={`relative w-full sm:w-auto py-3 sm:px-8 font-semibold bg-transparent rounded-full uppercase group overflow-hidden cursor-pointer ${
+      compact ? "px-2 text-xs tracking-wider sm:text-base sm:tracking-widest" : "px-8 text-base tracking-widest"
+    }`}
     style={{
       border: `2px solid ${glowColor}`,
       color,
@@ -124,86 +131,114 @@ const NeonButton = ({
 );
 
 /* ═══════════════════════════════════════════════
-   Video Card
+   Reel Card (vertical video, plays muted while on screen)
 ═══════════════════════════════════════════════ */
-const VideoCard = ({
+const subscribeDesktop = (cb: () => void) => {
+  const mq = window.matchMedia("(min-width: 768px)");
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+/** md and up; false on the server and first render */
+const useIsDesktop = () =>
+  useSyncExternalStore(subscribeDesktop, () => window.matchMedia("(min-width: 768px)").matches, () => false);
+
+/**
+ * Vertical clip shown like a Reel. Plays muted and loops while it's on screen:
+ * on phones the one in view; on desktop the featured (middle) one, and the
+ * others while hovered. Tap for sound (only one clip has sound at a time).
+ * With reduced motion it only plays after a tap.
+ */
+const ReelCard = ({
   src,
+  poster,
   color,
   glowColor,
-  isPlaying,
-  onPlay,
-  poster,
+  featured,
+  soundOn,
+  onToggleSound,
+  className = "",
 }: {
   src: string;
+  poster?: string;
   color: string;
   glowColor: string;
-  isPlaying: boolean;
-  onPlay: () => void;
-  poster?: string;
+  featured: boolean;
+  soundOn: boolean;
+  onToggleSound: () => void;
+  className?: string;
 }) => {
+  const ref = useRef<HTMLButtonElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Nearly all of it on screen, so the clip peeking in on phones stays paused
+  const inView = useInView(ref, { amount: 0.9 });
+  const reduced = useReducedMotion();
+  const isDesktop = useIsDesktop();
+  const [hovered, setHovered] = useState(false);
+  const [playing, setPlaying] = useState(false);
+
+  const shouldPlay = soundOn || (!reduced && inView && (!isDesktop || featured || hovered));
 
   useEffect(() => {
-    if (videoRef.current) {
-      if (isPlaying) {
-        videoRef.current.play().catch(() => {});
-      } else {
-        videoRef.current.pause();
-      }
-    }
-  }, [isPlaying]);
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !soundOn;
+    if (shouldPlay) v.play().catch(() => {});
+    else v.pause();
+  }, [shouldPlay, soundOn]);
 
   return (
-    <motion.div
-      className="relative group rounded-xl overflow-hidden border border-white/10 bg-black/50 aspect-video cursor-pointer"
-      whileHover={{
-        scale: 1.04,
-        borderColor: color,
-        boxShadow: `0 0 30px ${glowColor}`,
+    <button
+      ref={ref}
+      type="button"
+      onClick={onToggleSound}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      aria-label={soundOn ? "Mute video" : "Play video with sound"}
+      className={`relative block aspect-[9/16] rounded-2xl overflow-hidden border bg-black transition-[border-color,box-shadow] duration-300 ${className}`}
+      style={{
+        borderColor: soundOn || hovered ? color : "rgba(255,255,255,0.1)",
+        boxShadow: soundOn || hovered ? `0 0 30px ${glowColor}` : featured ? `0 0 24px ${glowColor.replace("0.5", "0.2")}` : "none",
       }}
-      onClick={onPlay}
     >
       <video
         ref={videoRef}
-        className="w-full h-full object-cover"
+        className="absolute inset-0 w-full h-full object-cover"
+        muted
         loop
         playsInline
+        preload="none"
         poster={poster}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
       >
         <source src={src} type="video/mp4" />
       </video>
 
-      <div
-        className={`absolute inset-0 flex items-center justify-center transition-all duration-300 ${
-          isPlaying
-            ? "opacity-0 group-hover:opacity-100 bg-black/20"
-            : "bg-black/45"
-        }`}
+      {/* Dim while paused, with a play mark */}
+      <span
+        className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${playing ? "opacity-0" : "opacity-100 bg-black/40"}`}
+        aria-hidden
       >
-        <div
-          className="w-16 h-16 rounded-full border-2 flex items-center justify-center bg-black/60 backdrop-blur-sm transition-transform duration-300 group-hover:scale-110"
+        <span
+          className="w-12 h-12 rounded-full border-2 flex items-center justify-center bg-black/60"
           style={{ borderColor: color, boxShadow: `0 0 18px ${glowColor}` }}
         >
-          {isPlaying ? (
-            <div className="flex gap-1.5">
-              <div
-                className="w-1.5 h-5 rounded-full"
-                style={{ backgroundColor: color }}
-              />
-              <div
-                className="w-1.5 h-5 rounded-full"
-                style={{ backgroundColor: color }}
-              />
-            </div>
-          ) : (
-            <div
-              className="w-0 h-0 border-t-[10px] border-t-transparent border-l-[18px] border-b-[10px] border-b-transparent ml-1"
-              style={{ borderLeftColor: color }}
-            />
-          )}
-        </div>
-      </div>
-    </motion.div>
+          <span
+            className="w-0 h-0 border-t-[8px] border-t-transparent border-l-[14px] border-b-[8px] border-b-transparent ml-1"
+            style={{ borderLeftColor: color }}
+          />
+        </span>
+      </span>
+
+      {/* Sound state */}
+      <span
+        className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 rounded-full bg-black/65 backdrop-blur-sm px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-white"
+        aria-hidden
+      >
+        {soundOn ? <Volume2 className="w-3.5 h-3.5" style={{ color }} /> : <VolumeX className="w-3.5 h-3.5" />}
+        {!soundOn && playing && <span className="max-sm:hidden">Tap for sound</span>}
+      </span>
+    </button>
   );
 };
 
@@ -242,11 +277,11 @@ const Counter = ({
 /* ═══════════════════════════════════════════════
    Vendor Image Slideshow
 ═══════════════════════════════════════════════ */
-/** Home shows 3 vendors: pinned ones always (first), the rest picked at random (seeded). */
+/** Home shows 8 vendors: pinned ones always (first), the rest picked at random (seeded). */
 function pickHomeVendors(vendors: PublicVendor[], seed: number): PublicVendor[] {
   const pinned = vendors.filter((v) => v.pinned);
   const others = seededShuffle(vendors.filter((v) => !v.pinned), seed);
-  return [...pinned, ...others].slice(0, 3);
+  return [...pinned, ...others].slice(0, 8);
 }
 
 function VendorImageSlideshow({
@@ -334,7 +369,7 @@ function VendorImageSlideshow({
 /* ═══════════════════════════════════════════════
    3D Tilt Card Wrapper
 ═══════════════════════════════════════════════ */
-function TiltCard({ children }: { children: React.ReactNode }) {
+function TiltCard({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const el = ref.current;
@@ -352,7 +387,7 @@ function TiltCard({ children }: { children: React.ReactNode }) {
     el.style.transition = "transform 0.4s ease";
   };
   return (
-    <div ref={ref} onMouseMove={onMove} onMouseLeave={onLeave} className="h-full">
+    <div ref={ref} onMouseMove={onMove} onMouseLeave={onLeave} className={`h-full ${className}`}>
       {children}
     </div>
   );
@@ -394,179 +429,133 @@ const VENDOR_PALETTE = [
 
 // Real stats from the first edition — all verified in the brief
 const stats = [
-  {
-    label: "Tickets Sold",
-    value: 850,
-    suffix: "+",
-    color: "#FFFF00",
-    glow: "rgba(255,255,0,0.25)",
-  },
-  {
-    label: "of vendors said they'd come back",
-    value: 100,
-    suffix: "%",
-    color: "#00FF41",
-    glow: "rgba(0,255,65,0.25)",
-  },
-  // {
-  //   label: "Return Rate",
-  //   value: 100,
-  //   suffix: "%",
-  //   color: "#00FF41",
-  //   glow: "rgba(0,255,65,0.25)",
-  // },
+  { label: "Tickets sold", value: 850, suffix: "+", color: "#FFFF00", glow: "rgba(255,255,0,0.45)" },
+  { label: "Vendors would come back", value: 100, suffix: "%", color: "#00FF41", glow: "rgba(0,255,65,0.45)" },
+  { label: "Vendors sold out", value: 90, suffix: "%", color: "#FF3333", glow: "rgba(255,51,51,0.45)" },
 ];
 
 /* ═══════════════════════════════════════════════
    Stacked Gallery (mobile swipe)
 ═══════════════════════════════════════════════ */
-function StackedGalleryMobile({ items }: { items: DanGalleryItem[] }) {
-  // Unbounded integer — lets us swipe forward and back infinitely
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [exitDir, setExitDir] = useState<1 | -1>(-1);
-  const x = useMotionValue(0);
-  const rotate = useTransform(x, [-300, 300], [-26, 26]);
-
+/**
+ * Curved gallery carousel: the middle photo faces you, the ones either side
+ * turn in and dim, like the inside of a cylinder. Swipe/drag, tap a side photo,
+ * or use the arrows. Tapping the middle photo opens that event's gallery.
+ */
+function CurvedGallery({ items }: { items: DanGalleryItem[] }) {
+  // Unbounded, so it loops both ways; items[mod(k)] is shown at position k
+  const [active, setActive] = useState(0);
+  const panned = useRef(false);
   const n = items.length;
-  // Safe modulo that handles negative values
-  const mod = (i: number) => ((i % n) + n) % n;
-
-  const handleDragEnd = (
-    _: unknown,
-    info: { offset: { x: number }; velocity: { x: number } },
-  ) => {
-    if (Math.abs(info.offset.x) > 55 || Math.abs(info.velocity.x) > 380) {
-      const swipedRight = info.offset.x > 0; // right = go back, left = go forward
-      setExitDir(swipedRight ? 1 : -1);
-      setActiveIdx((i) => i + (swipedRight ? -1 : 1));
-      x.set(0);
-    } else {
-      animate(x, 0, { type: "spring", stiffness: 420, damping: 34 });
-    }
-  };
-
   if (n === 0) return null;
+  const mod = (i: number) => ((i % n) + n) % n;
+  const current = items[mod(active)];
 
-  const accents = ["#FFFF00", "#FF3333", "#00FF41"];
-  const currentItem = items[mod(activeIdx)];
+  // Cards either side of the middle (fewer when there are only a few photos)
+  const reach = Math.min(2, Math.floor((n - 1) / 2));
+  const shown: number[] = [];
+  for (let k = active - reach; k <= active + reach; k++) shown.push(k);
 
   return (
-    <div className="relative flex flex-col items-center select-none h-[52vh]">
-      {/* Back cards — next 2 items peeking behind */}
-      {[2, 1].map((offset) => {
-        const item = items[mod(activeIdx + offset)];
-        const accent = accents[offset % accents.length];
-        return (
-          <motion.div
-            key={`back-${offset}`}
-            className="absolute w-[88%] rounded-2xl overflow-hidden border"
-            style={{
-              borderColor: `${accent}28`,
-              aspectRatio: "3/4",
-              zIndex: 3 - offset,
-            }}
-            animate={{
-              y: offset * 22,
-              scale: 1 - offset * 0.048,
-              rotate: offset === 1 ? 4 : -4,
-            }}
-            transition={{ type: "spring", stiffness: 280, damping: 28 }}
-          >
-            <Image
-              src={item.src}
-              loader={galleryLoader(item)}
-              alt={item.caption}
-              fill
-              sizes="88vw"
-              className="object-cover"
-            />
-          </motion.div>
-        );
-      })}
+    <div className="pointer-events-auto">
+      <motion.div
+        className="relative mx-auto w-[60vw] max-w-[300px] aspect-[3/4] select-none"
+        style={{ perspective: 1100, touchAction: "pan-y" }}
+        onPanStart={() => (panned.current = true)}
+        onPanEnd={(_, info) => {
+          if (Math.abs(info.offset.x) > 40 || Math.abs(info.velocity.x) > 300) setActive((a) => a + (info.offset.x < 0 ? 1 : -1));
+        }}
+        onPointerDown={() => (panned.current = false)}
+      >
+        <AnimatePresence initial={false}>
+          {shown.map((k) => {
+            const offset = k - active;
+            const item = items[mod(k)];
+            const side = offset !== 0;
+            return (
+              <motion.div
+                key={k}
+                className="absolute inset-0 rounded-2xl overflow-hidden border"
+                style={{
+                  zIndex: 10 - Math.abs(offset),
+                  borderColor: side ? "rgba(255,255,255,0.08)" : "#FFFF0055",
+                  boxShadow: side ? "none" : "0 18px 50px rgba(0,0,0,0.6), 0 0 30px rgba(255,255,0,0.12)",
+                  cursor: side ? "pointer" : "default",
+                }}
+                initial={{ opacity: 0, x: `${offset * 108}%`, rotateY: offset * -28, z: 60 * Math.abs(offset) }}
+                animate={{
+                  opacity: 1,
+                  // Outer cards sit a bit closer (bigger) and turn in more: a concave curve
+                  x: `${offset * 108 + Math.sign(offset) * (Math.abs(offset) - 1) * 8}%`,
+                  rotateY: offset * -24,
+                  z: 50 * Math.abs(offset),
+                }}
+                exit={{ opacity: 0 }}
+                transition={{ type: "spring", stiffness: 260, damping: 30 }}
+                onClick={() => {
+                  if (side && !panned.current) setActive(k);
+                }}
+              >
+                <Image
+                  src={item.src}
+                  loader={galleryLoader(item)}
+                  alt={side ? "" : item.caption || item.eventTitle}
+                  fill
+                  sizes="(max-width: 640px) 60vw, 300px"
+                  className="object-cover pointer-events-none"
+                  draggable={false}
+                />
+                {/* Side cards dim the further out they are */}
+                <motion.div
+                  className="absolute inset-0 bg-black pointer-events-none"
+                  animate={{ opacity: Math.min(0.7, Math.abs(offset) * 0.4) }}
+                  transition={{ duration: 0.3 }}
+                />
+                {!side && (
+                  <Link
+                    href={`/gallery?event=${item.eventId}`}
+                    aria-label={`Open the ${item.eventTitle} gallery`}
+                    className="absolute inset-0"
+                    onClickCapture={(e) => {
+                      if (panned.current) e.preventDefault();
+                    }}
+                    draggable={false}
+                  />
+                )}
+              </motion.div>
+            );
+          })}
+        </AnimatePresence>
+      </motion.div>
 
-      {/* Top card — draggable, swipe left = next, swipe right = previous */}
-      <AnimatePresence mode="popLayout">
-        <motion.div
-          key={activeIdx}
-          className="absolute w-[88%] rounded-2xl overflow-hidden border cursor-grab active:cursor-grabbing"
-          style={{
-            borderColor: "#FFFF0045",
-            boxShadow:
-              "0 8px 48px rgba(255,255,0,0.1), 0 0 0 1px rgba(255,255,0,0.06)",
-            aspectRatio: "3/4",
-            x,
-            rotate,
-            zIndex: 10,
-          }}
-          initial={{ scale: 0.88, opacity: 0, y: 28 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{
-            x: exitDir * 520,
-            rotate: exitDir * 30,
-            opacity: 0,
-            transition: { duration: 0.26, ease: "easeIn" },
-          }}
-          transition={{ type: "spring", stiffness: 320, damping: 26 }}
-          drag="x"
-          dragConstraints={{ left: 0, right: 0 }}
-          dragElastic={0.75}
-          onDragEnd={handleDragEnd}
+      {/* Caption, counter and arrows */}
+      <div className="mt-8 flex items-center justify-between gap-4 max-w-md mx-auto">
+        <button
+          type="button"
+          aria-label="Previous photo"
+          onClick={() => setActive((a) => a - 1)}
+          className="shrink-0 w-10 h-10 flex items-center justify-center rounded-full border border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10 transition-colors"
         >
-          <Image
-            src={currentItem.src}
-            loader={galleryLoader(currentItem)}
-            alt={currentItem.caption}
-            fill
-            sizes="88vw"
-            className="object-cover"
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.12) 52%, transparent 100%)",
-            }}
-          />
-          <div className="absolute bottom-0 left-0 right-0 p-5">
-            <p
-              className="text-[9px] tracking-[0.4em] uppercase mb-1 font-bold"
-              style={{
-                color: "#FFFF00",
-                textShadow: "0 0 8px rgba(255,255,0,0.6)",
-              }}
-            >
-              {currentItem.eventTitle}
-            </p>
-            {currentItem.caption && (
-              <p className="text-white/75 text-sm leading-snug line-clamp-2">
-                {currentItem.caption}
-              </p>
-            )}
-          </div>
-          {/* Swipe hint arrows */}
-          <div className="absolute top-1/2 -translate-y-1/2 left-5 right-5 flex justify-between pointer-events-none">
-            <span className="text-white/10 text-4xl leading-none">‹</span>
-            <span className="text-white/10 text-4xl leading-none">›</span>
-          </div>
-        </motion.div>
-      </AnimatePresence>
-
-      {/* Dot indicators */}
-      {/* <div className="absolute bottom-0 flex gap-2 items-center">
-        {items.map((_, i) => (
-          <motion.div
-            key={i}
-            className="rounded-full"
-            animate={{
-              width: i === mod(activeIdx) ? 22 : 6,
-              background: i === mod(activeIdx) ? "#FFFF00" : "rgba(255,255,255,0.18)",
-              boxShadow: i === mod(activeIdx) ? "0 0 10px rgba(255,255,0,0.8)" : "none",
-            }}
-            transition={{ duration: 0.22 }}
-            style={{ height: 6 }}
-          />
-        ))}
-      </div> */}
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <div className="min-w-0 text-center" aria-live="polite">
+          <p className="text-[10px] tracking-[0.4em] uppercase font-bold text-[#FFFF00] truncate" style={{ textShadow: "0 0 8px rgba(255,255,0,0.5)" }}>
+            {current.eventTitle}
+          </p>
+          {current.caption && <p className="mt-1 text-sm text-white/70 line-clamp-1">{current.caption}</p>}
+          <p className="mt-1 text-[11px] tracking-[0.3em] text-gray-500 tabular-nums">
+            {String(mod(active) + 1).padStart(2, "0")} / {String(n).padStart(2, "0")}
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="Next photo"
+          onClick={() => setActive((a) => a + 1)}
+          className="shrink-0 w-10 h-10 flex items-center justify-center rounded-full border border-[#FFFF00]/40 text-[#FFFF00] hover:bg-[#FFFF00]/10 transition-colors"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -594,7 +583,8 @@ export default function HomeClient({
   seed: number;
 }) {
   const [isLoading, setIsLoading] = useState(true);
-  const [playingIndex, setPlayingIndex] = useState<number | null>(null);
+  // Which clip has its sound on (one at a time)
+  const [soundIndex, setSoundIndex] = useState<number | null>(null);
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
   const [activeEvents, setActiveEvents] = useState<DanEvent[]>(() => hydrateEvents(initialActive ?? []));
   const [pastEvents, setPastEvents] = useState<DanEvent[]>(() => hydrateEvents(initialPast ?? []));
@@ -602,6 +592,9 @@ export default function HomeClient({
     initialVendors ? pickHomeVendors(initialVendors, seed) : [],
   );
   const [vendorsLoading, setVendorsLoading] = useState(initialVendors === null);
+  const vendorRowRef = useRef<HTMLDivElement>(null);
+  // All published vendors (every edition), for the Instagram-style stats; the section above shows only 3
+  const [vendorCount, setVendorCount] = useState(initialVendors?.length ?? 0);
   const [vendorsError, setVendorsError] = useState(false);
   const [galleryItems, setGalleryItems] = useState<DanGalleryItem[]>(() => hydrateGallery(initialGallery ?? []));
   const [heroCarouselIdx, setHeroCarouselIdx] = useState(0);
@@ -634,15 +627,26 @@ export default function HomeClient({
     };
   }, [initialActive]);
 
+  // A fresh mix of vendors on every visit. The cached page always holds the same
+  // pick (same seed for a day), so re-pick in the browser once it has loaded.
+  // Pinned vendors stay first. The section is well below the fold, so the swap isn't seen.
+  useEffect(() => {
+    if (!initialVendors) return;
+    const id = setTimeout(() => setApprovedVendors(pickHomeVendors(initialVendors, newSeed())), 0);
+    return () => clearTimeout(id);
+  }, [initialVendors]);
+
   // Vendors — delayed on mobile to avoid competing with hero paint
   useEffect(() => {
     if (initialVendors !== null) return; // server already rendered them
     let cancelled = false;
+    const visitSeed = newSeed();
     const start = () => {
       vendorsResolvedRef.current = false;
       const cached = getCache<PublicVendor[]>("dan_approved_vendors");
       if (cached) {
-        setApprovedVendors(pickHomeVendors(cached, seed));
+        setApprovedVendors(pickHomeVendors(cached, visitSeed));
+        setVendorCount(cached.length);
         setVendorsLoading(false);
         vendorsResolvedRef.current = true;
       }
@@ -651,7 +655,8 @@ export default function HomeClient({
         .then((vendors) => {
           if (cancelled) return;
           setCache("dan_approved_vendors", vendors);
-          setApprovedVendors(pickHomeVendors(vendors, seed));
+          setApprovedVendors(pickHomeVendors(vendors, visitSeed));
+          setVendorCount(vendors.length);
           setVendorsError(false);
         })
         .catch(() => {
@@ -696,36 +701,17 @@ export default function HomeClient({
   // Instagram Graph API (GET /me?fields=followers_count&access_token=...) and call
   // setFollowers(formatFollowers(data.followers)) here once a valid token is available.
 
-  // Pick 3 diverse gallery items (round-robin across events)
-  const galleryPreview = useMemo(() => {
-    if (galleryItems.length === 0) return [];
-    const byEvent: Record<string, DanGalleryItem[]> = {};
-    galleryItems.forEach((item) => {
-      if (!byEvent[item.eventId]) byEvent[item.eventId] = [];
-      byEvent[item.eventId].push(item);
-    });
-    const groups = Object.values(byEvent).map((arr, gi) => seededShuffle(arr, seed + gi));
-    const result: DanGalleryItem[] = [];
-    let i = 0;
-    while (result.length < 3 && groups.some((g) => g.length > 0)) {
-      const group = groups[i % groups.length];
-      if (group.length > 0) result.push(group.shift()!);
-      i++;
-    }
-    return result;
-  }, [galleryItems, seed]);
-
-  // Photos only for the mobile swipeable stack (up to 10)
+  // Photos for the curved gallery carousel (up to 10)
   const mobileGalleryPhotos = useMemo(
     () =>
       seededShuffle(galleryItems.filter((item) => item.type === "photo"), seed + 101).slice(0, 10),
     [galleryItems, seed],
   );
 
-  // Up to 6 random photos for the IG placeholder grid
+  // 3 random photos for the Instagram-style grid (one row)
   const galleryIgPhotos = useMemo(
     () =>
-      seededShuffle(galleryItems.filter((i) => i.type === "photo"), seed + 202).slice(0, 6),
+      seededShuffle(galleryItems.filter((i) => i.type === "photo"), seed + 202).slice(0, 3),
     [galleryItems, seed],
   );
 
@@ -745,7 +731,7 @@ export default function HomeClient({
       {/* ──────────────────────────────────────────
           HERO — carousel is scoped to this section only.
          ────────────────────────────────────────── */}
-      <section className="relative overflow-hidden flex flex-col items-center justify-center min-h-[100svh] px-4 sm:px-6 text-center pointer-events-none">
+      <section className={`relative overflow-hidden flex flex-col items-center justify-center min-h-[100svh] px-4 sm:px-6 pt-20 ${activeEvents.length > 0 ? "pb-36 sm:pb-40 lg:pb-24" : "pb-8"} text-center pointer-events-none`}>
         {/* Background carousel — absolute so it stays inside the hero */}
         <div className="absolute inset-0 z-0">
           <AnimatePresence mode="sync">
@@ -784,7 +770,7 @@ export default function HomeClient({
               alt="Dine At Night Logo"
               width={280}
               height={280}
-              className="w-32 h-32 sm:w-44 sm:h-44 md:w-60 md:h-60 lg:w-72 lg:h-72 object-contain select-none"
+              className="w-28 h-28 sm:w-44 sm:h-44 md:w-60 md:h-60 lg:w-72 lg:h-72 lg:[@media(max-height:820px)]:w-48 lg:[@media(max-height:820px)]:h-48 object-contain select-none"
               priority
               draggable={false}
             />
@@ -797,7 +783,7 @@ export default function HomeClient({
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.9, delay: 0.3, ease: "easeOut" }}
-          className="relative z-10 mt-6 sm:mt-8 space-y-3 sm:space-y-4 px-2"
+          className="relative z-10 mt-4 sm:mt-8 space-y-2 sm:space-y-4 px-2"
         >
           <h1
             className="text-[26px] sm:text-3xl md:text-5xl lg:text-6xl font-bold tracking-wide uppercase leading-tight"
@@ -833,9 +819,9 @@ export default function HomeClient({
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.9, delay: 0.65, ease: "easeOut" }}
-          className="relative z-10 mt-10 sm:mt-14 flex flex-col sm:flex-row gap-3 sm:gap-5 w-full sm:w-auto px-6 sm:px-0 pointer-events-auto"
+          className="relative z-10 mt-7 sm:mt-14 grid grid-cols-2 sm:flex sm:flex-row gap-3 sm:gap-5 w-full sm:w-auto px-2 sm:px-0 pointer-events-auto"
         >
-          <Link href="/event" className="w-full sm:w-auto">
+          <Link href="/event" className="col-span-2 w-full sm:w-auto">
             <NeonButton
               color="#FFFF00"
               glowColor="rgba(255,255,0,0.65)"
@@ -850,6 +836,7 @@ export default function HomeClient({
             color="#fff"
             glowColor="rgba(255,51,51,0.65)"
             delay={0.25}
+            compact
             onClick={() => setVendorModalOpen(true)}
           >
             Become a Vendor
@@ -860,11 +847,24 @@ export default function HomeClient({
               color="#00FF41"
               glowColor="rgba(0,255,65,0.65)"
               delay={0.5}
+              compact
             >
               Buy Merch
             </NeonButton>
           </Link>
         </motion.div>
+
+        {/* Countdown to the next event: centred at the bottom of the hero on phones, bottom-right corner from lg */}
+        {activeEvents.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.9, delay: 0.85, ease: "easeOut" }}
+            className="absolute z-10 inset-x-0 bottom-4 px-4 lg:inset-x-auto lg:px-0 lg:bottom-5 lg:right-8"
+          >
+            <BigCountdown event={activeEvents[0]} variant="hero" />
+          </motion.div>
+        )}
       </section>
 
       {/* Neon ticker after hero */}
@@ -873,116 +873,80 @@ export default function HomeClient({
       </div>
 
       {/* ──────────────────────────────────────────
-          WHAT IS DINE AT NIGHT?
+          WHAT IS DINE AT NIGHT?  (text + stats beside vertical clips)
+          Phones: text, clips (swipe row), stats. md+: text and stats left, clips right.
          ────────────────────────────────────────── */}
       <SectionFadeIn>
-        <section className="relative z-10 pt-10 pb-5 px-6 md:px-24 bg-black/80">
-          <div className="max-w-4xl mx-auto text-center space-y-8">
-            <motion.h2
-              className="text-4xl md:text-6xl uppercase tracking-wider"
-              style={{
-                color: "transparent",
-                WebkitTextStroke: "2px #FFFF00",
-                textShadow:
-                  "0 0 20px rgba(255,255,0,0.5), 0 0 45px rgba(255,255,0,0.3)",
-              }}
-            >
-              What Is Dine At Night?
-            </motion.h2>
+        <section className="relative z-10 py-10 md:py-16 px-6 md:px-10 lg:px-16 bg-black/80">
+          <div className="max-w-6xl mx-auto grid gap-7 md:gap-x-12 md:gap-y-8 md:grid-cols-[1fr_1.15fr] md:items-center [grid-template-areas:'text''reels''stats'] md:[grid-template-areas:'text_reels''stats_reels']">
+            <div className="[grid-area:text] text-center md:text-left self-end">
+              <p
+                className="text-sm md:text-lg font-semibold italic mb-2 md:mb-3"
+                style={{ color: "#FF3333", textShadow: "0 0 15px rgba(255,51,51,0.6)" }}
+              >
+                It&apos;s more than a food event. It&apos;s an experience.
+              </p>
+              <motion.h2
+                className="text-4xl md:text-5xl lg:text-6xl uppercase tracking-wider"
+                style={{
+                  color: "transparent",
+                  WebkitTextStroke: "2px #FFFF00",
+                  textShadow: "0 0 20px rgba(255,255,0,0.5), 0 0 45px rgba(255,255,0,0.3)",
+                }}
+              >
+                What Is Dine At Night?
+              </motion.h2>
+              <p className="mt-4 md:mt-6 text-base md:text-lg text-gray-300 leading-relaxed max-w-xl mx-auto md:mx-0">
+                <span className="md:hidden">
+                  Lagos after dark: the city&apos;s best chefs, street food, music and community under neon lights.
+                </span>
+                <span className="max-md:hidden">
+                  Dine At Night is Lagos after dark, a vibrant nighttime food market where the city&apos;s best chefs,
+                  street food vendors, music, and community come together under neon lights.
+                </span>
+              </p>
+            </div>
 
-            <p className="text-lg md:text-xl text-gray-300 leading-relaxed max-w-2xl mx-auto">
-              Dine At Night is Lagos after dark, a vibrant nighttime food market
-              where the city&apos;s best chefs, street food vendors, music, and
-              community come together under neon lights.
-            </p>
-
-            <motion.p
-              className="text-xl md:text-2xl font-semibold italic"
-              style={{
-                color: "#FF3333",
-                textShadow: "0 0 15px rgba(255,51,51,0.6)",
-              }}
-            >
-              It&apos;s more than a food event. It&apos;s an experience.
-            </motion.p>
-
-            {/* Video Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-12 w-full pointer-events-auto">
+            {/* Clips: swipe row on phones (next one peeks in); md+: three across, the middle one bigger */}
+            <div className="[grid-area:reels] flex md:items-center md:justify-center gap-3 lg:gap-4 max-md:-mx-6 max-md:px-6 max-md:overflow-x-auto max-md:snap-x max-md:snap-mandatory max-md:scroll-px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pointer-events-auto">
               {videos.map((video, i) => (
-                <VideoCard
-                  key={i}
+                <ReelCard
+                  key={video.src}
                   src={video.src}
+                  poster={video.poster}
                   color={video.color}
                   glowColor={video.glow}
-                  isPlaying={playingIndex === i}
-                  poster={video.poster}
-                  onPlay={() => setPlayingIndex(playingIndex === i ? null : i)}
+                  featured={i === 1}
+                  soundOn={soundIndex === i}
+                  onToggleSound={() => setSoundIndex((s) => (s === i ? null : i))}
+                  className={`max-md:shrink-0 max-md:w-[52%] max-md:snap-start ${i === 1 ? "md:w-[36%]" : "md:w-[28%]"}`}
                 />
               ))}
             </div>
-          </div>
-        </section>
-      </SectionFadeIn>
 
-      {/* ──────────────────────────────────────────
-          STATS  (real numbers from Edition 1)
-         ────────────────────────────────────────── */}
-      <SectionFadeIn>
-        <section className="relative z-10 px-4 sm:px-8 lg:px-24 py-7 bg-black/88">
-          <div className="max-w-5xl mx-auto grid md:grid-cols-3 grid-cols-3 gap-5">
-            {stats.map((item, i) => (
-              <motion.div
-                key={item.label}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.12, duration: 0.5 }}
-                className="relative overflow-hidden rounded-2xl bg-transparent from-[#0e0e0e] to-[#040404] px-2 py-3 text-center"
-                // style={{
-                //   borderColor: item.color,
-                //   boxShadow: `0 0 25px ${item.glow}, inset 0 0 25px ${item.glow}`,
-                // }}
-              >
-                <div
-                  className="text-4xl md:text-6xl font-bold"
-                  style={{
-                    color: item.color,
-                    textShadow: `0 0 20px ${item.color}`,
-                  }}
+            {/* Stats: one strip with dividers */}
+            <ul className="[grid-area:stats] self-start grid grid-cols-3 divide-x divide-white/10 border-y border-white/10">
+              {stats.map((item, i) => (
+                <motion.li
+                  key={item.label}
+                  initial={{ opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true }}
+                  transition={{ delay: i * 0.12, duration: 0.5 }}
+                  className="px-2 py-4 md:py-5 text-center md:text-left md:px-5 md:first:pl-0"
                 >
-                  <Counter
-                    value={item.value}
-                    suffix={item.suffix}
-                    color={item.color}
-                  />
-                </div>
-                <div className="mt-3 text-gray-400 text-[10px] md:text-sm tracking-widest uppercase">
-                  {item.label}
-                </div>
-              </motion.div>
-            ))}
-
-            {/* 4th stat: Vendors */}
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              transition={{ delay: 0.38, duration: 0.5 }}
-              className="relative overflow-hidden rounded-2xl bg-transparent from-[#0e0e0e] to-[#040404] px-2 py-3 text-center"
-            >
-              <div
-                className="text-4xl md:text-6xl font-bold"
-                style={{
-                  color: "#FF3333",
-                  textShadow: "0 0 20px rgba(255,51,51,0.25)",
-                }}
-              >
-                90%
-              </div>
-              <div className="mt-3 text-gray-400 text-[10px] md:text-sm tracking-widest uppercase">
-                of vendors sold out
-              </div>
-            </motion.div>
+                  <div
+                    className="text-3xl md:text-4xl lg:text-5xl font-bold tabular-nums"
+                    style={{ color: item.color, textShadow: `0 0 20px ${item.glow}` }}
+                  >
+                    <Counter value={item.value} suffix={item.suffix} color={item.color} />
+                  </div>
+                  <div className="mt-2 text-gray-400 text-[10px] md:text-xs tracking-widest uppercase leading-snug">
+                    {item.label}
+                  </div>
+                </motion.li>
+              ))}
+            </ul>
           </div>
         </section>
       </SectionFadeIn>
@@ -1005,7 +969,7 @@ export default function HomeClient({
               >
                 Upcoming Events
               </motion.h2>
-              <p className="text-gray-500 text-center text-base tracking-widest uppercase mb-12">
+              <p className="text-gray-500 text-center text-xs sm:text-base tracking-widest uppercase mb-8 sm:mb-12">
                 Secure your spot before it sells out
               </p>
 
@@ -1072,11 +1036,11 @@ export default function HomeClient({
             </motion.h2>
 
             {vendorsLoading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="flex gap-4 sm:gap-6 overflow-hidden">
                 {Array.from({ length: 3 }).map((_, i) => (
                   <div
                     key={i}
-                    className="rounded-2xl overflow-hidden border border-white/5 animate-pulse"
+                    className="shrink-0 w-[80%] sm:w-[calc(50%-12px)] lg:w-[calc(33.333%-16px)] rounded-2xl overflow-hidden border border-white/5 animate-pulse"
                   >
                     <div className="h-[calc(13rem_+_2vh)] bg-white/5" />
                     <div className="p-5 bg-[#070707] space-y-3">
@@ -1096,11 +1060,20 @@ export default function HomeClient({
                 Vendor lineup dropping soon — stay tuned
               </p>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              // A sideways swipe row (cards snap; the next one peeks in). Arrows from sm.
+              // The row bleeds past its column (negative margin + padding) so the hover glow isn't cut off in a box.
+              <div className="relative">
+              <div
+                ref={vendorRowRef}
+                className="flex gap-4 sm:gap-6 overflow-x-auto snap-x snap-mandatory -my-8 py-8 -mx-6 px-6 scroll-px-6 md:-mx-10 md:px-10 md:scroll-px-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pointer-events-auto"
+              >
                 {approvedVendors.map((vendor, i) => {
                   const palette = VENDOR_PALETTE[i % VENDOR_PALETTE.length];
                   return (
-                    <TiltCard key={vendor.id ?? vendor.brandName}>
+                    <TiltCard
+                      key={vendor.id ?? vendor.brandName}
+                      className="!h-auto snap-start shrink-0 w-[80%] sm:w-[calc(50%-12px)] lg:w-[calc(33.333%-16px)]"
+                    >
                       <motion.div
                         className="relative group rounded-2xl overflow-hidden border flex flex-col h-full"
                         style={{
@@ -1154,6 +1127,30 @@ export default function HomeClient({
                   );
                 })}
               </div>
+              {/* sm+: arrows over the row edges (phones swipe) */}
+              {approvedVendors.length > 1 &&
+                ([-1, 1] as const).map((dir) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    aria-label={dir < 0 ? "Previous vendors" : "Next vendors"}
+                    onClick={() => {
+                      const row = vendorRowRef.current;
+                      if (!row) return;
+                      // Loops: past the last card goes back to the first, and before the first to the last
+                      const max = row.scrollWidth - row.clientWidth;
+                      const atEnd = row.scrollLeft >= max - 4;
+                      const atStart = row.scrollLeft <= 4;
+                      if (dir > 0 && atEnd) row.scrollTo({ left: 0, behavior: "smooth" });
+                      else if (dir < 0 && atStart) row.scrollTo({ left: max, behavior: "smooth" });
+                      else row.scrollBy({ left: dir * row.clientWidth * 0.9, behavior: "smooth" });
+                    }}
+                    className={`max-sm:hidden pointer-events-auto absolute top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border border-[#FF3333]/50 bg-black/80 backdrop-blur-sm text-[#FF3333] flex items-center justify-center hover:bg-[#FF3333]/15 transition-colors ${dir < 0 ? "-left-4 lg:-left-6" : "-right-4 lg:-right-6"}`}
+                  >
+                    {dir < 0 ? <ChevronLeft className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
+                  </button>
+                ))}
+              </div>
             )}
 
             <div className="flex justify-center mt-12 pointer-events-auto">
@@ -1173,9 +1170,9 @@ export default function HomeClient({
       </div>
 
       {/* ──────────────────────────────────────────
-          GALLERY PREVIEW (3 random cards)
+          GALLERY PREVIEW (curved carousel)
          ────────────────────────────────────────── */}
-      {galleryPreview.length > 0 && (
+      {mobileGalleryPhotos.length > 0 && (
         <SectionFadeIn>
           <section className="relative z-10 pt-10 pb-2 px-6 md:px-16 bg-black/72 border-t border-white/5">
             <div className="max-w-6xl mx-auto">
@@ -1199,107 +1196,8 @@ export default function HomeClient({
                 </motion.h2>
               </div>
 
-              {/* Mobile: swipeable stacked cards (photos only, up to 10) */}
-              {mobileGalleryPhotos.length > 0 && (
-                <div className="block sm:hidden pointer-events-auto mb-8">
-                  <StackedGalleryMobile items={mobileGalleryPhotos} />
-                </div>
-              )}
-
-              {/* Desktop: 3-col grid */}
-              <div className="hidden sm:grid grid-cols-3 gap-4 pointer-events-auto">
-                {galleryPreview.map((item, i) => {
-                  const accent = ["#FFFF00", "#FF3333", "#00FF41"][i % 3];
-                  const accentGlow = [
-                    "rgba(255,255,0,0.35)",
-                    "rgba(255,51,51,0.35)",
-                    "rgba(0,255,65,0.35)",
-                  ][i % 3];
-                  return (
-                    <Link key={item.id} href={`/gallery?event=${item.eventId}`}>
-                      <motion.div
-                        className="group relative rounded-2xl overflow-hidden border aspect-[3/4] cursor-pointer"
-                        style={{ borderColor: `${accent}25` }}
-                        initial={{ opacity: 0, y: 24 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true }}
-                        transition={{ delay: i * 0.12, duration: 0.55 }}
-                        whileHover={{
-                          borderColor: accent,
-                          boxShadow: `0 0 40px ${accentGlow}`,
-                          y: -4,
-                        }}
-                      >
-                        {item.type === "video" ? (
-                          // eslint-disable-next-line jsx-a11y/media-has-caption
-                          <video
-                            src={item.src as string}
-                            poster={(item.src as string)
-                              .replace("/upload/", "/upload/so_0.2/")
-                              .replace(".mp4", ".jpg")}
-                            className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                            muted
-                            loop
-                            playsInline
-                            autoPlay
-                          />
-                        ) : (
-                          <Image
-                            src={item.src}
-                            loader={galleryLoader(item)}
-                            alt={item.caption}
-                            fill
-                            sizes="(max-width: 640px) 100vw, 33vw"
-                            className="object-cover transition-transform duration-700 group-hover:scale-110"
-                          />
-                        )}
-                        {/* gradient */}
-                        <div
-                          className="absolute inset-0"
-                          style={{
-                            background:
-                              "linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.35) 45%, transparent 100%)",
-                          }}
-                        />
-                        {/* info on card */}
-                        <div className="absolute bottom-0 left-0 right-0 p-4">
-                          <p
-                            className="text-[9px] tracking-[0.4em] uppercase mb-1 font-bold"
-                            style={{
-                              color: accent,
-                              textShadow: `0 0 8px ${accentGlow}`,
-                            }}
-                          >
-                            {item.eventTitle}
-                          </p>
-                          {item.caption && (
-                            <p className="text-white/80 text-sm leading-snug line-clamp-2">
-                              {item.caption}
-                            </p>
-                          )}
-                        </div>
-                        {/* hover cta */}
-                        <div
-                          className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-                          style={{ background: `${accent}12` }}
-                        >
-                          <span
-                            className="px-5 py-2 rounded-full text-xs font-bold uppercase tracking-widest border"
-                            style={{
-                              borderColor: accent,
-                              color: accent,
-                              background: "rgba(0,0,0,0.75)",
-                              boxShadow: `0 0 15px ${accentGlow}`,
-                            }}
-                          >
-                            View Event →
-                          </span>
-                        </div>
-                      </motion.div>
-                    </Link>
-                  );
-                })}
-              </div>
+              {/* Curved, swipeable photo carousel (up to 10 photos) */}
+              {mobileGalleryPhotos.length > 0 && <CurvedGallery items={mobileGalleryPhotos} />}
 
               <div className="flex justify-center mt-10 pointer-events-auto">
                 <Link href="/gallery">
@@ -1360,10 +1258,10 @@ export default function HomeClient({
           3. Replace the placeholder grid below with real <Image> posts
           ────────────────────────────────────────── */}
       <SectionFadeIn>
-        <section className="relative z-10pt-10 pb-5 px-6 md:px-16 bg-black/75">
+        <section className="relative z-10 pt-10 pb-5 px-6 md:px-16 bg-black/75">
           <div className="max-w-6xl mx-auto text-center">
             <motion.h2
-              className="text-4xl md:text-6xl uppercase tracking-wider mb-3"
+              className="text-4xl md:text-6xl uppercase tracking-wider mb-8 sm:mb-10"
               style={{
                 color: "transparent",
                 WebkitTextStroke: "2px #FFFF00",
@@ -1373,63 +1271,17 @@ export default function HomeClient({
               Follow The Night
             </motion.h2>
 
-            {/* Gallery photos when available, placeholder otherwise */}
-            <div className="grid grid-cols-3 md:grid-cols-6 gap-2 mb-12">
-              {Array.from({ length: 6 }).map((_, i) => {
-                const photo = galleryIgPhotos[i];
-                return (
-                  <motion.div
-                    key={i}
-                    className="aspect-square bg-[#0a0a0a] border border-white/8 rounded-sm overflow-hidden flex items-center justify-center group cursor-pointer pointer-events-auto relative"
-                    whileHover={{
-                      borderColor: "#FFFF00",
-                      boxShadow: "0 0 20px rgba(255,255,0,0.3)",
-                    }}
-                    initial={{ opacity: 0, scale: 0.88 }}
-                    whileInView={{ opacity: 1, scale: 1 }}
-                    viewport={{ once: true }}
-                    transition={{ delay: i * 0.07, duration: 0.4 }}
-                  >
-                    {photo ? (
-                      <>
-                        <Image
-                          src={photo.src}
-                          loader={galleryLoader(photo)}
-                          alt=""
-                          fill
-                          sizes="(max-width: 768px) 33vw, 16vw"
-                          className="object-cover transition-transform duration-500 group-hover:scale-110"
-                        />
-                        <div className="absolute inset-0 bg-black/25 group-hover:bg-black/0 transition-colors duration-300" />
-                      </>
-                    ) : (
-                      <Camera className="w-6 h-6 text-gray-800 group-hover:text-gray-600 transition-colors duration-300" />
-                    )}
-                  </motion.div>
-                );
-              })}
-            </div>
-
-            <div className="pointer-events-auto flex flex-col sm:flex-row gap-4 justify-center">
-              <a
-                href="https://www.instagram.com/dineatnight.ng/"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <NeonButton color="#FFFF00" glowColor="rgba(255,255,0,0.55)">
-                  Instagram
-                </NeonButton>
-              </a>
-              <a
-                href="https://tiktok.com/@dineatnight.ng"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <NeonButton color="#FF3333" glowColor="rgba(255,51,51,0.55)">
-                  TikTok
-                </NeonButton>
-              </a>
-            </div>
+            <InstagramProfile
+              logo={logo}
+              photos={galleryIgPhotos}
+              events={[...activeEvents, ...pastEvents]}
+              nextEvent={activeEvents[0]}
+              stats={[
+                { value: String(activeEvents.length + pastEvents.length), label: "editions" },
+                { value: String(vendorCount), label: "vendors" },
+                { value: "850+", label: "tickets sold" },
+              ]}
+            />
           </div>
         </section>
       </SectionFadeIn>

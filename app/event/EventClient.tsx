@@ -11,7 +11,7 @@ import Footer from "../_components/Footer";
 import Carousel from "../_components/Carousel";
 import HeroCarousel from "../_components/HeroCarousel";
 import TestimonialSection from "../_components/TestimonialSection";
-import { LiveBadge, useCountdown } from "../_components/CardCountdown";
+import BigCountdown from "../_components/BigCountdown";
 import NeonMarquee from "../_components/NeonMarquee";
 import { PastEventsGrid, UpcomingEventCard } from "@/app/_components/EventCards";
 import SponsorStrip from "@/app/_components/SponsorStrip";
@@ -77,35 +77,6 @@ const NeonButton = ({
     btn
   );
 };
-
-/* ── CountdownUnit (hero display only) ── */
-const CountdownUnit = ({
-  value,
-  label,
-  color,
-}: {
-  value: number;
-  label: string;
-  color: string;
-}) => (
-  <div className="flex flex-col items-center">
-    <div
-      className="w-14 h-14 sm:w-20 sm:h-20 md:w-28 md:h-28 rounded-xl flex items-center justify-center text-xl sm:text-3xl md:text-5xl font-bold border"
-      style={{
-        borderColor: color,
-        color,
-        textShadow: `0 0 20px ${color}`,
-        boxShadow: `0 0 20px ${color}40, inset 0 0 20px ${color}10`,
-        background: "rgba(0,0,0,0.6)",
-      }}
-    >
-      {String(value).padStart(2, "0")}
-    </div>
-    <span className="mt-1.5 text-[9px] sm:text-[10px] tracking-[0.3em] text-gray-500 uppercase">
-      {label}
-    </span>
-  </div>
-);
 
 /* ── FAQ Data ── */
 const faqs = [
@@ -284,10 +255,6 @@ export default function EventClient({
     };
   }, []);
 
-  const nextEventDate =
-    activeEvents.length > 0 ? (activeEvents[0].date?.toDate?.() ?? null) : null;
-  const countdown = useCountdown(nextEventDate);
-
   return (
     <div className="relative w-full min-h-screen bg-black overflow-x-hidden">
       {/* ── HERO ── */}
@@ -362,66 +329,7 @@ export default function EventClient({
       {/* ── COUNTDOWN ── */}
       {!loading && activeEvents.length > 0 && (
         <SectionFadeIn>
-          <section className="relative z-10 pt-10 pb-5 px-6 bg-black/80 border-y border-white/5">
-            <div className="max-w-3xl mx-auto text-center">
-              {nextEventDate ? (
-                <>
-                  <p className="text-xs tracking-[0.4em] uppercase text-gray-500 mb-8">
-                    {countdown.live ? activeEvents[0]?.title ?? "Next Edition" : `Countdown to ${activeEvents[0]?.title ?? "Next Edition"}`}
-                  </p>
-                  {countdown.live ? (
-                    <LiveBadge large />
-                  ) : (
-                    <div className="flex items-start justify-center gap-2 sm:gap-4 md:gap-8">
-                      <CountdownUnit
-                        value={countdown.days}
-                        label="Days"
-                        color="#FFFF00"
-                      />
-                      <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
-                        :
-                      </span>
-                      <CountdownUnit
-                        value={countdown.hours}
-                        label="Hours"
-                        color="#FF3333"
-                      />
-                      <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
-                        :
-                      </span>
-                      <CountdownUnit
-                        value={countdown.minutes}
-                        label="Minutes"
-                        color="#00FF41"
-                      />
-                      <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
-                        :
-                      </span>
-                      <CountdownUnit
-                        value={countdown.seconds}
-                        label="Seconds"
-                        color="#FFFF00"
-                      />
-                    </div>
-                  )}
-                  <p className="mt-8 text-gray-600 text-sm tracking-widest uppercase">
-                    {nextEventDate.toLocaleDateString("en-NG", {
-                      weekday: "long",
-                      day: "numeric",
-                      month: "long",
-                      year: "numeric",
-                    })}{" "}
-                    · {activeEvents[0]?.venue}
-                  </p>
-                </>
-              ) : (
-                <p className="text-gray-600 text-sm tracking-widest uppercase">
-                  No upcoming events scheduled. Subscribe below to be first to
-                  know.
-                </p>
-              )}
-            </div>
-          </section>
+          <BigCountdown event={activeEvents[0]} />
         </SectionFadeIn>
       )}
 
