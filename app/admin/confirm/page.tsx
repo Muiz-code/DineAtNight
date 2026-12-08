@@ -10,6 +10,7 @@ import TicketScanner from "@/app/_components/TicketScanner";
 import GateControls from "@/app/_components/GateControls";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { logAdminAction } from "@/lib/adminLog";
+import type { LogChange } from "@/lib/logChanges";
 import { toast } from "@/app/admin/_components/toastStore";
 import type { CheckinProgress, ScannerSummary } from "@/lib/scanners";
 
@@ -269,7 +270,7 @@ function ScannersPanel({
   const holder = scanners.find((s) => s.kind === "staff" && s.canOverride) ?? null;
   const overrideChoices = scanners.filter((s) => s.kind === "staff" && s.status !== "revoked");
 
-  const act = async (body: Record<string, string | boolean>, key: string, log: { action: string; details: string; name: string }) => {
+  const act = async (body: Record<string, string | boolean>, key: string, log: { action: string; details: string; name: string; changes?: LogChange[] }) => {
     setBusy(key);
     try {
       const res = await fetch("/api/admin/scanners", {
@@ -296,7 +297,7 @@ function ScannersPanel({
             : "Only admins can override until you give it to someone.",
         });
       }
-      await logAdminAction(log.action, log.details, { type: "scanner", id: data.id ?? body.id, name: log.name });
+      await logAdminAction(log.action, log.details, { type: "scanner", id: data.id ?? body.id, name: log.name }, log.changes);
       await reload();
     } catch (err) {
       console.error("[admin/confirm] scanner action failed:", err);
@@ -330,6 +331,7 @@ function ScannersPanel({
         ? `Gave gate override to "${s.name}"${other ? ` (removed from "${other.name}")` : ""}`
         : `Removed gate override from "${s.name}"`,
       name: s.name,
+      changes: [{ field: "Gate override", before: holder?.name ?? "Admins only", after: on ? s.name : "Admins only" }],
     });
   };
 

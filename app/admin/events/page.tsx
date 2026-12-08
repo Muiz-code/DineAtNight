@@ -31,15 +31,18 @@ import {
   DoorOpen,
   Sparkles,
   QrCode,
+  Wand2,
   LayoutGrid,
   List as ListIcon,
   MapPin,
 } from "lucide-react";
 import { eventPhase } from "@/lib/eventDay";
+import { eventChanges } from "@/lib/logChanges";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
 import EventQrModal from "@/app/admin/_components/EventQrModal";
+import LogoEditor from "@/app/admin/_components/LogoEditor";
 import { ageLimitLabel, parseAgeLimit } from "@/lib/ageLimits";
 import { isStaffPass } from "@/lib/staffPassRules";
 import { entryLabel, entryWindow, formatLagosMoment, isEntryTime, MAX_ENTRY_GRACE_MINUTES } from "@/lib/entryWindow";
@@ -186,6 +189,13 @@ export default function AdminEventsPage() {
   const [logoUploading, setLogoUploading] = useState<
     Record<number, number | "done" | "error">
   >({});
+
+  // Sponsor logo editor (background removal, size, tile colour): index of the sponsor open in it
+  const [logoEditIdx, setLogoEditIdx] = useState<number | null>(null);
+  const uploadEditedLogo = async (png: Blob): Promise<string> => {
+    const task = await uploadBytesResumable(ref(storage, `sponsors/${Date.now()}_edited.png`), png, { contentType: "image/png" });
+    return getDownloadURL(task.ref);
+  };
 
   const uploadSponsorLogo = (idx: number, file: File) => {
     const path = `sponsors/${Date.now()}_${file.name.replace(/\s+/g, "_")}`;
@@ -361,11 +371,13 @@ export default function AdminEventsPage() {
       if (editing?.id) {
         // Always send the link on update: "" tells updateEvent to remove the stored value
         await updateEvent(editing.id, { ...data, externalTicketUrl });
-        await logAdminAction("UPDATE_EVENT", `Updated event "${data.title}"`, {
-          type: "event",
-          id: editing.id,
-          name: data.title,
-        });
+        const changes = eventChanges(editing, { ...data, externalTicketUrl });
+        await logAdminAction(
+          "UPDATE_EVENT",
+          `Updated event "${data.title}"${changes.length ? `: ${changes.map((c) => c.field).join(", ")}` : " (no changes)"}`,
+          { type: "event", id: editing.id, name: data.title },
+          changes,
+        );
       } else {
         const newId = await createEvent(data);
         await logAdminAction("CREATE_EVENT", `Created event "${data.title}"`, {
@@ -417,6 +429,7 @@ export default function AdminEventsPage() {
         "UPDATE_EVENT",
         `Marked event "${ev.title}" as ${!ev.isPast ? "past" : "upcoming"}`,
         { type: "event", id: ev.id, name: ev.title },
+        [{ field: "Past", before: ev.isPast ? "Yes" : "No", after: !ev.isPast ? "Yes" : "No" }],
       );
       setEvents((prev) =>
         prev.map((e) => (e.id === ev.id ? { ...e, isPast: !ev.isPast } : e)),
@@ -798,6 +811,26 @@ export default function AdminEventsPage() {
           </motion.div>
         </AnimatePresence>
       )}
+
+      {/* Sponsor logo editor (opens over the event form) */}
+      <AnimatePresence>
+        {logoEditIdx !== null && form.sponsors[logoEditIdx] && (
+          <LogoEditor
+            sponsor={form.sponsors[logoEditIdx]}
+            upload={uploadEditedLogo}
+            onClose={() => setLogoEditIdx(null)}
+            onSave={(sp) => {
+              const idx = logoEditIdx;
+              setForm((p) => {
+                const s = [...p.sponsors];
+                s[idx] = sp;
+                return { ...p, sponsors: s };
+              });
+              setLogoEditIdx(null);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Door QR poster */}
       <AnimatePresence>
@@ -1458,37 +1491,17 @@ export default function AdminEventsPage() {
                               <p className="text-[#FF3333] text-[11px] mt-1">The logo didn&apos;t upload. Tap the box to try again.</p>
                             )}
                           </div>
-                          {/* Tile behind the logo on the public site */}
-                          <div
-                            role="group"
-                            aria-label={`Logo background for ${sp.name.trim() || "this sponsor"}`}
-                            className="flex flex-shrink-0 rounded-lg border border-white/10 p-0.5"
-                            title="Background behind the logo on the site. Use Light for dark logos or logos on a white box."
+                          {/* Logo editor: background removal, size, tile colour */}
+                          <button
+                            type="button"
+                            onClick={() => setLogoEditIdx(idx)}
+                            disabled={!sp.logoUrl || typeof logoUploading[idx] === "number"}
+                            title={sp.logoUrl ? "Edit logo: remove background, size, tile colour" : "Upload a logo first"}
+                            aria-label={`Edit logo for ${sp.name.trim() || "this sponsor"}`}
+                            className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/30 transition-colors flex-shrink-0 disabled:opacity-30"
                           >
-                            {(["dark", "light"] as const).map((bg) => {
-                              const on = (sp.logoBg === "light" ? "light" : "dark") === bg;
-                              return (
-                                <button
-                                  key={bg}
-                                  type="button"
-                                  aria-pressed={on}
-                                  onClick={() =>
-                                    setForm((p) => {
-                                      const s = [...p.sponsors];
-                                      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                                      const { logoBg, ...rest } = s[idx];
-                                      s[idx] = bg === "light" ? { ...rest, logoBg: "light" } : rest;
-                                      return { ...p, sponsors: s };
-                                    })
-                                  }
-                                  className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors ${on ? "ring-1 ring-[#FFFF00]" : "opacity-60 hover:opacity-100"}`}
-                                  aria-label={bg === "light" ? "Light background" : "Dark background"}
-                                >
-                                  <span className={`w-4 h-4 rounded ${bg === "light" ? "bg-[#f4f4ef]" : "bg-[#0d0d0d] border border-white/20"}`} />
-                                </button>
-                              );
-                            })}
-                          </div>
+                            <Wand2 className="w-4 h-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => setForm((p) => ({ ...p, sponsors: p.sponsors.filter((_, i) => i !== idx) }))}

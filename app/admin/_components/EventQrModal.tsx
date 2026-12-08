@@ -162,11 +162,12 @@ export default function EventQrModal({
     setSwitching(true);
     try {
       await updateEvent(event.id, { gateSalesOpen: next });
-      await logAdminAction("UPDATE_EVENT", `${next ? "Opened" : "Closed"} door sales for "${event.title}"`, {
-        type: "event",
-        id: event.id,
-        name: event.title,
-      });
+      await logAdminAction(
+        "UPDATE_EVENT",
+        `${next ? "Opened" : "Closed"} door sales for "${event.title}"`,
+        { type: "event", id: event.id, name: event.title },
+        [{ field: "Door sales", before: next ? "Off" : "On", after: next ? "On" : "Off" }],
+      );
       setDoorOn(next);
       onChange?.({ ...event, gateSalesOpen: next });
       toast.success(next ? "Door sales are on" : "Door sales are off", { description: event.title });

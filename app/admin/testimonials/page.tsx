@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction } from "@/lib/adminLog";
+import { diffObjects } from "@/lib/logChanges";
 import { toast } from "@/app/admin/_components/toastStore";
 import {
   getAllTestimonials,
@@ -159,14 +160,20 @@ export default function AdminTestimonialsPage() {
     if (!editTarget) return;
     setSaving(true);
     try {
-      await updateTestimonial(editTarget.id!, {
+      const update = {
         name: editForm.name.trim(),
         type: editForm.type,
         role: editForm.role.trim(),
         quote: editForm.quote.trim(),
         eventTitle: editForm.eventTitle.trim() || undefined,
-      });
-      await logAdminAction("UPDATE_TESTIMONIAL", `Updated testimonial for "${editForm.name.trim()}"`, { type: "testimonial", id: editTarget.id, name: editForm.name.trim() });
+      };
+      await updateTestimonial(editTarget.id!, update);
+      await logAdminAction(
+        "UPDATE_TESTIMONIAL",
+        `Updated testimonial for "${editForm.name.trim()}"`,
+        { type: "testimonial", id: editTarget.id, name: editForm.name.trim() },
+        diffObjects(editTarget as unknown as Record<string, unknown>, update, { labels: { eventTitle: "Event" } }),
+      );
       setTestimonials((prev) =>
         prev.map((t) =>
           t.id === editTarget.id

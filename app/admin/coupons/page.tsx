@@ -6,6 +6,7 @@ import { ArrowLeft, Copy, Download, Pause, Pencil, Play, Plus, TicketPercent, Tr
 import * as XLSX from "xlsx";
 import { getAllEvents, type DanEvent } from "@/lib/firestore";
 import { logAdminAction } from "@/lib/adminLog";
+import { diffObjects, fmt } from "@/lib/logChanges";
 import { endOfLagosDay, liveHolds, tierSummary, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { toast } from "@/app/admin/_components/toastStore";
@@ -215,7 +216,11 @@ export default function AdminCouponsPage() {
         toast.error(data.error ?? "Couldn't save the change. Please try again.");
         return false;
       }
-      await logAdminAction("UPDATE_COUPON_CAMPAIGN", logText, { type: "coupon", id: c.id, name: c.name });
+      const changes = diffObjects(c as unknown as Record<string, unknown>, body, {
+        labels: { active: "Codes on", expiresAt: "Valid until", percentOff: "Discount", tiers: "Ticket types" },
+        formats: { active: fmt.yesNo, expiresAt: fmt.date, percentOff: fmt.percent, tiers: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "Any") },
+      });
+      await logAdminAction("UPDATE_COUPON_CAMPAIGN", logText, { type: "coupon", id: c.id, name: c.name }, changes);
       toast.success(done);
       await load();
       await openCampaign(c.id!);
@@ -260,7 +265,13 @@ export default function AdminCouponsPage() {
         return;
       }
       const summary = tierSummary({ tiers: c.tiers, tierCounts: data.tierCounts });
-      await logAdminAction("UPDATE_COUPON_CAMPAIGN", `Shared out the codes of "${c.name}" between ticket types: ${summary}`, { type: "coupon", id: c.id, name: c.name });
+      const before = tierSummary(c);
+      await logAdminAction(
+        "UPDATE_COUPON_CAMPAIGN",
+        `Shared out the codes of "${c.name}" between ticket types: ${summary}`,
+        { type: "coupon", id: c.id, name: c.name },
+        before !== summary ? [{ field: "Codes per ticket type", before: before || null, after: summary || null }] : undefined,
+      );
       setAssignOpen(false);
       toast.success("Ticket types saved", { description: summary });
       await load();

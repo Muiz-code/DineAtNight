@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
+import { diffObjects, fmt as logFmt } from "@/lib/logChanges";
 import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
 import { Plus, Pencil, Trash2, X, Package, Flame, ShoppingBag, Eye, EyeOff } from "lucide-react";
@@ -126,7 +127,10 @@ export default function AdminShopPage() {
     try {
       if (editTarget?.id) {
         await updateProduct(editTarget.id, form);
-        await logAdminAction("UPDATE_PRODUCT", `Updated product "${form.name}"`, { type: "product", id: editTarget.id, name: form.name });
+        await logAdminAction("UPDATE_PRODUCT", `Updated product "${form.name}"`, { type: "product", id: editTarget.id, name: form.name }, diffObjects(editTarget as unknown as Record<string, unknown>, form as unknown as Record<string, unknown>, {
+          labels: { imageUrl: "Picture", limited: "Limited edition" },
+          formats: { price: logFmt.money, stock: logFmt.number },
+        }));
       } else {
         await createProduct({ ...form, soldCount: 0 });
         await logAdminAction("CREATE_PRODUCT", `Created product "${form.name}"`, { type: "product", name: form.name });
@@ -171,7 +175,9 @@ export default function AdminShopPage() {
       return;
     }
     toast.success(nextActive ? "Product shown in the shop" : "Product hidden from the shop", { description: p.name });
-    await logAdminAction("UPDATE_PRODUCT", `${nextActive ? "Activated" : "Deactivated"} product "${p.name}"`, { type: "product", id: p.id, name: p.name });
+    await logAdminAction("UPDATE_PRODUCT", `${nextActive ? "Activated" : "Deactivated"} product "${p.name}"`, { type: "product", id: p.id, name: p.name }, [
+      { field: "Shown in the shop", before: nextActive ? "No" : "Yes", after: nextActive ? "Yes" : "No" },
+    ]);
   };
 
   const f = (key: keyof typeof form, val: unknown) =>

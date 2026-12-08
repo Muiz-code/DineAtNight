@@ -73,6 +73,8 @@ export interface DanSponsor {
   logoUrl: string;
   /** "light": shown on a light tile (dark logos, or logos on a white box). Unset = dark tile. */
   logoBg?: "light";
+  /** Logo size on its tile, in percent (50–150). Unset = 100. */
+  logoScale?: number;
 }
 
 export interface DanTicketType {
@@ -911,6 +913,8 @@ export interface DanAdminLog {
   entityType?: string; // "event" | "vendor" | "product" | "order" | "gallery" | "testimonial" | "ticket"
   entityId?: string;
   entityName?: string;
+  /** Before → after values for edits (lib/logChanges.ts) */
+  changes?: { field: string; before: string | null; after: string | null }[];
   timestamp: Timestamp;
 }
 

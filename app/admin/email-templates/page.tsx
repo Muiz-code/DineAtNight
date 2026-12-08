@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { logAdminAction } from "@/lib/adminLog";
+import { diffObjects } from "@/lib/logChanges";
 import { toast } from "@/app/admin/_components/toastStore";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import {
@@ -192,11 +193,12 @@ export default function AdminEmailTemplatesPage() {
         toast.error("Email not saved", { description: data?.error ?? "Could not save. Please try again." });
         return;
       }
-      await logAdminAction("UPDATE_EMAIL_TEMPLATE", `Updated the ${labelOf(key)} email`, {
-        type: "email_template",
-        id: key,
-        name: labelOf(key),
-      });
+      await logAdminAction(
+        "UPDATE_EMAIL_TEMPLATE",
+        `Updated the ${labelOf(key)} email`,
+        { type: "email_template", id: key, name: labelOf(key) },
+        diffObjects(current?.fields ?? null, draft, { labels: Object.fromEntries(def.fields.map((f) => [f.key, f.label])) }),
+      );
       const byKey = await load();
       if (byKey) setDraft(byKey[key].fields);
       toast.success("Email saved", { description: "New emails will use this wording." });

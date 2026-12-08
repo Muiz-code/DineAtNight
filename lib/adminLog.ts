@@ -10,6 +10,7 @@
 import type { User } from "firebase/auth";
 import { getAuthClient } from "./firebase";
 import { createAdminLog } from "./firestore";
+import type { LogChange } from "./logChanges";
 
 /** Display name for an admin: their Firebase display name, else the email's local part. */
 export function adminDisplayName(user: Pick<User, "displayName" | "email"> | null | undefined): string {
@@ -26,6 +27,8 @@ export async function logAdminAction(
   action: string,
   details: string,
   entity?: { type: string; id?: string; name?: string },
+  /** Before → after values (lib/logChanges.ts); only differing fields are kept. */
+  changes?: LogChange[],
 ): Promise<void> {
   try {
     const user = getAuthClient()?.currentUser;
@@ -38,6 +41,7 @@ export async function logAdminAction(
       entityType: entity?.type,
       entityId: entity?.id,
       entityName: entity?.name,
+      ...(changes?.length ? { changes } : {}),
     });
   } catch {
     // Logging must never break the main flow

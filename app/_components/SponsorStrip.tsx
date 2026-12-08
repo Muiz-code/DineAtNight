@@ -14,8 +14,14 @@ const TILE_W = 208; // px, md and up (w-52)
 const GAP = 20;
 const SPEED = 36; // px per second
 
-function SponsorTile({ sp, hidden }: { sp: DanSponsor; hidden?: boolean }) {
+/** Logo size as set in the admin logo editor (50–150%, default 100). */
+export const logoScaleOf = (sp: Pick<DanSponsor, "logoScale">) =>
+  Math.min(150, Math.max(50, Number(sp.logoScale) || 100)) / 100;
+
+/** One sponsor tile, exactly as the site shows it (also the admin logo editor's preview). */
+export function SponsorTile({ sp, hidden }: { sp: DanSponsor; hidden?: boolean }) {
   const light = sp.logoBg === "light";
+  const scale = logoScaleOf(sp);
   return (
     <div
       className={`group/tile relative w-40 h-24 md:w-52 md:h-28 shrink-0 rounded-2xl flex items-center justify-center px-5 border transition-all duration-300 hover:-translate-y-0.5 ${
@@ -33,7 +39,8 @@ function SponsorTile({ sp, hidden }: { sp: DanSponsor; hidden?: boolean }) {
           alt={hidden ? "" : sp.name || "Sponsor"}
           loading="lazy"
           draggable={false}
-          className="max-h-[58%] max-w-[85%] object-contain select-none"
+          className="object-contain select-none"
+          style={{ maxHeight: `${Math.min(96, 58 * scale)}%`, maxWidth: `${Math.min(100, 85 * scale)}%` }}
         />
       ) : (
         <span className={`text-sm md:text-base font-bold uppercase tracking-wider text-center leading-tight ${light ? "text-black" : "text-white"}`}>

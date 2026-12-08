@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { subscribeAdminLogs, deleteOldAdminLogs, type DanAdminLog } from "@/lib/firestore";
 import { AREAS, actionInfo, dayKey, dayLabel, timeAgo, type LogArea } from "@/lib/adminLogView";
+import { looksLikeImage, type LogChange } from "@/lib/logChanges";
 import { toast } from "@/app/admin/_components/toastStore";
 
 const AREA_ICON: Record<LogArea, typeof Ticket> = {
@@ -391,6 +392,11 @@ export default function AdminLogsPage() {
                           <span className="flex items-center gap-1.5 mt-1.5 text-[11px] text-gray-500">
                             <Avatar name={log.adminName} email={log.adminEmail} size={16} />
                             {log.adminName}
+                            {!!log.changes?.length && (
+                              <span className="ml-1 px-1.5 py-px rounded-md bg-white/[0.06] text-gray-400">
+                                {log.changes.length} {log.changes.length === 1 ? "change" : "changes"}
+                              </span>
+                            )}
                           </span>
                         </span>
                         <span className="text-[11px] text-gray-500 tabular-nums whitespace-nowrap pt-0.5">{ms ? clock(ms) : "now"}</span>
@@ -431,6 +437,50 @@ export default function AdminLogsPage() {
 }
 
 type Entry = { log: DanAdminLog; key: string; ms: number; info: ReturnType<typeof actionInfo> };
+
+/** A logged picture; the link instead if it no longer loads (e.g. the file was replaced and deleted). */
+function ChangeImage({ src }: { src: string }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className={broken ? "break-all underline decoration-white/20 hover:text-white" : "inline-block"}>
+      {broken ? (
+        src
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt="" onError={() => setBroken(true)} className="h-14 max-w-[9rem] rounded-md object-contain bg-white/[0.04] border border-white/10" />
+      )}
+    </a>
+  );
+}
+
+/** Before → after for each field an edit changed. */
+function ChangeList({ changes }: { changes: LogChange[] }) {
+  const value = (v: string | null, kind: "before" | "after") => {
+    if (v == null) return <span className="text-gray-600 italic">{kind === "before" ? "Not set" : "Removed"}</span>;
+    if (looksLikeImage(v)) return <ChangeImage src={v} />;
+    return <span className="whitespace-pre-wrap break-words">{v}</span>;
+  };
+  return (
+    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02]">
+      <p className="px-4 pt-3 pb-2 text-[10px] uppercase tracking-widest text-gray-500">
+        {changes.length === 1 ? "What changed" : `What changed · ${changes.length}`}
+      </p>
+      <ul className="divide-y divide-white/[0.05]">
+        {changes.map((c, i) => (
+          <li key={`${c.field}-${i}`} className="px-4 py-3">
+            <p className="text-xs font-semibold text-white mb-1.5">{c.field}</p>
+            <div className="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-1.5 text-[13px] leading-snug">
+              <span className="text-[10px] uppercase tracking-widest text-red-400/70 pt-0.5">Before</span>
+              <span className="text-gray-400 min-w-0">{value(c.before, "before")}</span>
+              <span className="text-[10px] uppercase tracking-widest text-[#00FF41]/70 pt-0.5">After</span>
+              <span className="text-gray-100 min-w-0">{value(c.after, "after")}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function LogPanel({
   entry,
@@ -574,6 +624,8 @@ function LogPanel({
               <Copy className="w-3 h-3" /> Copy
             </button>
           </div>
+
+          {!!log.changes?.length && <ChangeList changes={log.changes} />}
 
           <dl className="rounded-xl border border-white/[0.08] divide-y divide-white/[0.05]">
             {facts.map((f) => (

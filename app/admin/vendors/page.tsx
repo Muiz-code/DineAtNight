@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { logAdminAction } from "@/lib/adminLog";
+import { diffObjects } from "@/lib/logChanges";
 import ImageUpload from "@/app/_components/ImageUpload";
 import VendorEmailModal, {
   type VendorEmailChoice,
@@ -676,7 +677,19 @@ export default function AdminVendorsPage() {
       if (editTarget) {
         // Edit mode
         await updateVendor(editTarget.id!, payload);
-        await logAdminAction("UPDATE_VENDOR", `Updated vendor "${form.brandName}"`, { type: "vendor", id: editTarget.id, name: form.brandName });
+        const before = {
+          ...editTarget,
+          categories: getVendorCategories(editTarget),
+          imageUrls: editTarget.imageUrls ?? (editTarget.imageUrl ? [editTarget.imageUrl] : []),
+        };
+        await logAdminAction(
+          "UPDATE_VENDOR",
+          `Updated vendor "${form.brandName}"`,
+          { type: "vendor", id: editTarget.id, name: form.brandName },
+          diffObjects(before as unknown as Record<string, unknown>, payload as unknown as Record<string, unknown>, {
+            labels: { imageUrl: "Main picture", imageUrls: "Pictures", logoUrl: "Logo", menuImages: "Menu pictures", productImages: "Product pictures" },
+          }),
+        );
         const updated = { ...editTarget, ...payload };
         setVendors((prev) => prev.map((x) => (x.id === editTarget.id ? updated : x)));
         if (detailVendor?.id === editTarget.id) setDetailVendor(updated);
