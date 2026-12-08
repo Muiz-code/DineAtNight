@@ -69,6 +69,8 @@ export default function AdminCouponsPage() {
   // "Edit" on an open campaign: name, percentage off, which ticket types it works for
   const [editForm, setEditForm] = useState<{ name: string; percentOff: string; tiers: string[] } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // Codes list on an open campaign: "all" or one ticket type ("" = codes for any type)
+  const [codeTab, setCodeTab] = useState("all");
   const { confirm, dialog } = useConfirm();
 
   const load = async () => {
@@ -318,6 +320,26 @@ export default function AdminCouponsPage() {
     // No code used or at checkout: the campaign can still be deleted or have its percentage changed
     const untouchedCampaign = c.redeemedCount === 0 && unusedCount === codes.length;
     const assignTotal = Object.values(assignCounts).reduce((n, v) => n + (Number(v) || 0), 0);
+    // Tabs over the codes list: All, then one per ticket type
+    const groupOf = (code: CouponCodeDoc) => code.tier ?? "";
+    const groups = [...new Set(codes.map(groupOf))].sort((a, b) => {
+      if (!a) return 1;
+      if (!b) return -1;
+      const ia = assignable.indexOf(a);
+      const ib = assignable.indexOf(b);
+      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.localeCompare(b);
+    });
+    const tabs = [
+      { key: "all", label: "All", list: codes },
+      ...groups.map((g) => ({
+        key: g,
+        label: g || (c.tiers.length ? c.tiers.join(" / ") : "Any ticket type"),
+        list: codes.filter((code) => groupOf(code) === g),
+      })),
+    ];
+    const activeTab = tabs.find((t) => t.key === codeTab) ?? tabs[0];
+    const shownCodes = activeTab.list;
+    const usedIn = (list: CouponCodeDoc[]) => list.filter((code) => code.redeemed > 0).length;
     const openAssign = () => {
       const current: Record<string, string> = {};
       for (const code of codes) {
@@ -329,7 +351,7 @@ export default function AdminCouponsPage() {
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         {dialog}
-        <button onClick={() => setOpen(null)} className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500 hover:text-white">
+        <button onClick={() => { setOpen(null); setCodeTab("all"); }} className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500 hover:text-white">
           <ArrowLeft className="w-3.5 h-3.5" /> All campaigns
         </button>
         <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -545,6 +567,48 @@ export default function AdminCouponsPage() {
           </div>
         )}
 
+        {tabs.length > 2 && (
+          <div className="flex items-end justify-between gap-3 flex-wrap border-b border-white/8">
+            <div role="tablist" aria-label="Codes by ticket type" className="flex gap-1 overflow-x-auto -mb-px">
+              {tabs.map((t) => {
+                const on = t.key === activeTab.key;
+                return (
+                  <button
+                    key={t.key || "any"}
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => setCodeTab(t.key)}
+                    className={`flex items-center gap-2 px-3.5 py-2.5 border-b-2 text-xs font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${
+                      on ? "border-[#FFFF00] text-[#FFFF00]" : "border-transparent text-gray-500 hover:text-gray-200"
+                    }`}
+                  >
+                    {t.label}
+                    <span className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${on ? "bg-[#FFFF00]/15" : "bg-white/5 text-gray-500"}`}>
+                      {usedIn(t.list)}/{t.list.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {activeTab.key !== "all" && (
+              <div className="flex gap-1.5 pb-2">
+                <button
+                  onClick={() => copyCodes(shownCodes)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 text-gray-400 text-[10px] font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00]"
+                >
+                  <Copy className="w-3 h-3" /> Copy these
+                </button>
+                <button
+                  onClick={() => exportCodes(c, shownCodes)}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 text-gray-400 text-[10px] font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00]"
+                >
+                  <Download className="w-3 h-3" /> Export these
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="rounded-xl border border-white/8 overflow-hidden">
           <div className="grid grid-cols-[3rem_1fr_1fr_1.2fr_1fr] gap-3 px-4 py-2.5 border-b border-white/8 text-[10px] text-gray-500 uppercase tracking-widest">
             <span>#</span>
@@ -553,7 +617,7 @@ export default function AdminCouponsPage() {
             <span>Used by</span>
             <span>Status</span>
           </div>
-          {codes.map((code) => {
+          {shownCodes.map((code) => {
             const held = Object.keys(liveHolds(code.holds, now)).length;
             const last = code.redemptions?.[code.redemptions.length - 1];
             const used = code.redeemed > 0;
