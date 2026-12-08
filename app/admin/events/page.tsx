@@ -41,6 +41,8 @@ import { eventChanges } from "@/lib/logChanges";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
+import VenueMapField from "@/app/admin/_components/VenueMapField";
+import type { VenueLocation } from "@/lib/venueMap";
 import EventQrModal from "@/app/admin/_components/EventQrModal";
 import LogoEditor from "@/app/admin/_components/LogoEditor";
 import { ageLimitLabel, parseAgeLimit } from "@/lib/ageLimits";
@@ -70,6 +72,8 @@ const EMPTY_FORM = {
   date: "",
   time: "19:00",
   venue: "",
+  venueAddress: "",
+  venueLocation: null as VenueLocation | null,
   description: "",
   isPast: false,
   ticketPrice: 5000,
@@ -271,6 +275,8 @@ export default function AdminEventsPage() {
       date: d.toISOString().split("T")[0],
       time: d.toTimeString().slice(0, 5),
       venue: ev.venue,
+      venueAddress: ev.venueAddress ?? "",
+      venueLocation: ev.venueLocation ?? null,
       description: ev.description,
       isPast: ev.isPast,
       ticketPrice: ev.ticketPrice,
@@ -346,6 +352,9 @@ export default function AdminEventsPage() {
         edition: form.title,
         date: Timestamp.fromDate(dateTime),
         venue: form.venue,
+        venueAddress: form.venueAddress.trim(),
+        // null clears a map that was removed
+        venueLocation: form.venueLocation ?? null,
         description: form.description,
         isPast: form.isPast,
         ticketPrice: basePrice,
@@ -1036,6 +1045,14 @@ export default function AdminEventsPage() {
                         className={inputCls}
                       />
                     </Field>
+
+                    <VenueMapField
+                      venue={form.venue}
+                      address={form.venueAddress}
+                      onAddress={(v) => setForm((p) => ({ ...p, venueAddress: v }))}
+                      location={form.venueLocation}
+                      onLocation={(v) => setForm((p) => ({ ...p, venueLocation: v }))}
+                    />
 
                     <Field label="Description *" htmlFor="ev-description">
                       <textarea

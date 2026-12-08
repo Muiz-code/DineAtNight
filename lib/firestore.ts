@@ -23,6 +23,7 @@ import {
   type QueryConstraint,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import type { VenueLocation } from "./venueMap";
 import { clearCache } from "./cache";
 import { refreshPublicPages } from "./publicPages";
 import { ADMIN_LOG_RETENTION_MS } from "./constants";
@@ -116,6 +117,10 @@ export interface DanEvent {
   gateExtensions?: Record<string, GateExtension>;
   /** Door sales switched on by an admin: the door QR sells at each tier's gatePrice (lib/doorSales.ts). */
   gateSalesOpen?: boolean;
+  /** Full street address, shown under the venue map (optional; the venue name is used if empty). */
+  venueAddress?: string;
+  /** The venue's position and its map picture (lib/venueMap.ts); null = no map. */
+  venueLocation?: VenueLocation | null;
   createdAt?: Timestamp;
 }
 

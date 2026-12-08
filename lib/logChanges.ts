@@ -99,6 +99,8 @@ type EventLike = {
   edition?: string;
   date?: unknown;
   venue?: string;
+  venueAddress?: string;
+  venueLocation?: { lat: number; lng: number } | null;
   description?: string;
   status?: string;
   isPast?: boolean;
@@ -143,6 +145,8 @@ export function eventChanges(before: EventLike | null | undefined, after: EventL
     { label: "Edition", get: (e) => e.edition },
     { label: "Date & time", get: (e) => e.date, format: fmt.date },
     { label: "Venue", get: (e) => e.venue },
+    { label: "Venue address", get: (e) => e.venueAddress },
+    { label: "Venue map", get: (e) => (e.venueLocation ? `${e.venueLocation.lat}, ${e.venueLocation.lng}` : null) },
     { label: "Description", get: (e) => e.description },
     { label: "Status", get: (e) => e.status },
     { label: "Past", get: (e) => e.isPast, format: fmt.yesNo },

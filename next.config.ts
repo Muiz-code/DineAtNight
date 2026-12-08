@@ -35,7 +35,7 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   // Camera is needed by the admin ticket scanner (html5-qrcode)
-  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), browsing-topics=()" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self), browsing-topics=()" },
   { key: "Strict-Transport-Security", value: "max-age=63072000" },
   // Report-only until verified on the live site (see comment above)
   { key: "Content-Security-Policy-Report-Only", value: csp },

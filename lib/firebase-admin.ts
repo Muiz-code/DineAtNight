@@ -118,6 +118,15 @@ export async function downloadStorageFile(path: string): Promise<Buffer | null> 
   return contents;
 }
 
+/** Saves bytes to Firebase Storage (overwriting) and returns the file's download URL. */
+export async function uploadStorageFile(path: string, bytes: Buffer, contentType: string): Promise<string> {
+  const bucketName = process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET;
+  if (!bucketName) throw new Error("NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET is not set");
+  const file = getStorage(getAdminApp()).bucket(bucketName).file(path);
+  await file.save(bytes, { resumable: false, metadata: { contentType, cacheControl: "public, max-age=31536000, immutable" } });
+  return getDownloadURL(file);
+}
+
 /** Keeps the Firebase display name in step with the name given in ADMIN_EMAILS. */
 export async function setDisplayName(uid: string, displayName: string): Promise<void> {
   await getAuth(getAdminApp()).updateUser(uid, { displayName });

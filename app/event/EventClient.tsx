@@ -14,6 +14,7 @@ import TestimonialSection from "../_components/TestimonialSection";
 import { LiveBadge, useCountdown } from "../_components/CardCountdown";
 import NeonMarquee from "../_components/NeonMarquee";
 import { PastEventsGrid, UpcomingEventCard } from "@/app/_components/EventCards";
+import VenueLocation from "@/app/_components/VenueLocation";
 import SponsorStrip from "@/app/_components/SponsorStrip";
 import {
   subscribeActiveEvents,
@@ -442,15 +443,18 @@ export default function EventClient({
               </h2>
               <div className="space-y-6">
                 {activeEvents.map((ev) => (
-                  <UpcomingEventCard
-                    key={ev.id}
-                    ev={ev}
-                    onBuy={(e) => {
-                      // Always use the site's own checkout; externalTicketUrl is kept in admin but not used.
-                      track("buy_tickets_click", { eventTitle: e.title, type: "modal" });
-                      setTicketEvent(e);
-                    }}
-                  />
+                  <div key={ev.id} className="space-y-4">
+                    <UpcomingEventCard
+                      ev={ev}
+                      onBuy={(e) => {
+                        // Always use the site's own checkout; externalTicketUrl is kept in admin but not used.
+                        track("buy_tickets_click", { eventTitle: e.title, type: "modal" });
+                        setTicketEvent(e);
+                      }}
+                    />
+                    {/* Venue map, when the admin has set the venue's position */}
+                    <VenueLocation ev={ev} />
+                  </div>
                 ))}
               </div>
             </div>

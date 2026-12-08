@@ -16,6 +16,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Calendar, Camera, ChevronDown, MapPin } from "lucide-react";
 import CardCountdown from "./CardCountdown";
+import { useDirectionsUrl } from "./VenueLocation";
 import type { DanEvent } from "@/lib/firestore";
 
 const YELLOW = "#FFFF00";
@@ -39,13 +40,28 @@ function dateParts(ev: DanEvent) {
 
 const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
 
-/** A poster in a fixed 4:5 frame, on a blurred copy of itself. */
-function Poster({ src, alt, accent }: { src?: string; alt: string; accent: string }) {
+/**
+ * A poster filling its frame. `fill`: cover the frame (may trim the edges
+ * a little when the frame is taller than the poster). Otherwise the whole
+ * poster shows, on a blurred copy of itself.
+ */
+function Poster({ src, alt, accent, fill = false }: { src?: string; alt: string; accent: string; fill?: boolean }) {
   if (!src) {
     return (
       <div
         className="absolute inset-0"
         style={{ background: `radial-gradient(ellipse at center, ${accent}22, #030303)` }}
+      />
+    );
+  }
+  if (fill) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt={alt}
+        decoding="async"
+        className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.03]"
       />
     );
   }
@@ -79,6 +95,8 @@ function Corners({ color }: { color: string }) {
 export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: DanEvent) => void }) {
   const [open, setOpen] = useState(false);
   const when = dateParts(ev);
+  // Venue opens directions once an admin has set its map position
+  const directions = useDirectionsUrl(ev.venueLocation?.mapUrl ? ev.venueLocation : null, ev.venue);
   const soldOut = ev.totalTickets - (ev.soldTickets ?? 0) <= 0;
   const tiers = ev.ticketTypes ?? [];
   const fromPrice = tiers.length ? Math.min(...tiers.map((t) => t.price)) : ev.ticketPrice;
@@ -105,7 +123,7 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
       {/* Poster. The spacer gives the 4:5 height; on desktop the column can grow taller with the text. */}
       <div className="relative overflow-hidden bg-black">
         <div className="aspect-[4/5]" />
-        <Poster src={ev.imageUrl} alt={ev.title} accent={YELLOW} />
+        <Poster src={ev.imageUrl} alt={ev.title} accent={YELLOW} fill />
         <div className="absolute inset-x-0 bottom-0 h-20 md:hidden" style={{ background: "linear-gradient(to bottom, transparent, #0b0b0b)" }} />
 
         {when && (
@@ -148,7 +166,18 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
           {ev.venue && (
             <p className="text-gray-400 text-sm flex items-center gap-2">
               <MapPin className="w-4 h-4 shrink-0 text-gray-500" />
-              <span>{ev.venue}</span>
+              {directions ? (
+                <a
+                  href={directions}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline decoration-white/20 underline-offset-4 hover:text-white hover:decoration-[#FFFF00]"
+                >
+                  {ev.venue}
+                </a>
+              ) : (
+                <span>{ev.venue}</span>
+              )}
             </p>
           )}
         </div>
@@ -180,20 +209,23 @@ export function UpcomingEventCard({ ev, onBuy }: { ev: DanEvent; onBuy: (ev: Dan
             {tiers.length > 0 && (
               <div>
                 <p className="text-gray-600 text-[10px] uppercase tracking-widest mb-2">Tickets</p>
-                <div className="flex flex-wrap gap-2">
+                {/* A price list: name left, price right; two columns on wider screens */}
+                <ul
+                  className="grid sm:grid-cols-2 gap-x-6 rounded-xl border px-4 py-1"
+                  style={{ borderColor: "rgba(255,255,0,0.18)", background: "rgba(255,255,0,0.03)" }}
+                >
                   {tiers.map((tier, i) => (
-                    <div
+                    <li
                       key={`${tier.name}-${i}`}
-                      className="px-3 py-2 rounded-xl border leading-tight"
-                      style={{ borderColor: "rgba(255,255,0,0.22)", background: "rgba(255,255,0,0.04)" }}
+                      className="flex items-baseline justify-between gap-3 py-2.5 border-b border-white/[0.06] last:border-b-0 sm:[&:nth-last-child(2):nth-child(odd)]:border-b-0"
                     >
-                      <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: YELLOW }}>
-                        {tier.name}
-                      </p>
-                      <p className="text-sm font-bold text-white mt-0.5">{naira(tier.price)}</p>
-                    </div>
+                      <span className="text-[11px] font-bold uppercase tracking-widest text-gray-200 leading-snug min-w-0">{tier.name}</span>
+                      <span className="text-sm font-bold tabular-nums shrink-0" style={{ color: YELLOW }}>
+                        {naira(tier.price)}
+                      </span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               </div>
             )}
             {ev.description && <p className="text-gray-400 text-sm leading-relaxed">{ev.description}</p>}
