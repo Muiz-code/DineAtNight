@@ -752,7 +752,7 @@ export default function AdminVendorsPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       {/* ── Header ── */}
       <div className="flex items-start sm:items-center justify-between gap-3">
         <div>

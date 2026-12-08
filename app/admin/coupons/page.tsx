@@ -360,7 +360,7 @@ export default function AdminCouponsPage() {
       setAssignOpen(true);
     };
     return (
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="w-full space-y-6">
         {dialog}
         <button onClick={() => { setOpen(null); setCodeTab("all"); }} className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500 hover:text-white">
           <ArrowLeft className="w-3.5 h-3.5" /> All campaigns
@@ -675,7 +675,7 @@ export default function AdminCouponsPage() {
 
   // ── Campaign list + create ───────────────────────────────────────────────
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold uppercase tracking-widest text-white">Coupon Codes</h1>

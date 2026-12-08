@@ -404,7 +404,7 @@ export default function AdminDashboard() {
 
   /* ── JSX ─────────────────────────────────────────────────── */
   return (
-    <div className="max-w-5xl mx-auto space-y-8">
+    <div className="w-full space-y-8">
 
       {/* Header */}
       <div className="flex items-start justify-between gap-4 flex-wrap">

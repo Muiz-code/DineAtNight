@@ -291,7 +291,7 @@ export default function AdminEmailTemplatesPage() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       {dialog}
       <div>
         <h1 className="text-xl sm:text-2xl font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>

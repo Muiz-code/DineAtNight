@@ -80,7 +80,7 @@ export default function AdminTestEmailsPage() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       <div>
         <h1
           className="text-xl sm:text-2xl font-bold uppercase tracking-widest"

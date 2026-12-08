@@ -388,7 +388,7 @@ export default function AdminGalleryPage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       {/* ── Header ── */}
       <div className="flex items-center justify-between">
         <div>
@@ -520,7 +520,7 @@ export default function AdminGalleryPage() {
 
       {/* ── Grid ── */}
       {loading ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <div
               key={i}
@@ -555,7 +555,7 @@ export default function AdminGalleryPage() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
           {visible.map((item) => {
             const isSelected = !!item.id && selectedIds.has(item.id);
             return (

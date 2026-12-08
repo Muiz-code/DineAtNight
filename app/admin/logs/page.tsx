@@ -273,7 +273,7 @@ export default function AdminLogsPage() {
   const filtersOn = area !== "all" || filterAdmin !== "all" || filterAction !== "all" || search;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
+    <div className="w-full space-y-5">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>

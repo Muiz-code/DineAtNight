@@ -24,6 +24,24 @@ import { estimateQueue, isActiveStatus, readProgress, type CampaignStatus } from
 import { toast } from "@/app/admin/_components/toastStore";
 import { matchesSearch, normalizeSearch } from "@/lib/emailListSearch";
 
+/** Column widths of the email and vendor lists on wider screens */
+const EMAIL_COLS = "md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.4fr)_6.5rem_6rem_1.75rem]";
+const VENDOR_COLS = "md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_9rem]";
+
+/** Sent history in month groups ("December 2026"), newest first as given. */
+function sentByMonth<T extends { sentAt?: { toDate?: () => Date } | null }>(items: T[]) {
+  const groups: { key: string; label: string; items: T[] }[] = [];
+  for (const item of items) {
+    const d = item.sentAt?.toDate?.();
+    const key = d ? `${d.getFullYear()}-${d.getMonth()}` : "unknown";
+    const label = d ? d.toLocaleDateString("en-NG", { month: "long", year: "numeric" }) : "Date unknown";
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.items.push(item);
+    else groups.push({ key, label, items: [item] });
+  }
+  return groups;
+}
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface SubscriberRow { id: string; email: string; subscribedAt?: string; source: "newsletter" }
 interface TicketEmailRow { email: string; name: string; eventTitle: string; source: "ticket" }
@@ -601,7 +619,7 @@ export default function SubscribersPage() {
   ];
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
 
       {/* ── Header ── */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -949,75 +967,73 @@ export default function SubscribersPage() {
         sent.length === 0 ? (
           <div className="text-center py-16 text-gray-600 text-sm">No newsletters sent yet.</div>
         ) : (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-2">
-            {sent.map((item) => {
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+            {sentByMonth(sent).map((group) => (
+            <section key={group.key}>
+              <p className="flex items-baseline gap-2 mb-2 px-1 text-[11px] uppercase tracking-widest font-bold text-gray-500">
+                {group.label}
+                <span className="font-normal text-gray-700">{group.items.length}</span>
+              </p>
+              <div className="rounded-2xl border border-white/[0.08] divide-y divide-white/[0.06] overflow-hidden" style={{ background: "#080808" }}>
+            {group.items.map((item) => {
               const isExpanded = expanded === item.id;
               const newCount = newRecipientsFor(item).length;
+              const c = item.campaign;
+              // A finished send needs no progress bar; one still going (or with a problem) shows it in the row
+              const live = !!c && (c.status !== "done" && c.status !== "cancelled" || !!c.lastError || c.leaseUntil > now);
+              const sentAt = item.sentAt?.toDate?.();
 
               return (
-                <div key={item.id} className="rounded-xl border border-white/8 overflow-hidden" style={{ background: "#080808" }}>
+                <div key={item.id}>
                   {/* Header row */}
                   <div
-                    className="flex items-center gap-4 px-5 py-4 cursor-pointer hover:bg-white/[0.02] transition-colors"
+                    className={`group flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 cursor-pointer transition-colors ${isExpanded ? "bg-white/[0.03]" : "hover:bg-white/[0.02]"}`}
                     onClick={() => setExpanded(isExpanded ? null : item.id)}
                   >
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0" style={{ background: "rgba(255,255,0,0.08)" }}>
-                      <Mail className="w-4 h-4" style={{ color: "#FFFF00" }} />
+                    <div className="hidden sm:flex w-9 h-9 rounded-xl items-center justify-center shrink-0" style={{ background: item.audience === "vendors" ? "rgba(255,159,28,0.08)" : "rgba(255,255,0,0.06)" }}>
+                      {item.audience === "vendors"
+                        ? <Store className="w-4 h-4" style={{ color: "#FF9F1C" }} />
+                        : <Mail className="w-4 h-4" style={{ color: "#FFFF00" }} />}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-white text-sm font-medium truncate">{item.subject}</p>
-                      <div className="flex items-center gap-3 mt-0.5">
-                        <span className="text-gray-600 text-xs flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          {item.sentAt?.toDate?.()?.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" }) ?? "—"}
+                      <p className="flex items-center gap-x-1.5 gap-y-0.5 flex-wrap mt-0.5 text-xs text-gray-500">
+                        <span className="tabular-nums">{sentAt ? sentAt.toLocaleDateString("en-NG", { day: "numeric", month: "short" }) : "—"}</span>
+                        <span className="text-gray-700">·</span>
+                        <span>{item.audience === "vendors" ? "Vendors" : "Newsletter"}</span>
+                        <span className="text-gray-700">·</span>
+                        <span className="tabular-nums">
+                          {c && c.status !== "done" ? `${c.progress.sent.toLocaleString("en-NG")} of ${c.progress.total.toLocaleString("en-NG")} sent` : `${item.recipientCount.toLocaleString("en-NG")} sent`}
                         </span>
-                        <span className="text-gray-600 text-xs">
-                          {item.campaign ? `${item.recipientCount}/${item.campaign.progress.total} sent` : `${item.recipientCount} sent`}
-                        </span>
-                        {item.resendOf && <span className="text-gray-600 text-xs">· resend to new</span>}
-                        {item.audience === "vendors" && (
-                          <span className="text-[9px] uppercase tracking-widest font-bold px-2 py-0.5 rounded-full" style={{ color: "#FF9F1C", background: "rgba(255,159,28,0.1)" }}>
-                            Vendors
-                          </span>
-                        )}
+                        {c?.status === "cancelled" && <span className="text-gray-600">(cancelled)</span>}
+                        {item.resendOf && <span className="text-gray-600">· to new people</span>}
                         {item.attachments.length > 0 && (
-                          <span className="text-gray-600 text-xs flex items-center gap-1" title={item.attachments.map((a) => a.filename).join(", ")}>
-                            <Paperclip className="w-3 h-3" />{item.attachments.length}
+                          <span className="flex items-center gap-0.5 text-gray-600" title={item.attachments.map((a) => a.filename).join(", ")}>
+                            <span className="text-gray-700 mr-1">·</span><Paperclip className="w-3 h-3" />{item.attachments.length}
                           </span>
                         )}
-                        {newCount > 0 && (
-                          <span className="text-[9px] uppercase tracking-widest font-bold px-2 py-0.5 rounded-full" style={{ color: "#00FF41", background: "rgba(0,255,65,0.1)" }}>
-                            +{newCount} new
-                          </span>
-                        )}
-                      </div>
+                      </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); openResend(item); }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
-                      >
-                        <RotateCcw className="w-3 h-3" />Resend
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleDeleteSent(item); }}
-                        disabled={deletingSent === item.id}
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-gray-700 hover:text-[#FF3333] transition-all"
-                        title="Delete"
-                      >
-                        {deletingSent === item.id
-                          ? <span className="w-3 h-3 border border-[#FF3333] border-t-transparent rounded-full animate-spin" />
-                          : <Trash2 className="w-3.5 h-3.5" />}
-                      </button>
-                      {isExpanded ? <ChevronUp className="w-4 h-4 text-gray-600" /> : <ChevronDown className="w-4 h-4 text-gray-600" />}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {newCount > 0 && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); openResend(item); }}
+                          title={`Send this to the ${newCount} people who joined since`}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 text-gray-400 text-[11px] font-bold uppercase tracking-wider hover:border-[#00FF41]/50 hover:text-white transition-all whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span className="hidden sm:inline">Send to</span> <span className="text-[#00FF41]">{newCount.toLocaleString("en-NG")} new</span>
+                        </button>
+                      )}
+                      <ChevronDown className={`w-4 h-4 text-gray-600 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
                     </div>
                   </div>
 
-                  {/* Queued campaign: counter and actions (lib/newsletterQueue.ts) */}
-                  {item.campaign && (
-                    <div className="px-5 pb-4">
+                  {/* Queued campaign still sending (or with a problem): counter and actions (lib/newsletterQueue.ts) */}
+                  {c && live && (
+                    <div className="px-4 sm:px-5 pb-4 sm:pl-[4.25rem]">
                       <CampaignCounter
-                        info={item.campaign}
+                        info={c}
                         estimate={estimates[item.id]}
                         leftToday={quota?.leftToday ?? null}
                         now={now}
@@ -1035,8 +1051,20 @@ export default function SubscribersPage() {
                         transition={{ duration: 0.2 }}
                         className="overflow-hidden"
                       >
-                        <div className="px-5 pb-5 pt-0 space-y-3 border-t border-white/5">
-                          <p className="text-gray-400 text-sm leading-relaxed whitespace-pre-line pt-4">{item.body}</p>
+                        <div className="px-4 sm:px-5 pb-5 pt-0 space-y-4 sm:pl-[4.25rem] bg-white/[0.015]">
+                          {c && !live && (
+                            <div className="pt-4">
+                              <CampaignCounter
+                                info={c}
+                                estimate={estimates[item.id]}
+                                leftToday={quota?.leftToday ?? null}
+                                now={now}
+                                busy={campaignBusy === item.id}
+                                onAction={(action) => handleCampaignAction(item, action)}
+                              />
+                            </div>
+                          )}
+                          <p className={`text-gray-400 text-sm leading-relaxed whitespace-pre-line ${c && !live ? "" : "pt-4"}`}>{item.body}</p>
                           {item.copiedTo && item.copiedTo.length > 0 && (
                             <div className="flex items-start gap-2 text-xs">
                               <Mail className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: "#FFFF00" }} />
@@ -1070,13 +1098,33 @@ export default function SubscribersPage() {
                               </div>
                             </div>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setPreview({ email: itemPayload(item), attachments: item.attachments })}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
-                          >
-                            <Eye className="w-3 h-3" />Preview email
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setPreview({ email: itemPayload(item), attachments: item.attachments })}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
+                            >
+                              <Eye className="w-3 h-3" />Preview email
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openResend(item)}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
+                            >
+                              <RotateCcw className="w-3 h-3" />Send to new people
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSent(item)}
+                              disabled={deletingSent === item.id}
+                              className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 text-xs font-bold uppercase tracking-widest hover:text-[#FF3333] transition-all disabled:opacity-40"
+                            >
+                              {deletingSent === item.id
+                                ? <span className="w-3 h-3 border border-[#FF3333] border-t-transparent rounded-full animate-spin" />
+                                : <Trash2 className="w-3 h-3" />}
+                              Delete from history
+                            </button>
+                          </div>
                           <div className="pt-1">
                             <p className="text-[10px] uppercase tracking-widest text-gray-600 mb-2">{item.campaign ? `Recipients (${item.recipients.length || item.campaign.progress.total}, sent or queued)` : `Recipients (${item.recipientCount})`}</p>
                             <p className="text-gray-700 text-xs leading-relaxed break-all">
@@ -1090,6 +1138,9 @@ export default function SubscribersPage() {
                 </div>
               );
             })}
+              </div>
+            </section>
+            ))}
           </motion.div>
         )
 
@@ -1105,22 +1156,27 @@ export default function SubscribersPage() {
               {searching ? `${vendorRows.length} of ` : ""}{vendors.length} approved vendor{vendors.length !== 1 ? "s" : ""} · manage them on the Vendors page
             </p>
             <div className="rounded-xl border border-white/8 overflow-hidden">
+              <div className={`hidden md:grid ${VENDOR_COLS} gap-4 px-5 py-2.5 border-b border-white/8 text-[10px] uppercase tracking-widest text-gray-600`}>
+                <span className="pl-11">Email</span><span>Brand</span><span>Owner</span><span>Phone</span>
+              </div>
               {vendorRows.map((v) => (
                 <div
                   key={v.id}
-                  className="flex items-center gap-4 px-5 py-3 border-b last:border-b-0 hover:bg-white/[0.02] transition-colors"
+                  className={`flex md:grid ${VENDOR_COLS} items-center gap-4 px-5 py-2.5 border-b last:border-b-0 hover:bg-white/[0.02] transition-colors`}
                   style={{ borderColor: "rgba(255,255,255,0.05)" }}
                 >
-                  <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ background: "rgba(255,159,28,0.08)" }}>
-                    <Store className="w-3.5 h-3.5" style={{ color: "#FF9F1C" }} />
+                  <div className="flex items-center gap-4 min-w-0 flex-1">
+                    <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ background: "rgba(255,159,28,0.08)" }}>
+                      <Store className="w-3.5 h-3.5" style={{ color: "#FF9F1C" }} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-gray-200 text-sm truncate">{v.email}</p>
+                      <p className="md:hidden text-gray-600 text-xs truncate">{v.brandName}{v.ownerName ? ` · ${v.ownerName}` : ""}</p>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-gray-200 text-sm truncate">{v.email}</p>
-                    <p className="text-gray-600 text-xs truncate">{v.brandName}{v.ownerName ? ` · ${v.ownerName}` : ""}</p>
-                  </div>
-                  <span className="text-[9px] uppercase tracking-widest font-bold shrink-0" style={{ color: "rgba(255,159,28,0.6)" }}>
-                    Vendor
-                  </span>
+                  <p className="hidden md:block text-gray-300 text-sm truncate">{v.brandName}</p>
+                  <p className="hidden md:block text-gray-500 text-sm truncate">{v.ownerName || "—"}</p>
+                  <p className="hidden md:block text-gray-500 text-sm truncate tabular-nums">{v.phone || "—"}</p>
                 </div>
               ))}
             </div>
@@ -1138,20 +1194,29 @@ export default function SubscribersPage() {
             {searching ? `${uniqueEmails.length} of ${audienceEmails.length}` : uniqueEmails.length} unique email{(searching ? audienceEmails.length : uniqueEmails.length) !== 1 ? "s" : ""}
           </p>
           <div className="rounded-xl border border-white/8 overflow-hidden">
+            <div className={`hidden md:grid ${EMAIL_COLS} gap-4 px-5 py-2.5 border-b border-white/8 text-[10px] uppercase tracking-widest text-gray-600`}>
+              <span className="pl-11">Email</span><span>Name · event</span><span>Joined</span><span>List</span><span />
+            </div>
             {emailRows.map((row, i) => (
               <div
                 key={`${row.email}-${i}`}
-                className="flex items-center gap-4 px-5 py-3 border-b last:border-b-0 hover:bg-white/[0.02] transition-colors group"
+                className={`flex md:grid ${EMAIL_COLS} items-center gap-4 px-5 py-2.5 border-b last:border-b-0 hover:bg-white/[0.02] transition-colors group`}
                 style={{ borderColor: "rgba(255,255,255,0.05)" }}
               >
-                <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ background: row.source === "newsletter" ? "rgba(255,255,0,0.08)" : "rgba(0,255,65,0.08)" }}>
-                  {row.source === "newsletter" ? <Mail className="w-3.5 h-3.5" style={{ color: "#FFFF00" }} /> : <Ticket className="w-3.5 h-3.5" style={{ color: "#00FF41" }} />}
+                <div className="flex items-center gap-4 min-w-0 flex-1">
+                  <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0" style={{ background: row.source === "newsletter" ? "rgba(255,255,0,0.08)" : "rgba(0,255,65,0.08)" }}>
+                    {row.source === "newsletter" ? <Mail className="w-3.5 h-3.5" style={{ color: "#FFFF00" }} /> : <Ticket className="w-3.5 h-3.5" style={{ color: "#00FF41" }} />}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-gray-200 text-sm truncate">{row.email}</p>
+                    {row.source === "ticket" && <p className="md:hidden text-gray-600 text-xs truncate">{row.name}{row.eventTitle ? ` · ${row.eventTitle}` : ""}</p>}
+                    {row.source === "newsletter" && row.subscribedAt && <p className="md:hidden text-gray-700 text-xs">{row.subscribedAt}</p>}
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-gray-200 text-sm truncate">{row.email}</p>
-                  {row.source === "ticket" && <p className="text-gray-600 text-xs truncate">{row.name}{row.eventTitle ? ` · ${row.eventTitle}` : ""}</p>}
-                  {row.source === "newsletter" && row.subscribedAt && <p className="text-gray-700 text-xs">{row.subscribedAt}</p>}
-                </div>
+                <p className="hidden md:block text-gray-500 text-sm truncate">
+                  {row.source === "ticket" ? <>{row.name}{row.eventTitle ? <span className="text-gray-600"> · {row.eventTitle}</span> : ""}</> : <span className="text-gray-700">—</span>}
+                </p>
+                <p className="hidden md:block text-gray-600 text-sm tabular-nums">{row.source === "newsletter" && row.subscribedAt ? row.subscribedAt : "—"}</p>
                 <span className="text-[9px] uppercase tracking-widest font-bold shrink-0" style={{ color: row.source === "newsletter" ? "rgba(255,255,0,0.5)" : "rgba(0,255,65,0.5)" }}>
                   {row.source === "newsletter" ? "Newsletter" : "Ticket"}
                 </span>

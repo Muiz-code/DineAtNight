@@ -284,7 +284,7 @@ export default function AdminTicketsPage() {
   ];
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Tickets</h1>
         <p className="text-gray-600 text-sm mt-0.5">Sales, check-ins and every ticket, per event</p>

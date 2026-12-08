@@ -458,7 +458,7 @@ export default function AdminEventsPage() {
   const view = useSyncExternalStore(eventsView.subscribe, eventsView.get, () => "grid" as EventsView);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       <div className="flex items-start sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">
@@ -584,7 +584,7 @@ export default function AdminEventsPage() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.2 }}
-            className={view === "grid" ? "grid sm:grid-cols-2 lg:grid-cols-3 gap-4" : "space-y-3"}
+            className={view === "grid" ? "grid sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4" : "space-y-3"}
           >
             {filteredEvents.map((ev) => {
               const evDate = ev.date
