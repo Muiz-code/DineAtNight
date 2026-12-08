@@ -4,6 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Mail } from "lucide-react";
 import type { DanTicket } from "@/lib/firestore";
 import { groupTicketOrders, orderKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
+import { entryOverrideNote } from "@/lib/entryWindow";
 
 const PAGE = 10;
 const money = (n: number) => "₦" + (n / 100).toLocaleString("en-NG");
@@ -101,7 +102,7 @@ export default function TicketOrders({ tickets, onResend }: { tickets: DanTicket
                               {t.name} <span className="text-gray-600 text-[11px]">{t.parentReference ? "Guest" : "Buyer"}{t.quantity > 1 ? ` · admits ${t.quantity}` : ""}</span>
                             </p>
                             <p className="text-[11px] text-gray-500 break-all">{t.email} · <span className="font-mono text-gray-600">{t.reference}</span></p>
-                            {t.entryOverride && <p className="text-[10px] text-[#FF9F1C]">Let in {t.entryOverride.reason === "early" ? "early" : "late"} by {t.entryOverride.by}</p>}
+                            {t.entryOverride && <p className="text-[10px] text-[#FF9F1C]">{entryOverrideNote(t.entryOverride)}</p>}
                           </div>
                           <div className="flex items-center gap-3">
                             <span className={`text-[11px] ${t.status === "confirmed" ? "text-[#00FF41]" : "text-[#FFFF00]"}`}>

@@ -283,10 +283,6 @@ export type CheckinProgress = {
   peopleSold: number;
 };
 
-/**
- * Gate progress for the next upcoming active event (or null if there is none).
- * Uses count/sum aggregations, so it reads no ticket documents.
- */
 /** The event the gate is checking in for: the next active one (still "upcoming" on the night itself). */
 export async function currentGateEvent(): Promise<{ id: string; title: string } | null> {
   const events = await adminDb().collection("events").where("status", "==", "active").get();
@@ -298,11 +294,13 @@ export async function currentGateEvent(): Promise<{ id: string; title: string } 
   return next ? { id: next.id, title: next.title } : null;
 }
 
-export async function getCheckinProgress(): Promise<CheckinProgress | null> {
+/**
+ * Check-in progress for one event. Uses count/sum aggregations, so it reads no
+ * ticket documents — this needs the composite index tickets (eventId, status,
+ * quantity) in firestore.indexes.json.
+ */
+export async function getCheckinProgress(next: { id: string; title: string }): Promise<CheckinProgress> {
   const db = adminDb();
-  const next = await currentGateEvent();
-  if (!next) return null;
-
   const totals = async (status: "paid" | "confirmed") => {
     const snap = await db
       .collection("tickets")
@@ -322,6 +320,35 @@ export async function getCheckinProgress(): Promise<CheckinProgress | null> {
     peopleCheckedIn: confirmed.people,
     peopleSold: paid.people + confirmed.people,
   };
+}
+
+/**
+ * What the admin gate screen shows: the event the gate is on, its check-in
+ * progress, and whether either couldn't be loaded ("event" = couldn't tell
+ * which event is next; "counts" = the event is known but its totals failed),
+ * so a failure is never shown as "no upcoming event".
+ */
+export type GateInfo = {
+  event: { id: string; title: string } | null;
+  progress: CheckinProgress | null;
+  failed: "event" | "counts" | null;
+};
+
+export async function getGateInfo(): Promise<GateInfo> {
+  let event: { id: string; title: string } | null;
+  try {
+    event = await currentGateEvent();
+  } catch (err) {
+    console.error("[scanners] couldn't find the current gate event:", err);
+    return { event: null, progress: null, failed: "event" };
+  }
+  if (!event) return { event: null, progress: null, failed: null };
+  try {
+    return { event, progress: await getCheckinProgress(event), failed: null };
+  } catch (err) {
+    console.error("[scanners] check-in totals failed:", err);
+    return { event, progress: null, failed: "counts" };
+  }
 }
 
 /* ── Staff: log in / out ─────────────────────────────────────────────────── */
@@ -478,11 +505,16 @@ export type OrderProgress = { buyer: string; scanned: number; total: number };
 /** A ticket's tier entry window, as the gate shows it. */
 export type GateEntry = { label: string; startMs: number; endMs: number; opensMs: number };
 
+/** Why a ticket was let in anyway: outside its entry time, or at another event's gate. */
+export type EntryOverrideReason = "early" | "late" | "wrong_event";
+
 export type ScanResult =
-  | { result: "confirmed"; ticket: GateTicket; order?: OrderProgress; overridden?: "early" | "late" }
+  | { result: "confirmed"; ticket: GateTicket; order?: OrderProgress; overridden?: EntryOverrideReason }
   // Outside the tier's entry window: not admitted (the ticket stays valid). canOverride =
   // this scanner may "Admit anyway" (re-send with override: true).
   | { result: "too_early" | "too_late"; ticket: GateTicket; entry: GateEntry; canOverride: boolean; order?: OrderProgress }
+  // For another event than the one the gate is on (`gateEvent` = that event's title). Same override rule.
+  | { result: "wrong_event"; ticket: GateTicket; gateEvent: string; canOverride: boolean; order?: OrderProgress }
   | { result: "already"; ticket: GateTicket; confirmedBy: string | null; confirmedAt: number | null; order?: OrderProgress }
   | { result: "unpaid"; ticket: GateTicket }
   | { result: "not_found" };
@@ -494,15 +526,20 @@ export type ScanResult =
  * If the ticket's tier has an entry window (lib/entryWindow.ts), it's refused
  * before the window opens (start minus the event's grace and any gate
  * extension) and from the end time (plus any gate extension) on. Vendor staff
- * passes skip this check. `override` admits it anyway — only when the scanner
- * `canOverride` (an admin, or the one gate agent given override) — and the
- * ticket records who did it.
+ * passes skip this check.
+ *
+ * `gateEvent` is the event the gate is on (currentGateEvent); a ticket for any
+ * other event comes back wrong_event. Null/omitted = no such check (no
+ * upcoming event).
+ *
+ * `override` admits it anyway — only when the scanner `canOverride` (an admin,
+ * or the one gate agent given override) — and the ticket records who did it.
  */
 export async function confirmTicketScan(
   reference: string,
   actor: ScanActor,
   actorEmail?: string,
-  opts: { override?: boolean; canOverride?: boolean; now?: number } = {},
+  opts: { override?: boolean; canOverride?: boolean; now?: number; gateEvent?: { id: string; title: string } | null } = {},
 ): Promise<ScanResult> {
   const db = adminDb();
   return db.runTransaction(async (tx) => {
@@ -551,14 +588,34 @@ export async function confirmTicketScan(
     }
     if (t.status !== "paid") return { result: "unpaid" as const, ticket };
 
-    // Tier entry window (last read before the writes). Vendor staff passes have none.
-    const eventSnap = !isStaffPass(t) && t.eventId && !t.eventId.includes("/") ? await tx.get(db.collection("events").doc(t.eventId)) : null;
+    // A ticket for another event than the one the gate is on (an earlier event,
+    // or one that was deleted) is refused, staff passes included.
+    const gate = opts.gateEvent ?? null;
+    const wrongEvent = gate !== null && t.eventId !== gate.id;
+    let overridden: EntryOverrideReason | undefined;
+    if (wrongEvent) {
+      const canOverride = opts.canOverride === true;
+      if (!(opts.override && canOverride)) {
+        return {
+          result: "wrong_event" as const,
+          ticket,
+          gateEvent: gate.title,
+          canOverride,
+          ...(order ? { order: { ...order, scanned: order.scanned - 1 } } : {}),
+        };
+      }
+      overridden = "wrong_event";
+    }
+
+    // Tier entry window (last read before the writes). Vendor staff passes have none,
+    // and a ticket let in at another event's gate isn't held to its own event's times.
+    const eventSnap =
+      !wrongEvent && !isStaffPass(t) && t.eventId && !t.eventId.includes("/") ? await tx.get(db.collection("events").doc(t.eventId)) : null;
     const event = eventSnap?.exists ? (eventSnap.data() as DanEvent) : null;
     const tier = event?.ticketTypes?.find((tt) => tt.name === t.ticketType);
     const eventMs = timestampMillis(event?.date);
     const window = tier && eventMs !== null ? entryWindow(eventMs, tier, event?.entryGraceMinutes, event?.gateExtensions?.[tier.name]) : null;
     const verdict = window ? checkEntry(opts.now ?? Date.now(), window) : "ok";
-    let overridden: "early" | "late" | undefined;
     if (verdict !== "ok" && window && tier) {
       const canOverride = opts.canOverride === true;
       if (!(opts.override && canOverride)) {
@@ -578,8 +635,19 @@ export async function confirmTicketScan(
       status: "confirmed",
       confirmedAt: FieldValue.serverTimestamp(),
       confirmedBy: actor,
-      ...(overridden ? { entryOverride: { reason: overridden, by: actor.name, at: opts.now ?? Date.now() } } : {}),
+      ...(overridden
+        ? {
+            entryOverride: {
+              reason: overridden,
+              by: actor.name,
+              at: opts.now ?? Date.now(),
+              ...(overridden === "wrong_event" && gate ? { atEvent: gate.title } : {}),
+            },
+          }
+        : {}),
     });
+    // Counted under the event the gate is on (where the person actually came in)
+    const countEventId = gate?.id ?? t.eventId;
     tx.set(
       db.collection("scanners").doc(actor.id),
       {
@@ -589,8 +657,8 @@ export async function confirmTicketScan(
         scanCount: FieldValue.increment(1),
         admittedCount: FieldValue.increment(t.quantity ?? 1),
         // Per event, so one event's scans (or tests) don't add to the next one's
-        ...(t.eventId && !(t as { test?: boolean }).test
-          ? { eventCounts: { [t.eventId]: { scans: FieldValue.increment(1), admitted: FieldValue.increment(t.quantity ?? 1) } } }
+        ...(countEventId && !(t as { test?: boolean }).test
+          ? { eventCounts: { [countEventId]: { scans: FieldValue.increment(1), admitted: FieldValue.increment(t.quantity ?? 1) } } }
           : {}),
         lastScanAt: FieldValue.serverTimestamp(),
       },

@@ -12,6 +12,7 @@ import { ticketAvailability, ticketKind, TICKET_KINDS, type TicketKind } from "@
 import TicketOrders from "../_components/TicketOrders";
 import CheckoutReminderDialog from "../_components/CheckoutReminderDialog";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
+import { entryOverrideNote } from "@/lib/entryWindow";
 import * as XLSX from "xlsx";
 
 type TicketTab = "all" | "unscanned" | "scanned" | "pending";
@@ -79,7 +80,7 @@ function StatusCell({ t, bought, paidLater, now }: { t: DanTicket; bought?: { se
       <div>
         {badge("Checked in", "#00FF41")}
         <p className="text-gray-600 text-[11px] mt-0.5 whitespace-nowrap">{when(t.confirmedAt)}{t.confirmedBy?.name ? ` · ${t.confirmedBy.name}` : ""}</p>
-        {t.entryOverride && <p className="text-[#FF9F1C] text-[10px]">Let in {t.entryOverride.reason === "early" ? "early" : "late"} by {t.entryOverride.by}</p>}
+        {t.entryOverride && <p className="text-[#FF9F1C] text-[10px]">{entryOverrideNote(t.entryOverride)}</p>}
       </div>
     );
   }
@@ -250,7 +251,7 @@ export default function AdminTicketsPage() {
       "Coupon % Off (1 ticket)": t.coupon?.percentOff ?? "",
       "Coupon Discount (NGN)": t.coupon ? t.coupon.discountKobo / 100 : "",
       "Full Price Before Coupon (NGN)": t.coupon ? t.coupon.fullAmountKobo / 100 : "",
-      "Entry Override": t.entryOverride ? `${t.entryOverride.reason} — by ${t.entryOverride.by}` : "",
+      "Entry Override": t.entryOverride ? entryOverrideNote(t.entryOverride) : "",
       Status: t.status === "pending" ? (paidOnAnotherTry(t) ? "not paid (paid on another try)" : "not paid") : t.status,
       Purchased: (buyerOf(t)?.purchasedAt ?? t.purchasedAt)
         ? new Date(((buyerOf(t)?.purchasedAt ?? t.purchasedAt) as { seconds: number }).seconds * 1000).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })

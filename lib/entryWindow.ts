@@ -129,3 +129,9 @@ export function formatLagosMoment(ms: number): string {
     hour12: true,
   });
 }
+
+/** The note shown on a ticket an agent let in anyway (DanTicket.entryOverride). */
+export function entryOverrideNote(o: { reason: "early" | "late" | "wrong_event"; by: string; atEvent?: string }): string {
+  if (o.reason === "wrong_event") return `Let in at ${o.atEvent ?? "another event"} by ${o.by}`;
+  return `Let in ${o.reason} by ${o.by}`;
+}

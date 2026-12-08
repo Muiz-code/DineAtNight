@@ -1,24 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminNameFor, getAdminEmail } from "@/lib/session";
-import { createScanner, getCheckinProgress, issueNewCode, listScanners, revokeScanner, setScannerOverride, deleteScanner } from "@/lib/scanners";
+import { createScanner, getGateInfo, issueNewCode, listScanners, revokeScanner, setScannerOverride, deleteScanner } from "@/lib/scanners";
 
 /**
  * GET /api/admin/scanners — every scanner account (and admins who have
- * scanned) with counts, plus check-in progress for the upcoming event.
+ * scanned) with counts, plus the event the gate is on and its check-in
+ * progress → { scanners, gate: GateInfo }. getGateInfo never throws, so a
+ * progress failure never breaks the accounts list.
  */
 export async function GET(req: NextRequest) {
   if (!(await getAdminEmail(req))) {
     return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
   }
-  const [scanners, progress] = await Promise.all([
-    listScanners(),
-    // Progress is a nice-to-have — never let it break the accounts list
-    getCheckinProgress().catch((err) => {
-      console.error("[admin/scanners] check-in progress failed:", err);
-      return null;
-    }),
-  ]);
-  return NextResponse.json({ scanners, progress });
+  const [scanners, gate] = await Promise.all([listScanners(), getGateInfo()]);
+  return NextResponse.json({ scanners, gate });
 }
 
 /**

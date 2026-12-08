@@ -28,10 +28,12 @@ every trace of the test from the live database.
    - is left out of dashboard revenue and charts;
    - doesn't fire the Meta Pixel (keeps ad data clean);
    - isn't sent to the check-in partner webhook.
-2. **Scanner safety fix.** Today, deleting an event leaves its tickets in the database, and the
-   scanner still admits them (no event means no entry window, so it says OK). A leftover test QR
-   code would be admitted at Edition 2. Fix: refuse tickets whose event no longer exists.
-   (`confirmTicketScan` in `lib/scanners.ts`.)
+2. ~~**Scanner safety fix.**~~ **Done (9 Dec 2026).** The gate now refuses any ticket that isn't
+   for the event it's on ("Wrong event"), including tickets whose event was deleted, so a leftover
+   test QR code can't get in at Edition 2. An admin or the agent with override can still admit it
+   anyway (recorded on the ticket). (`confirmTicketScan` in `lib/scanners.ts`.) Note: while the
+   test event is the soonest event, the gate refuses Edition 2 tickets too, so delete or end the
+   test event before Edition 2's doors open.
 3. **"Clean up test event" button.** First shows what it will remove, then deletes:
    - the event itself (not archived to Deleted events);
    - all its tickets and unfinished checkouts;

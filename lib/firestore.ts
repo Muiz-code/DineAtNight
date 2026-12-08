@@ -152,8 +152,9 @@ export interface DanTicket {
   coupon?: TicketCoupon; // code used on this order (buyer's ticket) — see lib/coupons.ts
   // Who admitted it at the gate (set by confirmTicketScan, lib/scanners.ts)
   confirmedBy?: { id: string; name: string; kind: "staff" | "admin" };
-  // Set when gate staff admitted it outside its tier's entry window
-  entryOverride?: { reason: "early" | "late"; by: string; at: number };
+  // Set when gate staff admitted it anyway: outside its tier's entry window, or at
+  // another event's gate ("wrong_event"; atEvent = the event the gate was on)
+  entryOverride?: { reason: "early" | "late" | "wrong_event"; by: string; at: number; atEvent?: string };
   paymentReview?: boolean; // payment received, but no admission issued
   paymentReviewReason?: string;
   // Unfinished checkout: when an admin last emailed them to come back (lib/checkoutReminder.ts)

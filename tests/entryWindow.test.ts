@@ -121,6 +121,52 @@ describe("gate scan with tier entry windows", () => {
   });
 });
 
+describe("gate scan for the wrong event", () => {
+  const staff = { id: "s1", name: "Tunde", kind: "staff" as const };
+  const gateEvent = { id: "ev2", title: "Edition 2" };
+  beforeEach(() => {
+    fake = createFakeFirestore({
+      "events/ev2": { title: "Edition 2", date: { seconds: EVENT_MS / 1000 }, ticketTypes: [{ name: "VIP", price: 50000 }] },
+      "tickets/OLD1": { eventId: "ev1", name: "Ada", eventTitle: "Edition 1", quantity: 2, status: "paid", ticketType: "Regular" },
+      // Its event was deleted: still refused, it isn't tonight's
+      "tickets/GONE1": { eventId: "deleted", name: "Bo", eventTitle: "TEST – Gate rehearsal", quantity: 1, status: "paid" },
+      "tickets/STAFF1": { eventId: "ev1", name: "Cy", eventTitle: "Edition 1", quantity: 1, status: "paid", kind: "vendor_staff", brandName: "Suya Co" },
+      "tickets/NOW1": { eventId: "ev2", name: "Di", eventTitle: "Edition 2", quantity: 1, status: "paid", ticketType: "VIP" },
+    });
+  });
+
+  it("refuses tickets for another event, staff passes included, without using them up", async () => {
+    for (const ref of ["OLD1", "GONE1", "STAFF1"]) {
+      expect(await confirmTicketScan(ref, staff, undefined, { gateEvent })).toMatchObject({ result: "wrong_event", gateEvent: "Edition 2", canOverride: false });
+      expect(fake.store.get(`tickets/${ref}`)!.status).toBe("paid");
+    }
+  });
+
+  it("admits tonight's tickets as before", async () => {
+    expect(await confirmTicketScan("NOW1", staff, undefined, { gateEvent })).toMatchObject({ result: "confirmed" });
+  });
+
+  it("ignores an override from a scanner without override", async () => {
+    expect(await confirmTicketScan("OLD1", staff, undefined, { gateEvent, override: true })).toMatchObject({ result: "wrong_event" });
+    expect(fake.store.get("tickets/OLD1")!.status).toBe("paid");
+  });
+
+  it("lets the override holder admit it, records why, and counts it for tonight's event", async () => {
+    const res = await confirmTicketScan("OLD1", staff, undefined, { gateEvent, override: true, canOverride: true, now: lagos("21:00") });
+    expect(res).toMatchObject({ result: "confirmed", overridden: "wrong_event" });
+    expect(fake.store.get("tickets/OLD1")).toMatchObject({
+      status: "confirmed",
+      entryOverride: { reason: "wrong_event", by: "Tunde", at: lagos("21:00"), atEvent: "Edition 2" },
+    });
+    const counts = fake.updates.filter((u) => u.path === "scanners/s1").at(-1)!.data.eventCounts as Record<string, unknown>;
+    expect(Object.keys(counts)).toEqual(["ev2"]);
+  });
+
+  it("doesn't check the event when the gate has none", async () => {
+    expect(await confirmTicketScan("OLD1", staff, undefined, { gateEvent: null })).toMatchObject({ result: "confirmed" });
+  });
+});
+
 describe("gate entry extensions (override holders)", () => {
   const staff = { id: "s1", name: "Tunde", kind: "staff" as const };
   beforeEach(() => {

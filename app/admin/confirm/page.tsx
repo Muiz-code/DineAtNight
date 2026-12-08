@@ -12,7 +12,9 @@ import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { logAdminAction } from "@/lib/adminLog";
 import type { LogChange } from "@/lib/logChanges";
 import { toast } from "@/app/admin/_components/toastStore";
-import type { CheckinProgress, ScannerSummary } from "@/lib/scanners";
+import type { GateInfo, ScannerSummary } from "@/lib/scanners";
+
+const NO_GATE: GateInfo = { event: null, progress: null, failed: null };
 
 const STATUS: Record<ScannerSummary["status"], { label: string; color: string }> = {
   code_issued: { label: "Code not used", color: "#FFFF00" },
@@ -44,7 +46,7 @@ const card = "rounded-xl border border-white/8 bg-[#0a0a0a]";
 /* ── Data: scanner accounts + check-in progress, refreshed every 30s ── */
 function useScannerData() {
   const [scanners, setScanners] = useState<ScannerSummary[]>([]);
-  const [progress, setProgress] = useState<CheckinProgress | null>(null);
+  const [gate, setGate] = useState<GateInfo>(NO_GATE);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // Refreshes every 30s: only toast when it first stops working, not on every retry
@@ -56,7 +58,7 @@ function useScannerData() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setScanners(data.scanners);
-      setProgress(data.progress);
+      setGate(data.gate ?? NO_GATE);
       setError("");
       failing.current = false;
     } catch (err) {
@@ -75,7 +77,7 @@ function useScannerData() {
     return () => clearInterval(t);
   }, [load]);
 
-  return { scanners, progress, loading, error, reload: load };
+  return { scanners, gate, loading, error, reload: load };
 }
 
 /* ── Stat cards ── */
@@ -102,11 +104,12 @@ function countsFor(s: ScannerSummary, eventId: string | null) {
   return { scans: c?.scans ?? 0, admitted: c?.admitted ?? 0 };
 }
 
-function StatCards({ scanners, progress }: { scanners: ScannerSummary[]; progress: CheckinProgress | null }) {
-  const eventId = progress?.eventId ?? null;
+function StatCards({ scanners, gate }: { scanners: ScannerSummary[]; gate: GateInfo }) {
+  const { progress } = gate;
+  const eventId = gate.event?.id ?? null;
   const scans = scanners.reduce((n, s) => n + countsFor(s, eventId).scans, 0);
   const admitted = scanners.reduce((n, s) => n + countsFor(s, eventId).admitted, 0);
-  const scope = progress ? "This event" : "All time";
+  const scope = gate.event ? "This event" : "All time";
   const active = scanners.filter((s) => s.kind === "staff" && s.status === "logged_in").length;
   const pct = progress && progress.peopleSold ? Math.round((progress.peopleCheckedIn / progress.peopleSold) * 100) : 0;
 
@@ -120,7 +123,13 @@ function StatCards({ scanners, progress }: { scanners: ScannerSummary[]; progres
           icon={Activity}
           label="Checked in"
           value={progress ? `${pct}%` : "—"}
-          sub={progress ? `${progress.peopleCheckedIn} of ${progress.peopleSold} people` : "No upcoming event"}
+          sub={
+            progress
+              ? `${progress.peopleCheckedIn} of ${progress.peopleSold} people`
+              : gate.failed
+                ? "Couldn't load. Trying again shortly"
+                : "No upcoming event"
+          }
         />
       </div>
       {progress && (
@@ -263,18 +272,18 @@ function OverridePicker({
 /* ── Scanner accounts table ── */
 function ScannersPanel({
   scanners,
-  progress,
+  gate,
   loading,
   error,
   reload,
 }: {
   scanners: ScannerSummary[];
-  progress: CheckinProgress | null;
+  gate: GateInfo;
   loading: boolean;
   error: string;
   reload: () => Promise<void>;
 }) {
-  const eventId = progress?.eventId ?? null;
+  const eventId = gate.event?.id ?? null;
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "create" or a scanner id
   const [issued, setIssued] = useState<{ name: string; code: string } | null>(null);
@@ -548,11 +557,13 @@ function ScannersPanel({
       ) : (
         <>
           <p className="px-5 pt-3 text-[11px] text-gray-500">
-            {progress ? (
+            {gate.event ? (
               <>
-                Counts for <span className="text-gray-300">{progress.eventTitle}</span>. Test tickets and earlier events
+                Counts for <span className="text-gray-300">{gate.event.title}</span>. Test tickets and earlier events
                 aren&apos;t included.
               </>
+            ) : gate.failed ? (
+              "Couldn't check which event is next, so these are all-time counts for now. It tries again every 30 seconds."
             ) : (
               "No upcoming event, so these are all-time counts."
             )}
@@ -764,8 +775,8 @@ function ScanContent() {
 
         {/* Tracking */}
         <div className="space-y-6 min-w-0">
-          <StatCards scanners={data.scanners} progress={data.progress} />
-          <ScannersPanel scanners={data.scanners} progress={data.progress} loading={data.loading} error={data.error} reload={data.reload} />
+          <StatCards scanners={data.scanners} gate={data.gate} />
+          <ScannersPanel scanners={data.scanners} gate={data.gate} loading={data.loading} error={data.error} reload={data.reload} />
         </div>
       </div>
     </div>

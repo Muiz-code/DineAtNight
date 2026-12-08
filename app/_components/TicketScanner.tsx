@@ -11,7 +11,7 @@ import { staffPassLabel } from "@/lib/staffPassRules";
 
 const CameraScanner = dynamicImport(() => import("@/app/_components/CameraScanner"), { ssr: false });
 
-type ScanState = "idle" | "loading" | "success" | "already" | "early" | "late" | "error";
+type ScanState = "idle" | "loading" | "success" | "already" | "early" | "late" | "wrong_event" | "error";
 
 function TicketResult({
   ticket,
@@ -25,10 +25,10 @@ function TicketResult({
   if (!ticket) return null;
 
   const colors: Record<ScanState, string> = {
-    idle: "#888", loading: "#888", success: "#00FF41", already: "#FFFF00", early: "#FF9F1C", late: "#FF3333", error: "#FF3333",
+    idle: "#888", loading: "#888", success: "#00FF41", already: "#FFFF00", early: "#FF9F1C", late: "#FF3333", wrong_event: "#FF3333", error: "#FF3333",
   };
   const labels: Record<ScanState, string> = {
-    idle: "", loading: "", success: "Admitted!", already: "⚠️ Already Scanned", early: "⏳ Too Early", late: "⛔ Entry Closed", error: "❌ Not Valid",
+    idle: "", loading: "", success: "Admitted!", already: "⚠️ Already Scanned", early: "⏳ Too Early", late: "⛔ Entry Closed", wrong_event: "⛔ Wrong Event", error: "❌ Not Valid",
   };
   const color = colors[state];
 
@@ -166,9 +166,12 @@ export default function TicketScanner({
       const orderNote = order ? `${order.buyer}'s order: ${order.scanned} of ${order.total} checked in.` : "";
       if (data.result === "confirmed") {
         setState("success");
-        const overrideNote = data.overridden
-          ? `Admitted outside its entry time (${data.overridden === "early" ? "early" : "late"}) — override recorded.`
-          : "";
+        const overrideNote =
+          data.overridden === "wrong_event"
+            ? `Admitted although the ticket is for ${data.ticket.eventTitle}. Override recorded.`
+            : data.overridden
+              ? `Admitted outside its entry time (${data.overridden}). Override recorded.`
+              : "";
         setNote([overrideNote, orderNote].filter(Boolean).join(" "));
         onAdmitted?.(data.ticket);
       } else if (data.result === "too_early" || data.result === "too_late") {
@@ -179,6 +182,13 @@ export default function TicketScanner({
           (early
             ? `Too early. This ticket's entry is ${data.entry.label}. Entry opens ${formatLagosMoment(data.entry.opensMs)}. Do not admit yet.`
             : `Entry closed. This ticket's entry was ${data.entry.label} and closed ${formatLagosMoment(data.entry.endMs)}. Do not admit.`) + who,
+        );
+        if (data.canOverride) setOverrideRef(r);
+      } else if (data.result === "wrong_event") {
+        setState("wrong_event");
+        setNote(
+          `Wrong event. This ticket is for ${data.ticket.eventTitle}, not ${data.gateEvent}. Do not admit.` +
+            (data.canOverride ? "" : " Only an admin or the gate agent with override can let them in."),
         );
         if (data.canOverride) setOverrideRef(r);
       } else if (data.result === "already") {
@@ -276,11 +286,15 @@ export default function TicketScanner({
         {state !== "idle" && state !== "loading" && (
           <TicketResult key="ticket-result" ticket={ticket} state={state} note={note} />
         )}
-        {(state === "early" || state === "late") && overrideRef && (
+        {(state === "early" || state === "late" || state === "wrong_event") && overrideRef && (
           <motion.div key="override" className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <button
               onClick={() => {
-                if (window.confirm("Admit this ticket outside its entry time? This is recorded against your name.")) {
+                const question =
+                  state === "wrong_event"
+                    ? "Admit this ticket even though it's for a different event? This is recorded against your name."
+                    : "Admit this ticket outside its entry time? This is recorded against your name.";
+                if (window.confirm(question)) {
                   handleConfirm(overrideRef, true);
                 }
               }}
