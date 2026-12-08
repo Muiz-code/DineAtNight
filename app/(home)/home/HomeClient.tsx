@@ -1134,14 +1134,7 @@ export default function HomeClient({
                         </div>
 
                         {/* Countdown — always visible */}
-                        {ev.date?.toDate?.() && (
-                          <div>
-                            <p className="text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                              Happening in
-                            </p>
-                            <CardCountdown targetDate={ev.date.toDate()} />
-                          </div>
-                        )}
+                        {ev.date?.toDate?.() && <CardCountdown targetDate={ev.date.toDate()} label="Happening in" />}
 
                         {/* Mobile: "See Details" accordion toggle */}
                         <button

@@ -11,7 +11,7 @@ import Footer from "../_components/Footer";
 import Carousel from "../_components/Carousel";
 import HeroCarousel from "../_components/HeroCarousel";
 import TestimonialSection from "../_components/TestimonialSection";
-import CardCountdown, { useCountdown } from "../_components/CardCountdown";
+import CardCountdown, { LiveBadge, useCountdown } from "../_components/CardCountdown";
 import NeonMarquee from "../_components/NeonMarquee";
 import {
   subscribeActiveEvents,
@@ -372,39 +372,43 @@ export default function EventClient({
               {nextEventDate ? (
                 <>
                   <p className="text-xs tracking-[0.4em] uppercase text-gray-500 mb-8">
-                    Countdown to {activeEvents[0]?.title ?? "Next Edition"}
+                    {countdown.live ? activeEvents[0]?.title ?? "Next Edition" : `Countdown to ${activeEvents[0]?.title ?? "Next Edition"}`}
                   </p>
-                  <div className="flex items-start justify-center gap-2 sm:gap-4 md:gap-8">
-                    <CountdownUnit
-                      value={countdown.days}
-                      label="Days"
-                      color="#FFFF00"
-                    />
-                    <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
-                      :
-                    </span>
-                    <CountdownUnit
-                      value={countdown.hours}
-                      label="Hours"
-                      color="#FF3333"
-                    />
-                    <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
-                      :
-                    </span>
-                    <CountdownUnit
-                      value={countdown.minutes}
-                      label="Minutes"
-                      color="#00FF41"
-                    />
-                    <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
-                      :
-                    </span>
-                    <CountdownUnit
-                      value={countdown.seconds}
-                      label="Seconds"
-                      color="#FFFF00"
-                    />
-                  </div>
+                  {countdown.live ? (
+                    <LiveBadge large />
+                  ) : (
+                    <div className="flex items-start justify-center gap-2 sm:gap-4 md:gap-8">
+                      <CountdownUnit
+                        value={countdown.days}
+                        label="Days"
+                        color="#FFFF00"
+                      />
+                      <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
+                        :
+                      </span>
+                      <CountdownUnit
+                        value={countdown.hours}
+                        label="Hours"
+                        color="#FF3333"
+                      />
+                      <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
+                        :
+                      </span>
+                      <CountdownUnit
+                        value={countdown.minutes}
+                        label="Minutes"
+                        color="#00FF41"
+                      />
+                      <span className="text-xl sm:text-3xl md:text-5xl font-bold text-gray-700 mt-2 sm:mt-3 md:mt-4">
+                        :
+                      </span>
+                      <CountdownUnit
+                        value={countdown.seconds}
+                        label="Seconds"
+                        color="#FFFF00"
+                      />
+                    </div>
+                  )}
                   <p className="mt-8 text-gray-600 text-sm tracking-widest uppercase">
                     {nextEventDate.toLocaleDateString("en-NG", {
                       weekday: "long",
@@ -561,14 +565,7 @@ export default function EventClient({
                         </div>
 
                         {/* Countdown — always visible */}
-                        {ev.date?.toDate?.() && (
-                          <div>
-                            <p className="text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                              Happening in
-                            </p>
-                            <CardCountdown targetDate={ev.date.toDate()} />
-                          </div>
-                        )}
+                        {ev.date?.toDate?.() && <CardCountdown targetDate={ev.date.toDate()} label="Happening in" />}
 
                         {/* Mobile: "See Details" accordion toggle */}
                         <button

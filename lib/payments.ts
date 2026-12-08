@@ -13,6 +13,7 @@ import { MAX_TICKET_QUANTITY } from "./constants";
 import { FieldValue, type DocumentReference, type Transaction } from "firebase-admin/firestore";
 import { adminDb } from "./firebase-admin";
 import { doorPrice } from "./doorSales";
+import { entryClosed } from "./entryWindow";
 import type { DanEvent, DanMerchOrder, DanProduct, DanTicket } from "./firestore";
 import {
   couponDiscountKobo,
@@ -72,6 +73,7 @@ function validateQuote(event: DanEvent, quantity: number, ticketType?: string, v
   if (event.status !== "active" || event.isPast) throw new Error("Tickets for this event are not on sale.");
   const tier = event.ticketTypes?.length ? event.ticketTypes.find(t => t.name === ticketType) : undefined;
   if (event.ticketTypes?.length && !tier) throw new Error("Please choose a valid ticket type.");
+  if (tier && entryClosed(event, tier)) throw new Error(`Entry for ${tier.name} has closed, so it's no longer on sale.`);
   const atGate = viaDoor && event.gateSalesOpen === true;
   const unitPrice = atGate ? doorPrice(tier, event.ticketPrice) : tier?.price ?? event.ticketPrice;
   if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new Error("This event has no valid ticket price.");

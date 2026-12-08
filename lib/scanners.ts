@@ -216,6 +216,25 @@ export async function revokeScanner(id: string): Promise<boolean> {
   });
 }
 
+/**
+ * Removes a gate agent from the system: their account, any unused code and
+ * their session (they're signed out at once). The audit trail stays: every
+ * ticket they let in keeps their name in `confirmedBy`, and the admin page
+ * writes the removal, with their totals, to the activity log.
+ * Returns what they did, for that log entry; null if there's no such agent.
+ */
+export async function deleteScanner(id: string): Promise<{ name: string; scanCount: number; admittedCount: number } | null> {
+  return adminDb().runTransaction(async (tx) => {
+    const ref = scanners().doc(id);
+    const snap = await tx.get(ref);
+    const s = snap.data() as ScannerDoc | undefined;
+    if (!s || s.kind !== "staff") return null;
+    if (s.codeHash) tx.delete(codes().doc(s.codeHash));
+    tx.delete(ref);
+    return { name: s.name, scanCount: s.scanCount ?? 0, admittedCount: s.admittedCount ?? 0 };
+  });
+}
+
 export async function listScanners(): Promise<ScannerSummary[]> {
   const snap = await scanners().get();
   return snap.docs

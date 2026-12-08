@@ -27,9 +27,10 @@ const event = { id:"ev", title:"Test event", venue:"Lagos", date:{ seconds:18000
 const render = () => renderToStaticMarkup(createElement(TicketModal, { initialEvent:event, events:[event], onClose:() => {} }));
 const inputTag = (html: string) => html.match(/<input[^>]*name="quantity"[^>]*>/)?.[0] ?? "";
 const submitTag = (html: string) => html.match(/<button[^>]*type="submit"[^>]*>/)?.[0] ?? "";
-beforeEach(() => { state.inventory = { eventId:"ev", data:{ sold:30, reserved:0, available:70, tiers:[{ name:"Early Bird", limit:30, sold:30, reserved:0, available:0, overAllocation:0 }, { name:"Standard", limit:70, sold:0, reserved:0, available:70, overAllocation:0 }] } }; });
+beforeEach(() => { state.inventory = { eventId:"ev", data:{ sold:30, reserved:0, available:70, tiers:[{ name:"Early Bird", limit:30, sold:30, reserved:0, available:0, overAllocation:0, entryClosed:false }, { name:"Standard", limit:70, sold:0, reserved:0, available:70, overAllocation:0, entryClosed:false }] } }; });
 describe("sold-out checkout controls", () => {
-  it("disables typing, quantity buttons and Continue for a sold-out selected tier", () => {
+  it("disables typing, quantity buttons and Continue when every tier is sold out", () => {
+    state.inventory!.data.tiers[1].available = 0;
     const html = render();
     expect(inputTag(html)).toContain('disabled=""');
     expect(inputTag(html)).toContain('value="0"');
@@ -50,6 +51,24 @@ describe("sold-out checkout controls", () => {
     expect(inputTag(html)).toContain('min="1"');
     expect(inputTag(html)).toContain('max="1"');
     expect(submitTag(html)).not.toContain('disabled=');
+  });
+  it("starts on the first ticket type still on sale", () => {
+    const html = render();
+    expect(inputTag(html)).toContain('max="20"');
+    expect(submitTag(html)).not.toContain('disabled=');
+    expect(html).toContain('Early Bird - Sold out');
+  });
+  it("stops selling a ticket type once its entry time has ended", () => {
+    state.inventory!.data.tiers[0].available = 30;
+    state.inventory!.data.tiers[0].entryClosed = true;
+    state.inventory!.data.tiers[1].available = 0;
+    state.inventory!.data.tiers[1].entryClosed = true;
+    const html = render();
+    expect(html).toContain('Early Bird - Entry closed');
+    expect(inputTag(html)).toContain('disabled=""');
+    expect(submitTag(html)).toContain('disabled=""');
+    expect(html).toContain('Entry for this ticket type has closed');
+    expect(html).toContain('>Entry closed</button>');
   });
   it("blocks quantity and Continue while availability is loading", () => {
     state.inventory = null;

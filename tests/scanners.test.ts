@@ -14,6 +14,7 @@ const {
   endScannerSession,
   issueNewCode,
   revokeScanner,
+  deleteScanner,
   requestNewCode,
   listScanners,
   setScannerOverride,
@@ -109,6 +110,22 @@ describe("scanner sessions", () => {
     const b = await loggedInScanner("B");
     await revokeScanner(b.id);
     expect(await getScannerFromCookie(b.cookie)).toBeNull();
+  });
+
+  it("signs an agent out and removes them when deleted, with their totals for the log", async () => {
+    const a = await loggedInScanner("Tunde");
+    fake.store.set(`scanners/${a.id}`, { ...fake.store.get(`scanners/${a.id}`), scanCount: 4, admittedCount: 6 });
+    expect(await deleteScanner(a.id)).toEqual({ name: "Tunde", scanCount: 4, admittedCount: 6 });
+    expect(await getScannerFromCookie(a.cookie)).toBeNull();
+    expect(fake.store.has(`scanners/${a.id}`)).toBe(false);
+    expect((await listScanners()).map((s) => s.id)).not.toContain(a.id);
+    expect(await deleteScanner(a.id)).toBeNull();
+  });
+
+  it("deletes an unused code with the agent", async () => {
+    const { id, code } = await createScanner("Kemi", "Admin");
+    await deleteScanner(id);
+    expect(await redeemCode(code)).toBeNull();
   });
 
   it("lets a logged-out scanner request a new code", async () => {

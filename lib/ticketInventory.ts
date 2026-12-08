@@ -1,5 +1,6 @@
 import type { DanEvent, DanTicket } from "./firestore";
 import { isStaffPass } from "./staffPassRules";
+import { entryClosed } from "./entryWindow";
 export const RESERVATION_MS = 15 * 60 * 1000;
 export const isIssuedTicket = (t: DanTicket) => t.status === "paid" || t.status === "confirmed";
 
@@ -35,6 +36,8 @@ export function ticketAvailability(event: DanEvent, tickets: DanTicket[], now = 
     tiers: (event.ticketTypes ?? []).map(t => {
       const c = counts.tiers[t.name] ?? { sold: 0, reserved: 0 };
       return { name: t.name, limit: t.limit ?? null, ...c,
+        // Entry time over: checkout stops selling it (the numbers stay as they are)
+        entryClosed: entryClosed(event, t, now),
         available: t.limit == null ? available : Math.min(available ?? Infinity, Math.max(0, t.limit - c.sold - c.reserved)),
         overAllocation: t.limit == null ? 0 : Math.max(0, c.sold - t.limit) };
     }) };

@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Copy, KeyRound, Plus, RefreshCw, ShieldCheck, ShieldOff, Ticket, UserCheck, Users, X, Activity } from "lucide-react";
+import { Check, ChevronDown, Copy, KeyRound, Link2, Plus, RefreshCw, Share2, ShieldCheck, ShieldOff, Ticket, Trash2, UserCheck, Users, X, Activity } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
 import GateControls from "@/app/_components/GateControls";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
@@ -21,6 +21,17 @@ const STATUS: Record<ScannerSummary["status"], { label: string; color: string }>
 };
 
 const SCAN_URL = `${(process.env.NEXT_PUBLIC_APP_URL ?? "https://www.dineatnight.com").replace(/\/$/, "")}/scan`;
+
+/** The message an admin sends a new gate agent. */
+const agentMessage = ({ name, code }: { name: string; code: string }) =>
+  [
+    `Hi ${name}, you're scanning tickets at the Dine At Night gate.`,
+    "",
+    `1. Open ${SCAN_URL} on your phone`,
+    `2. Enter this code: ${code}`,
+    "",
+    "The code works once, on one phone. Don't log out until your shift ends, and don't share it.",
+  ].join("\n");
 
 const timeOf = (ms: number | null) =>
   ms
@@ -116,6 +127,126 @@ function StatCards({ scanners, progress }: { scanners: ScannerSummary[]; progres
   );
 }
 
+/** Copies text and says so; plain-language toast if the browser blocks it. */
+async function copyText(text: string, what: string, to?: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(`${what} copied`, to ? { description: `Send it to ${to}.` } : undefined);
+  } catch (err) {
+    console.error("[admin/confirm] couldn't copy to the clipboard:", err);
+    toast.error(`Couldn't copy the ${what.toLowerCase()}`, { description: "Your browser blocked it. Write it down instead." });
+  }
+}
+
+/* ── Gate override: one seat, picked from a list of gate agents ── */
+function OverridePicker({
+  holder,
+  choices,
+  disabled,
+  onPick,
+}: {
+  holder: ScannerSummary | null;
+  choices: ScannerSummary[];
+  disabled: boolean;
+  onPick: (s: ScannerSummary | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const avatar = (name: string | null) => (
+    <span
+      className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
+        name ? "bg-[#FF9F1C]/15 text-[#FF9F1C]" : "bg-white/5 text-gray-400"
+      }`}
+    >
+      {name ? name.trim().charAt(0).toUpperCase() : <ShieldCheck className="w-3.5 h-3.5" />}
+    </span>
+  );
+  const pick = (s: ScannerSummary | null) => {
+    setOpen(false);
+    if ((s?.id ?? null) !== (holder?.id ?? null)) onPick(s);
+  };
+  const option = (s: ScannerSummary | null) => {
+    const selected = (s?.id ?? null) === (holder?.id ?? null);
+    const st = s ? STATUS[s.status] : null;
+    return (
+      <button
+        key={s?.id ?? "admins"}
+        type="button"
+        role="option"
+        aria-selected={selected}
+        onClick={() => pick(s)}
+        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
+          selected ? "bg-[#FF9F1C]/10" : "hover:bg-white/5"
+        }`}
+      >
+        {avatar(s?.name ?? null)}
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm text-white truncate">{s ? s.name : "Admins only"}</span>
+          <span className="block text-[11px] truncate" style={{ color: st?.color ?? "rgba(255,255,255,0.4)" }}>
+            {s ? `${st!.label} · ${s.scanCount} scanned` : "No gate agent can override"}
+          </span>
+        </span>
+        {selected && <Check className="w-4 h-4 text-[#FF9F1C] shrink-0" />}
+      </button>
+    );
+  };
+
+  return (
+    <div ref={boxRef} className="relative sm:w-64">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Who has gate override"
+        disabled={disabled}
+        onClick={() => setOpen((o) => !o)}
+        className={`w-full flex items-center gap-3 pl-2.5 pr-3 py-2 rounded-xl border bg-black/40 text-left transition-colors disabled:opacity-50 ${
+          open ? "border-[#FF9F1C]/60" : "border-white/10 hover:border-white/25"
+        }`}
+      >
+        {avatar(holder?.name ?? null)}
+        <span className="flex-1 min-w-0">
+          <span className="block text-[10px] uppercase tracking-widest text-gray-500">Override</span>
+          <span className="block text-sm text-white font-semibold truncate">{holder ? holder.name : "Admins only"}</span>
+        </span>
+        <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="listbox"
+            aria-label="Who has gate override"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.12 }}
+            className="absolute right-0 z-30 mt-2 w-full sm:w-72 max-h-80 overflow-y-auto rounded-xl border border-white/10 bg-[#111] p-1.5 shadow-2xl shadow-black/60"
+          >
+            {option(null)}
+            <p className="px-3 pt-2.5 pb-1 text-[10px] uppercase tracking-widest text-gray-600">Gate agents</p>
+            {choices.map((s) => option(s))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /* ── Scanner accounts table ── */
 function ScannersPanel({
   scanners,
@@ -132,6 +263,7 @@ function ScannersPanel({
   const [busy, setBusy] = useState<string | null>(null); // "create" or a scanner id
   const [issued, setIssued] = useState<{ name: string; code: string } | null>(null);
   const { confirm, dialog } = useConfirm();
+  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   // The one gate agent who can override (admins always can)
   const holder = scanners.find((s) => s.kind === "staff" && s.canOverride) ?? null;
@@ -155,6 +287,7 @@ function ScannersPanel({
       // New codes open the one-time code window; a revoke gets a toast
       if (data.code) setIssued({ name: log.name, code: data.code });
       if (body.action === "revoke") toast.success("Scanner revoked", { description: `${log.name} is signed out and their code no longer works.` });
+      if (body.action === "delete") toast.success("Agent deleted", { description: `${log.name} is signed out. Their scans stay on record.` });
       if (body.action === "create") setName("");
       if (body.action === "set-override") {
         toast.success(body.on ? `${log.name} can now override` : `Override removed from ${log.name}`, {
@@ -215,6 +348,25 @@ function ScannersPanel({
     });
   };
 
+  const removeAgent = async (s: ScannerSummary) => {
+    const ok = await confirm({
+      title: `Delete ${s.name}?`,
+      message: `They'll be signed out and removed from this list for good. Their record stays: the ${s.scanCount} ticket${
+        s.scanCount === 1 ? "" : "s"
+      } they scanned still show their name, and the deletion goes in the Activity log with their totals.`,
+      confirmLabel: "Delete agent",
+      danger: true,
+    });
+    if (!ok) return;
+    act({ action: "delete", id: s.id }, s.id, {
+      action: "DELETE_SCANNER",
+      details: `Deleted gate agent "${s.name}" (${s.scanCount} ticket${s.scanCount === 1 ? "" : "s"} scanned, ${s.admittedCount} ${
+        s.admittedCount === 1 ? "person" : "people"
+      } admitted${s.canOverride ? ", had gate override" : ""})`,
+      name: s.name,
+    });
+  };
+
   const totals = scanners.reduce(
     (t, s) => ({ scans: t.scans + s.scanCount, admitted: t.admitted + s.admittedCount }),
     { scans: 0, admitted: 0 },
@@ -262,13 +414,22 @@ function ScannersPanel({
             <ShieldOff className="w-3.5 h-3.5" />
           </button>
         )}
+        <button
+          onClick={() => removeAgent(s)}
+          disabled={busy === s.id}
+          title="Delete this agent (their scans stay on record)"
+          aria-label={`Delete ${s.name}`}
+          className="w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center text-gray-500 hover:text-[#FF3333] hover:border-red-400/25 transition-all disabled:opacity-40"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
       </div>
     ) : (
       <span className="text-gray-700 text-xs">—</span>
     );
 
   return (
-    <div className={`${card} overflow-hidden`}>
+    <div className={card}>
       {/* Header + add */}
       <div className="px-5 py-4 border-b border-white/8 space-y-3">
         <div>
@@ -326,24 +487,15 @@ function ScannersPanel({
             </div>
           </div>
           {overrideChoices.length > 0 ? (
-            <select
-              aria-label="Who has gate override"
-              value={holder?.id ?? ""}
+            <OverridePicker
+              holder={holder}
+              choices={overrideChoices}
               disabled={busy !== null}
-              onChange={(e) => {
-                const next = overrideChoices.find((s) => s.id === e.target.value);
+              onPick={(next) => {
                 if (next) toggleOverride(next);
                 else if (holder) toggleOverride(holder);
               }}
-              className="sm:w-56 px-3 py-2.5 bg-black/40 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FF9F1C] [color-scheme:dark] disabled:opacity-50 cursor-pointer"
-            >
-              <option value="">Admins only</option>
-              {overrideChoices.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            />
           ) : (
             <p className="text-[11px] text-gray-500 sm:text-right">Add a gate agent first to give them override.</p>
           )}
@@ -456,7 +608,7 @@ function ScannersPanel({
           >
             <div className="absolute inset-0 bg-black/80" onClick={() => setIssued(null)} />
             <motion.div
-              className="relative w-full max-w-sm rounded-2xl border border-[#FFFF00]/30 bg-[#0a0a0a] p-6 space-y-4 text-center"
+              className="relative w-full max-w-md rounded-2xl border border-[#FFFF00]/30 bg-[#0a0a0a] p-6 space-y-4 text-center max-h-[92svh] overflow-y-auto"
               initial={{ scale: 0.94, y: 16 }}
               animate={{ scale: 1, y: 0 }}
             >
@@ -464,29 +616,66 @@ function ScannersPanel({
                 <X className="w-4 h-4" />
               </button>
               <KeyRound className="w-6 h-6 text-[#FFFF00] mx-auto" />
-              <p className="text-gray-400 text-sm">
-                One-time code for <span className="text-white font-bold">{issued.name}</span>
-              </p>
-              <p className="font-mono text-3xl font-bold tracking-[0.2em] text-[#FFFF00]">{issued.code}</p>
-              <button
-                onClick={() => {
-                  navigator.clipboard
-                    ?.writeText(
-                      `Your Dine At Night ticket scanner code: ${issued.code}\nOpen ${SCAN_URL} and enter it. It works once — don't log out until your shift ends.`,
-                    )
-                    .then(() => toast.success("Message copied", { description: `Send it to ${issued.name}.` }))
-                    .catch((err) => {
-                      console.error("[admin/confirm] couldn't copy to the clipboard:", err);
-                      toast.error("Couldn't copy the message", { description: "Your browser blocked it. Write the code down instead." });
-                    });
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest border border-white/15 text-gray-300 hover:text-white"
-              >
-                <Copy className="w-3.5 h-3.5" /> Copy message
-              </button>
-              <p className="text-gray-600 text-xs leading-relaxed">
-                Share it with them now — it won&apos;t be shown again. It works once, on one phone.
-              </p>
+              <div>
+                <p className="text-white font-bold">Send {issued.name} their details</p>
+                <p className="text-gray-500 text-xs mt-1">The code won&apos;t be shown again. It works once, on one phone.</p>
+              </div>
+              <dl className="rounded-xl border border-white/10 divide-y divide-white/5 text-left">
+                {[
+                  { label: "Name", value: issued.name, Icon: UserCheck, mono: false },
+                  { label: "Scan link", value: SCAN_URL, Icon: Link2, mono: false },
+                  { label: "One-time code", value: issued.code, Icon: KeyRound, mono: true },
+                ].map(({ label, value, Icon, mono }) => (
+                  <div key={label} className="flex items-center gap-3 px-3.5 py-2.5">
+                    <Icon className="w-4 h-4 text-gray-500 shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <dt className="text-[10px] uppercase tracking-widest text-gray-500">{label}</dt>
+                      <dd
+                        className={
+                          mono
+                            ? "font-mono text-xl font-bold tracking-[0.18em] text-[#FFFF00]"
+                            : "text-sm text-white break-all"
+                        }
+                      >
+                        {value}
+                      </dd>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyText(value, label)}
+                      aria-label={`Copy ${label.toLowerCase()}`}
+                      title={`Copy ${label.toLowerCase()}`}
+                      className="w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/30 shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </dl>
+              <pre className="rounded-xl bg-white/[0.03] border border-white/5 px-3.5 py-3 text-left text-xs text-gray-400 whitespace-pre-wrap font-sans leading-relaxed">
+                {agentMessage(issued)}
+              </pre>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => copyText(agentMessage(issued), "Details", issued.name)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest text-black"
+                  style={{ background: "#FFFF00" }}
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy details
+                </button>
+                {canShare && (
+                  <button
+                    onClick={() =>
+                      navigator.share({ title: "Dine At Night gate scanner", text: agentMessage(issued) }).catch((err) => {
+                        if ((err as Error)?.name !== "AbortError") console.error("[admin/confirm] share failed:", err);
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-bold uppercase tracking-widest border border-white/15 text-gray-300 hover:text-white"
+                  >
+                    <Share2 className="w-3.5 h-3.5" /> Share
+                  </button>
+                )}
+              </div>
             </motion.div>
           </motion.div>
         )}

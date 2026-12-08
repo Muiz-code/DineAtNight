@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Timestamp } from "firebase/firestore";
 import {
@@ -31,7 +31,11 @@ import {
   DoorOpen,
   Sparkles,
   QrCode,
+  LayoutGrid,
+  List as ListIcon,
+  MapPin,
 } from "lucide-react";
+import { eventPhase } from "@/lib/eventDay";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import ImageUpload from "@/app/_components/ImageUpload";
@@ -90,6 +94,34 @@ const EVENT_TABS: { key: EventTab; label: string; accent: string }[] = [
   { key: "draft", label: "Draft", accent: "#888888" },
   { key: "ended", label: "Ended", accent: "#FF3333" },
 ];
+
+/* Grid or list, remembered in this browser */
+const VIEW_KEY = "dan.admin.eventsView";
+type EventsView = "grid" | "list";
+const viewListeners = new Set<() => void>();
+const eventsView = {
+  subscribe(cb: () => void) {
+    viewListeners.add(cb);
+    return () => {
+      viewListeners.delete(cb);
+    };
+  },
+  get(): EventsView {
+    try {
+      return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "grid";
+    } catch {
+      return "grid";
+    }
+  },
+  set(v: EventsView) {
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* private mode: still switches for this visit below */
+    }
+    viewListeners.forEach((l) => l());
+  },
+};
 
 export default function AdminEventsPage() {
   const [events, setEvents] = useState<DanEvent[]>([]);
@@ -410,6 +442,7 @@ export default function AdminEventsPage() {
 
   const filteredEvents =
     activeTab === "all" ? events : events.filter((e) => e.status === activeTab);
+  const view = useSyncExternalStore(eventsView.subscribe, eventsView.get, () => "grid" as EventsView);
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -438,8 +471,9 @@ export default function AdminEventsPage() {
         </motion.button>
       </div>
 
-      {/* Tabs — scrollable on mobile */}
-      <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
+      {/* Tabs — scrollable on mobile — and the grid / list switch */}
+      <div className="flex items-center gap-3">
+      <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0 flex-1 min-w-0">
         <div className="flex gap-1 p-1 rounded-xl border border-white/8 bg-white/[0.02] w-fit min-w-max">
           {EVENT_TABS.map(({ key, label, accent }) => {
             const active = activeTab === key;
@@ -480,6 +514,26 @@ export default function AdminEventsPage() {
           })}
         </div>
       </div>
+        <div role="group" aria-label="Layout" className="flex gap-1 p-1 rounded-xl border border-white/8 bg-white/[0.02] flex-shrink-0">
+          {([
+            ["grid", LayoutGrid, "Grid"],
+            ["list", ListIcon, "List"],
+          ] as const).map(([key, Icon, label]) => (
+            <button
+              key={key}
+              onClick={() => eventsView.set(key)}
+              aria-pressed={view === key}
+              aria-label={`${label} view`}
+              title={`${label} view`}
+              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-all ${
+                view === key ? "bg-[#FFFF00]/10 text-[#FFFF00]" : "text-gray-500 hover:text-white"
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+            </button>
+          ))}
+        </div>
+      </div>
 
       {loading ? (
         <div className="flex items-center justify-center h-48">
@@ -512,148 +566,231 @@ export default function AdminEventsPage() {
       ) : (
         <AnimatePresence mode="wait">
           <motion.div
-            key={activeTab}
+            key={activeTab + view}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.2 }}
-            className="space-y-3"
+            className={view === "grid" ? "grid sm:grid-cols-2 lg:grid-cols-3 gap-4" : "space-y-3"}
           >
             {filteredEvents.map((ev) => {
               const evDate = ev.date
                 ?.toDate?.()
-                ?.toLocaleDateString("en-NG", {
+                ?.toLocaleString("en-GB", {
+                  timeZone: "Africa/Lagos",
                   weekday: "short",
                   day: "numeric",
-                  month: "long",
+                  month: "short",
                   year: "numeric",
-                  hour: "2-digit",
+                  hour: "numeric",
                   minute: "2-digit",
                 });
               const sold = soldByEvent[ev.id ?? ""] ?? 0;
-              const remaining = ev.totalTickets - sold;
+              const remaining = Math.max(0, ev.totalTickets - sold);
               const pct =
                 ev.totalTickets > 0
-                  ? Math.round((sold / ev.totalTickets) * 100)
+                  ? Math.min(100, Math.round((sold / ev.totalTickets) * 100))
                   : 0;
               const sc = statusColor(ev.status);
+              const prices = ev.ticketTypes?.length ? ev.ticketTypes.map((t) => t.price).filter((p) => p > 0) : [ev.ticketPrice];
+              const fromPrice = prices.length ? Math.min(...prices) : ev.ticketPrice;
+              const live = !ev.isPast && ev.status === "active" && eventPhase(ev.date?.toMillis?.()) === "live";
+
+              const image = (
+                <div className="relative w-full h-full bg-white/[0.03] overflow-hidden">
+                  {ev.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={ev.imageUrl} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center text-gray-700">
+                      <CalendarDays className="w-7 h-7" />
+                    </div>
+                  )}
+                </div>
+              );
+              const statusPill = (
+                <span
+                  className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full backdrop-blur-sm"
+                  style={{ background: `${sc}22`, color: sc }}
+                >
+                  {ev.status}
+                </span>
+              );
+              const chips = (
+                <>
+                  {live && (
+                    <span className="inline-flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-[#00FF41]/15 text-[#00FF41] backdrop-blur-sm">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#00FF41] animate-pulse" /> Happening now
+                    </span>
+                  )}
+                  {ev.gateSalesOpen && !ev.isPast && (
+                    <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-[#FF9F1C]/15 text-[#FF9F1C] backdrop-blur-sm">
+                      Door sales on
+                    </span>
+                  )}
+                </>
+              );
+              const salesBar = (
+                <div className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="text-white font-bold tabular-nums">
+                      {sold}/{ev.totalTickets} <span className="text-gray-600 font-normal">sold</span>
+                    </span>
+                    <span className="text-gray-500 tabular-nums">{remaining} left</span>
+                  </div>
+                  <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${pct}%`, background: pct >= 90 ? "#FF3333" : "#FFFF00" }}
+                    />
+                  </div>
+                </div>
+              );
+              const priceLabel = (
+                <span className="text-white text-sm font-bold whitespace-nowrap">
+                  {prices.length > 1 && <span className="text-gray-500 font-normal text-xs">From </span>}₦{fromPrice.toLocaleString()}
+                </span>
+              );
+              const pastToggle = (
+                <button
+                  onClick={() => togglePast(ev)}
+                  disabled={togglingPast === ev.id}
+                  title={ev.isPast ? "Mark as upcoming" : "Mark as past"}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-bold uppercase tracking-widest transition-all"
+                  style={{
+                    borderColor: ev.isPast ? "rgba(255,51,51,0.4)" : "rgba(255,255,255,0.1)",
+                    background: ev.isPast ? "rgba(255,51,51,0.1)" : "rgba(255,255,255,0.04)",
+                    color: ev.isPast ? "#FF3333" : "rgba(255,255,255,0.4)",
+                    opacity: togglingPast === ev.id ? 0.5 : 1,
+                  }}
+                >
+                  {togglingPast === ev.id ? (
+                    <span className="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin inline-block" />
+                  ) : (
+                    <span
+                      className="w-2 h-2 rounded-full inline-block"
+                      style={{ background: ev.isPast ? "#FF3333" : "rgba(255,255,255,0.25)" }}
+                    />
+                  )}
+                  {ev.isPast ? "Past" : "Upcoming"}
+                </button>
+              );
+              const iconBtn =
+                "w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 transition-all";
+              const actions = (
+                <div className="flex items-center gap-2">
+                  {!ev.isPast && (
+                    <button
+                      onClick={() => setQrEvent(ev)}
+                      title="Door QR poster"
+                      aria-label={`Door QR poster for ${ev.title}`}
+                      className={`${iconBtn} hover:text-[#FFFF00] hover:border-[#FFFF00]/30`}
+                    >
+                      <QrCode className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openEdit(ev)}
+                    title="Edit"
+                    aria-label={`Edit ${ev.title}`}
+                    className={`${iconBtn} hover:text-white hover:border-white/30`}
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setDeleteConfirm(ev.id!)}
+                    title="Delete"
+                    aria-label={`Delete ${ev.title}`}
+                    className={`${iconBtn} hover:text-[#FF3333] hover:border-[#FF3333]/30`}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+
+              if (view === "grid") {
+                return (
+                  <div
+                    key={ev.id}
+                    className="group rounded-2xl border border-white/[0.06] bg-[#0a0a0a] overflow-hidden flex flex-col hover:border-white/15 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openEdit(ev)}
+                      aria-label={`Edit ${ev.title}`}
+                      className="relative aspect-[16/9] block w-full text-left"
+                    >
+                      {image}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-black/40" />
+                      <div className="absolute top-3 left-3 right-3 flex flex-wrap gap-1.5">
+                        {statusPill}
+                        {chips}
+                      </div>
+                    </button>
+                    <div className="p-4 pt-3 flex-1 flex flex-col gap-3">
+                      <div className="min-w-0">
+                        {ev.edition && <p className="text-gray-600 text-[10px] uppercase tracking-widest">{ev.edition}</p>}
+                        <h3 className="text-white font-bold text-base leading-snug line-clamp-2">{ev.title}</h3>
+                        <p className="text-gray-500 text-xs mt-1">{evDate}</p>
+                        {ev.venue && (
+                          <p className="text-gray-500 text-xs mt-0.5 flex items-center gap-1 min-w-0">
+                            <MapPin className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{ev.venue}</span>
+                          </p>
+                        )}
+                      </div>
+                      <div className="mt-auto space-y-3">
+                        {salesBar}
+                        <div className="flex items-center justify-between gap-2">
+                          {priceLabel}
+                          {pastToggle}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="border-t border-white/[0.06] px-4 py-3 flex justify-end">{actions}</div>
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={ev.id}
-                  className="rounded-xl border p-4 sm:p-5 flex items-start gap-4 sm:gap-5"
-                  style={{
-                    borderColor: "rgba(255,255,255,0.06)",
-                    background: "#0a0a0a",
-                  }}
+                  className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-3 sm:p-4 flex items-start sm:items-center gap-3 sm:gap-5"
                 >
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 mb-1">
-                      <span
-                        className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full"
-                        style={{ background: `${sc}15`, color: sc }}
-                      >
-                        {ev.status}
-                      </span>
-                      <span className="text-gray-600 text-xs">
-                        {ev.edition}
-                      </span>
+                  <button
+                    type="button"
+                    onClick={() => openEdit(ev)}
+                    aria-label={`Edit ${ev.title}`}
+                    className="relative w-20 h-20 sm:w-32 sm:h-[4.5rem] rounded-lg overflow-hidden flex-shrink-0"
+                  >
+                    {image}
+                  </button>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {statusPill}
+                      {chips}
+                      {ev.edition && <span className="text-gray-600 text-xs">{ev.edition}</span>}
                     </div>
-                    <h3 className="text-white font-bold text-base">
-                      {ev.title}
-                    </h3>
-                    <p className="text-gray-500 text-xs mt-0.5">
-                      {evDate} · {ev.venue}
-                    </p>
-
-                    <div className="mt-3 flex items-center gap-4">
-                      <div>
-                        <p className="text-gray-600 text-[10px] uppercase tracking-widest">
-                          Sold
-                        </p>
-                        <p className="text-white text-sm font-bold">
-                          {sold}/{ev.totalTickets}{" "}
-                          <span className="text-gray-600 font-normal text-xs">
-                            ({remaining} left)
-                          </span>
-                        </p>
-                      </div>
-                      <div className="w-28 h-1.5 bg-white/10 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${pct}%`,
-                            background: pct >= 90 ? "#FF3333" : "#FFFF00",
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <p className="text-gray-600 text-[10px] uppercase tracking-widest">
-                          Price
-                        </p>
-                        <p className="text-white text-sm font-bold">
-                          ₦{ev.ticketPrice.toLocaleString()}
-                        </p>
-                      </div>
+                    <div className="min-w-0">
+                      <h3 className="text-white font-bold text-base truncate">{ev.title}</h3>
+                      <p className="text-gray-500 text-xs mt-0.5 truncate">
+                        {evDate}
+                        {ev.venue ? ` · ${ev.venue}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-4 max-w-md">
+                      <div className="flex-1 min-w-0">{salesBar}</div>
+                      {priceLabel}
+                    </div>
+                    {/* Phone: controls under the details */}
+                    <div className="flex sm:hidden items-center justify-between gap-2 pt-1">
+                      {pastToggle}
+                      {actions}
                     </div>
                   </div>
-
-                  <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                    {/* Past toggle */}
-                    <button
-                      onClick={() => togglePast(ev)}
-                      disabled={togglingPast === ev.id}
-                      title={ev.isPast ? "Mark as upcoming" : "Mark as past"}
-                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[10px] font-bold uppercase tracking-widest transition-all"
-                      style={{
-                        borderColor: ev.isPast
-                          ? "rgba(255,51,51,0.4)"
-                          : "rgba(255,255,255,0.1)",
-                        background: ev.isPast
-                          ? "rgba(255,51,51,0.1)"
-                          : "rgba(255,255,255,0.04)",
-                        color: ev.isPast ? "#FF3333" : "rgba(255,255,255,0.3)",
-                        opacity: togglingPast === ev.id ? 0.5 : 1,
-                      }}
-                    >
-                      {togglingPast === ev.id ? (
-                        <span className="w-2.5 h-2.5 border border-current border-t-transparent rounded-full animate-spin inline-block" />
-                      ) : (
-                        <span
-                          className="w-2 h-2 rounded-full inline-block"
-                          style={{
-                            background: ev.isPast
-                              ? "#FF3333"
-                              : "rgba(255,255,255,0.2)",
-                          }}
-                        />
-                      )}
-                      {ev.isPast ? "Past" : "Upcoming"}
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      {!ev.isPast && (
-                        <button
-                          onClick={() => setQrEvent(ev)}
-                          title="Door QR poster"
-                          aria-label={`Door QR poster for ${ev.title}`}
-                          className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-[#FFFF00] hover:border-[#FFFF00]/30 transition-all"
-                        >
-                          <QrCode className="w-4 h-4" />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => openEdit(ev)}
-                        className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-white hover:border-white/30 transition-all"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteConfirm(ev.id!)}
-                        className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-[#FF3333] hover:border-[#FF3333]/30 transition-all"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                  <div className="hidden sm:flex flex-col items-end gap-2 flex-shrink-0">
+                    {pastToggle}
+                    {actions}
                   </div>
                 </div>
               );

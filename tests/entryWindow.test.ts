@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeFirestore } from "./fakeFirestore";
-import { checkEntry, entryLabel, entryWindow, formatEntryTime } from "@/lib/entryWindow";
+import { checkEntry, entryClosed, entryLabel, entryWindow, formatEntryTime } from "@/lib/entryWindow";
 
 let fake: ReturnType<typeof createFakeFirestore>;
 vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
@@ -179,5 +179,28 @@ describe("gate entry extensions (override holders)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("entryClosed", () => {
+  // 17 Dec 2026, 18:00 Lagos (17:00 UTC)
+  const event = { date: { seconds: Date.UTC(2026, 11, 17, 17, 0) / 1000 } };
+  const tier = { name: "Night Market Pass", entryStart: "16:00", entryEnd: "18:00" };
+  const at = (h: number, m = 0) => Date.UTC(2026, 11, 17, h - 1, m); // Lagos hour → UTC ms
+
+  it("is false before the end time and true from it", () => {
+    expect(entryClosed(event, tier, at(17, 59))).toBe(false);
+    expect(entryClosed(event, tier, at(18))).toBe(true);
+  });
+  it("counts late minutes given at the gate", () => {
+    const extended = { ...event, gateExtensions: { "Night Market Pass": { lateMinutes: 30 } } };
+    expect(entryClosed(extended, tier, at(18, 15))).toBe(false);
+    expect(entryClosed(extended, tier, at(18, 30))).toBe(true);
+  });
+  it("handles windows past midnight and tiers without entry times", () => {
+    const late = { name: "After Dark", entryStart: "20:00", entryEnd: "00:00" };
+    expect(entryClosed(event, late, at(23, 59))).toBe(false);
+    expect(entryClosed(event, late, Date.UTC(2026, 11, 17, 23, 0))).toBe(true);
+    expect(entryClosed(event, { name: "VIP" }, at(23))).toBe(false);
   });
 });

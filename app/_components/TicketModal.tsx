@@ -74,7 +74,14 @@ export default function TicketModal({
 
   const hasTiers = (event.ticketTypes?.length ?? 0) > 0;
   const defaultTier = hasTiers ? event.ticketTypes![0].name : "";
-  const [ticketType, setTicketType] = useState(defaultTier);
+  // The type the buyer tapped; until then the first one still on sale
+  const [chosenTier, setTicketType] = useState("");
+  const tierInfo = (name?: string) => inventory?.tiers.find((t) => t.name === name);
+  const onSale = (name: string) => {
+    const info = tierInfo(name);
+    return !info || (!info.entryClosed && info.available !== 0);
+  };
+  const ticketType = chosenTier || (event.ticketTypes?.find((t) => onSale(t.name))?.name ?? defaultTier);
 
   const selectedTier = hasTiers
     ? (event.ticketTypes!.find((t) => t.name === ticketType) ??
@@ -85,7 +92,8 @@ export default function TicketModal({
   const priceOf = (t: { price: number; gatePrice?: number }) => (atGate && t.gatePrice && t.gatePrice > 0 ? t.gatePrice : t.price);
   const activePrice = selectedTier ? priceOf(selectedTier) : event.ticketPrice;
 
-  const tierRemaining = inventory?.tiers.find(t => t.name === selectedTier?.name)?.available ?? remaining;
+  const selectedClosed = !!tierInfo(selectedTier?.name)?.entryClosed;
+  const tierRemaining = selectedClosed ? 0 : (tierInfo(selectedTier?.name)?.available ?? remaining);
 
   const [form, setForm] = useState({
     name: "",
@@ -383,13 +391,15 @@ export default function TicketModal({
                         >
                           {event.ticketTypes!.map((tier, tierIdx) => {
                             const active = ticketType === tier.name;
-                            const left = inventory?.tiers.find(t => t.name === tier.name)?.available;
+                            const closed = !!tierInfo(tier.name)?.entryClosed;
+                            const left = closed ? 0 : tierInfo(tier.name)?.available;
+                            const offLabel = closed ? " - Entry closed" : " - Sold out";
                             return (
                               <button
                                 key={`${tier.name}-${tierIdx}`}
                                 type="button"
                                 disabled={!inventory || left === 0}
-                                aria-label={tier.name + (left === 0 ? " - sold out" : "")}
+                                aria-label={tier.name + (left === 0 ? offLabel.toLowerCase() : "")}
                                 onClick={() => { setTicketType(tier.name); setForm(p => ({ ...p, quantity: 1 })); }}
                                 className="flex flex-col items-center gap-0.5 py-3 px-2 rounded-xl border text-center transition-all duration-200"
                                 style={{
@@ -404,7 +414,7 @@ export default function TicketModal({
                                   className="text-xs font-bold uppercase tracking-widest"
                                   style={{ color: active ? "#FFFF00" : "rgba(255,255,255,0.55)" }}
                                 >
-                                  {tier.name}{left === 0 ? " - Sold out" : ""}
+                                  {tier.name}{left === 0 ? offLabel : ""}
                                 </span>
                                 <span
                                   className="text-[11px] font-medium"
@@ -484,7 +494,7 @@ export default function TicketModal({
                           <Plus className="w-4 h-4" />
                         </button>
                       </fieldset>
-                      <p role="status" className="text-gray-500 text-[11px] mt-1.5">{soldOut ? "This ticket type is sold out. Please choose another available ticket type." : !inventory ? "Checking availability..." : `Up to ${maxQty} per order`}</p>
+                      <p role="status" className="text-gray-500 text-[11px] mt-1.5">{soldOut ? (selectedClosed ? "Entry for this ticket type has closed, so it's no longer on sale. Please choose another one." : "This ticket type is sold out. Please choose another available ticket type.") : !inventory ? "Checking availability..." : `Up to ${maxQty} per order`}</p>
                     </div>
 
                     {limited && (
@@ -821,7 +831,7 @@ export default function TicketModal({
                     {isFree ? "Issuing your ticket…" : "Redirecting to Paystack…"}
                   </span>
                 ) : soldOut ? (
-                  "Sold out"
+                  selectedClosed ? "Entry closed" : "Sold out"
                 ) : !inventory ? (
                   "Checking availability..."
                 ) : isLast && isFree ? (

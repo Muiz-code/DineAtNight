@@ -118,6 +118,16 @@ describe("quoteTicket", () => {
     await expect(quoteTicket("missing", 1)).rejects.toThrow(/not found/);
     await expect(quoteTicket("draft", 1)).rejects.toThrow(/not on sale/);
   });
+  it("stops selling a ticket type once its entry time has ended", async () => {
+    // Event two days ago: a 10:00–12:00 window is long over; a type with no entry times still sells
+    fake.store.set("events/closed", {
+      title: "Closed", status: "active", isPast: false, ticketPrice: 5000, totalTickets: 0, soldTickets: 0,
+      date: { seconds: Math.floor((Date.now() - 2 * 86_400_000) / 1000) },
+      ticketTypes: [{ name: "Early", price: 5000, entryStart: "10:00", entryEnd: "12:00" }, { name: "Open", price: 7000 }],
+    });
+    await expect(quoteTicket("closed", 1, "Early")).rejects.toThrow(/Entry for Early has closed/);
+    expect((await quoteTicket("closed", 1, "Open")).unitPrice).toBe(7000);
+  });
 });
 
 describe("markTicketPaid", () => {

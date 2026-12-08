@@ -82,6 +82,21 @@ export function entryWindow(
   return { startMs, endMs: endMs + late * 60_000, opensMs: startMs - (grace + early) * 60_000 };
 }
 
+/**
+ * True once a ticket type's entry time has ended (plus any late minutes given
+ * at the gate), so it can no longer be sold. False when it has no entry times.
+ */
+export function entryClosed(
+  event: { date?: unknown; entryGraceMinutes?: number | null; gateExtensions?: Record<string, GateExtension> },
+  tier: EntryTimes & { name: string },
+  nowMs = Date.now(),
+): boolean {
+  const dateMs = timestampMillis(event.date);
+  if (dateMs == null) return false;
+  const window = entryWindow(dateMs, tier, event.entryGraceMinutes, event.gateExtensions?.[tier.name]);
+  return !!window && nowMs >= window.endMs;
+}
+
 /** "early" before the window opens (grace included), "late" from the end time on. */
 export function checkEntry(nowMs: number, window: EntryWindow): EntryCheck {
   if (nowMs < window.opensMs) return "early";
