@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Timestamp } from "firebase/firestore";
 import {
@@ -23,6 +23,13 @@ import {
   AlertTriangle,
   Lock,
   UploadCloud,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  CalendarDays,
+  Ticket,
+  DoorOpen,
+  Sparkles,
 } from "lucide-react";
 import { logAdminAction, currentAdmin } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
@@ -32,7 +39,22 @@ import { isStaffPass } from "@/lib/staffPassRules";
 import { entryLabel, entryWindow, formatLagosMoment, isEntryTime, MAX_ENTRY_GRACE_MINUTES } from "@/lib/entryWindow";
 
 const inputCls =
-  "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
+  "w-full px-4 py-3 bg-white/[0.04] border border-white/10 rounded-xl text-white text-sm [color-scheme:dark] hover:border-white/20 focus:outline-none focus:border-[#FFFF00]/70 focus:bg-white/[0.06] transition-all placeholder:text-gray-600";
+
+/** The event form's tabs. Every tab stays in the form, so Save always sends all of it. */
+type FormSection = "details" | "tickets" | "gate" | "extras";
+const FORM_SECTIONS: { key: FormSection; label: string; short: string; icon: typeof Ticket }[] = [
+  { key: "details", label: "Details", short: "Details", icon: CalendarDays },
+  { key: "tickets", label: "Tickets", short: "Tickets", icon: Ticket },
+  { key: "gate", label: "Gate entry", short: "Gate", icon: DoorOpen },
+  { key: "extras", label: "Extras", short: "Extras", icon: Sparkles },
+];
+
+const STATUS_OPTIONS: { value: DanEvent["status"]; label: string; color: string; hint: string }[] = [
+  { value: "draft", label: "Draft", color: "#AAAAAA", hint: "Not shown on the site and not on sale." },
+  { value: "active", label: "Active", color: "#00FF41", hint: "Shown on the site, with tickets on sale." },
+  { value: "ended", label: "Ended", color: "#FF3333", hint: "Not on sale. Mark it as a past event to show it under past events." },
+];
 
 const EMPTY_FORM = {
   title: "",
@@ -79,6 +101,34 @@ export default function AdminEventsPage() {
   const [saving, setSaving] = useState(false);
   const [ageError, setAgeError] = useState("");
   const [entryError, setEntryError] = useState("");
+  const [section, setSection] = useState<FormSection>("details");
+  const formRef = useRef<HTMLFormElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const sectionIndex = FORM_SECTIONS.findIndex((s) => s.key === section);
+  const goSection = (step: number) => {
+    const next = FORM_SECTIONS[sectionIndex + step];
+    if (next) setSection(next.key);
+  };
+  // Each tab starts at its top
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [section]);
+  // A required field on another tab: open that tab, then let the browser point at the field
+  const revealInvalid = (e: React.MouseEvent) => {
+    const f = formRef.current;
+    if (!f || f.checkValidity()) return;
+    e.preventDefault();
+    const bad = f.querySelector<HTMLElement>(":invalid");
+    const key = bad?.closest<HTMLElement>("[data-section]")?.dataset.section as FormSection | undefined;
+    if (key) setSection(key);
+    setTimeout(() => f.reportValidity(), 60);
+  };
+  const setTier = (idx: number, patch: Partial<DanTicketType>) =>
+    setForm((p) => {
+      const types = [...p.ticketTypes];
+      types[idx] = { ...types[idx], ...patch };
+      return { ...p, ticketTypes: types };
+    });
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [togglingPast, setTogglingPast] = useState<string | null>(null);
   const [revenueByEvent, setRevenueByEvent] = useState<Record<string, number>>(
@@ -151,6 +201,7 @@ export default function AdminEventsPage() {
   const openCreate = () => {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setSection("details");
     setLogoUploading({});
     setModalOpen(true);
   };
@@ -178,6 +229,7 @@ export default function AdminEventsPage() {
       entryGraceMinutes: String((ev.entryGraceMinutes ?? 0) > 0 ? ev.entryGraceMinutes : 15),
     });
     setEntryError("");
+    setSection("details");
     setLogoUploading({});
     setModalOpen(true);
   };
@@ -187,6 +239,7 @@ export default function AdminEventsPage() {
     const ageLimit = parseAgeLimit(form.minAge, form.maxAge);
     if (typeof ageLimit === "string") {
       setAgeError(ageLimit);
+      setSection("tickets");
       return;
     }
     setAgeError("");
@@ -194,11 +247,13 @@ export default function AdminEventsPage() {
     const halfSet = form.ticketTypes.find((t) => t.name.trim() && !!t.entryStart !== !!t.entryEnd);
     if (halfSet) {
       setEntryError(`Set both the entry start and end time for ${halfSet.name.trim()}, or clear both.`);
+      setSection("gate");
       return;
     }
     const grace = Number(form.entryGraceMinutes);
     if (form.graceEnabled && (!Number.isInteger(grace) || grace < 1 || grace > MAX_ENTRY_GRACE_MINUTES)) {
       setEntryError(`Early-arrival grace must be a whole number of minutes from 1 to ${MAX_ENTRY_GRACE_MINUTES}.`);
+      setSection("gate");
       return;
     }
     setEntryError("");
@@ -629,7 +684,7 @@ export default function AdminEventsPage() {
         )}
       </AnimatePresence>
 
-      {/* Create / Edit modal */}
+      {/* Create / Edit modal — four tabs, Save always at the bottom */}
       <AnimatePresence>
         {modalOpen && (
           <motion.div
@@ -643,215 +698,367 @@ export default function AdminEventsPage() {
               onClick={() => setModalOpen(false)}
             />
             <motion.div
-              className="relative w-full sm:max-w-2xl bg-[#070707] border border-[#FFFF00]/20 sm:rounded-2xl rounded-t-3xl"
+              className="relative w-full sm:max-w-2xl bg-[#070707] border border-[#FFFF00]/20 sm:rounded-2xl rounded-t-3xl flex flex-col max-h-[93svh]"
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ type: "spring", damping: 28, stiffness: 260 }}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Corner decorations — on the outer wrapper so they never scroll */}
+              {/* Corner decorations */}
               <span
                 className="absolute top-0 left-0 w-8 h-8 z-10 pointer-events-none"
-                style={{
-                  borderTop: "2px solid #FFFF00",
-                  borderLeft: "2px solid #FFFF00",
-                }}
+                style={{ borderTop: "2px solid #FFFF00", borderLeft: "2px solid #FFFF00" }}
               />
               <span
                 className="absolute bottom-0 right-0 w-8 h-8 z-10 pointer-events-none"
-                style={{
-                  borderBottom: "2px solid #FFFF00",
-                  borderRight: "2px solid #FFFF00",
-                }}
+                style={{ borderBottom: "2px solid #FFFF00", borderRight: "2px solid #FFFF00" }}
               />
-              {/* Scrollable content */}
-              <div className="overflow-y-auto max-h-[93svh]">
-                <div className="sm:hidden flex justify-center pt-4 pb-1">
+
+              {/* Header: title + tabs */}
+              <div className="flex-shrink-0 px-6 sm:px-8 pt-4 sm:pt-7 border-b border-white/8">
+                <div className="sm:hidden flex justify-center pb-3">
                   <div className="w-10 h-1 bg-white/20 rounded-full" />
                 </div>
-
-                <div className="p-6 sm:p-8">
-                  <div className="flex items-center justify-between mb-6">
-                    <h2
-                      className="text-xl font-bold uppercase tracking-widest"
-                      style={{ color: "#FFFF00" }}
-                    >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <h2 className="text-xl font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>
                       {editing ? "Edit Event" : "New Event"}
                     </h2>
-                    <button
-                      onClick={() => setModalOpen(false)}
-                      className="w-9 h-9 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    <p className="text-gray-500 text-xs mt-1 truncate">
+                      {editing ? form.title || "Untitled event" : "Fill in each tab, then create the event."}
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    aria-label="Close"
+                    className="w-9 h-9 flex-shrink-0 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div role="tablist" aria-label="Event form sections" className="flex sm:gap-1 mt-5 -mx-2 sm:mx-0 -mb-px overflow-x-auto">
+                  {FORM_SECTIONS.map((s, i) => {
+                    const active = section === s.key;
+                    const Icon = s.icon;
+                    const flagged = (s.key === "tickets" && !!ageError) || (s.key === "gate" && !!entryError);
+                    const count = s.key === "tickets" ? form.ticketTypes.length : s.key === "extras" ? form.sponsors.length : 0;
+                    return (
+                      <button
+                        key={s.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSection(s.key)}
+                        className="relative flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-3 text-[10px] sm:text-xs font-bold uppercase tracking-wider sm:tracking-widest whitespace-nowrap transition-colors"
+                        style={{ color: active ? "#FFFF00" : "rgba(255,255,255,0.45)" }}
+                      >
+                        <span
+                          className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] border"
+                          style={{
+                            borderColor: active ? "#FFFF00" : "rgba(255,255,255,0.15)",
+                            background: active ? "rgba(255,255,0,0.1)" : "transparent",
+                          }}
+                        >
+                          {i + 1}
+                        </span>
+                        <Icon className="w-3.5 h-3.5 hidden sm:block" />
+                        <span className="sm:hidden">{s.short}</span>
+                        <span className="hidden sm:inline">{s.label}</span>
+                        {count > 0 && <span className="hidden sm:inline text-[10px] opacity-60 tabular-nums">{count}</span>}
+                        {flagged && <span className="w-1.5 h-1.5 rounded-full bg-[#FF3333]" aria-label="needs attention" />}
+                        {active && (
+                          <motion.span
+                            layoutId="event-form-tab"
+                            className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-[#FFFF00]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-                  <form onSubmit={handleSave} className="space-y-4">
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        Title *
-                      </label>
+              <form ref={formRef} onSubmit={handleSave} className="flex flex-col min-h-0 flex-1">
+                <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-6 sm:px-8 py-6">
+                  {/* ── 1. Details ── */}
+                  <div data-section="details" hidden={section !== "details"} className="space-y-5">
+                    <Field label="Event name *" htmlFor="ev-title">
                       <input
+                        id="ev-title"
                         required
                         value={form.title}
-                        onChange={(e) =>
-                          setForm((p) => ({ ...p, title: e.target.value }))
-                        }
+                        onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
                         placeholder="Dine At Night — Edition 2"
                         className={inputCls}
                       />
-                    </div>
+                    </Field>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                          Date *
-                        </label>
+                      <Field label="Date *" htmlFor="ev-date">
                         <input
+                          id="ev-date"
                           required
                           type="date"
                           value={form.date}
-                          onChange={(e) =>
-                            setForm((p) => ({ ...p, date: e.target.value }))
-                          }
+                          onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
                           className={inputCls}
                         />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                          Time *
-                        </label>
+                      </Field>
+                      <Field label="Starts at *" htmlFor="ev-time">
                         <input
+                          id="ev-time"
                           required
                           type="time"
                           value={form.time}
-                          onChange={(e) =>
-                            setForm((p) => ({ ...p, time: e.target.value }))
-                          }
+                          onChange={(e) => setForm((p) => ({ ...p, time: e.target.value }))}
                           className={inputCls}
                         />
-                      </div>
+                      </Field>
                     </div>
 
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        Venue *
-                      </label>
+                    <Field label="Venue *" htmlFor="ev-venue">
                       <input
+                        id="ev-venue"
                         required
                         value={form.venue}
-                        onChange={(e) =>
-                          setForm((p) => ({ ...p, venue: e.target.value }))
-                        }
+                        onChange={(e) => setForm((p) => ({ ...p, venue: e.target.value }))}
                         placeholder="Eko Atlantic, Lagos"
                         className={inputCls}
                       />
-                    </div>
+                    </Field>
 
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        Description *
-                      </label>
+                    <Field label="Description *" htmlFor="ev-description">
                       <textarea
+                        id="ev-description"
                         required
-                        rows={3}
+                        rows={6}
                         value={form.description}
-                        onChange={(e) =>
-                          setForm((p) => ({
-                            ...p,
-                            description: e.target.value,
-                          }))
-                        }
+                        onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                         placeholder="What makes this edition special…"
-                        className={`${inputCls} resize-none`}
+                        className={`${inputCls} resize-y leading-relaxed`}
                       />
-                    </div>
+                    </Field>
 
+                    <Field label="Cover image">
+                      <ImageUpload
+                        value={form.imageUrl}
+                        onChange={(url) => setForm((p) => ({ ...p, imageUrl: url }))}
+                        folder="events"
+                        noCrop
+                      />
+                    </Field>
+
+                    <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                      <p className="flex items-center gap-1.5 text-[11px] text-gray-400 uppercase tracking-widest">
+                        Status {form.isPast && <Lock className="w-3 h-3 text-gray-500" />}
+                      </p>
+                      <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Status">
+                        {STATUS_OPTIONS.map((o) => {
+                          const active = form.status === o.value;
+                          return (
+                            <button
+                              key={o.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              disabled={form.isPast}
+                              onClick={() => setForm((p) => ({ ...p, status: o.value }))}
+                              className="py-2.5 rounded-lg border text-xs font-bold uppercase tracking-widest transition-all disabled:cursor-not-allowed"
+                              style={{
+                                borderColor: active ? o.color : "rgba(255,255,255,0.1)",
+                                background: active ? `${o.color}14` : "transparent",
+                                color: active ? o.color : "rgba(255,255,255,0.45)",
+                                opacity: form.isPast && !active ? 0.4 : 1,
+                              }}
+                            >
+                              {o.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        {STATUS_OPTIONS.find((o) => o.value === form.status)?.hint}
+                      </p>
+                      <label className="flex items-center gap-3 pt-3 border-t border-white/5 text-sm text-gray-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.isPast}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setForm((p) => ({
+                              ...p,
+                              isPast: checked,
+                              ...(checked ? { status: "ended" as DanEvent["status"] } : {}),
+                            }));
+                          }}
+                          className="w-4 h-4 accent-yellow-400"
+                        />
+                        <span>
+                          Mark as past event
+                          <span className="block text-[11px] text-gray-500">Shows it under past events on the site and locks the status to Ended.</span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* ── 2. Tickets ── */}
+                  <div data-section="tickets" hidden={section !== "tickets"} className="space-y-6">
                     {(() => {
                       const hasTiers = form.ticketTypes.length > 0;
-                      const autoTotal = form.ticketTypes.reduce(
-                        (sum, t) => sum + (t.limit ?? 0),
-                        0,
-                      );
+                      const autoTotal = form.ticketTypes.reduce((sum, t) => sum + (t.limit ?? 0), 0);
                       const autoPrice =
                         hasTiers && form.ticketTypes.some((t) => t.price > 0)
-                          ? Math.min(
-                              ...form.ticketTypes
-                                .filter((t) => t.price > 0)
-                                .map((t) => t.price),
-                            )
+                          ? Math.min(...form.ticketTypes.filter((t) => t.price > 0).map((t) => t.price))
                           : form.ticketPrice;
-                      return (
+                      return hasTiers ? (
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3">
+                            <p className="text-[11px] text-gray-500 uppercase tracking-widest">Tickets from</p>
+                            <p className="text-white text-lg font-bold tabular-nums mt-0.5">₦{Number(autoPrice || 0).toLocaleString()}</p>
+                          </div>
+                          <div className="rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3">
+                            <p className="text-[11px] text-gray-500 uppercase tracking-widest">Tickets in total</p>
+                            <p className="text-white text-lg font-bold tabular-nums mt-0.5">
+                              {autoTotal > 0 ? autoTotal.toLocaleString() : Number(form.totalTickets).toLocaleString()}
+                            </p>
+                          </div>
+                          <p className="col-span-2 text-[11px] text-gray-500 -mt-1">Worked out from the ticket types below.</p>
+                        </div>
+                      ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                              Ticket Price (₦){" "}
-                              {hasTiers && (
-                                <span className="text-gray-700 normal-case">
-                                  (auto from types)
-                                </span>
-                              )}
-                            </label>
-                            <div className="relative">
-                              {hasTiers && (
-                                <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-600 pointer-events-none" />
-                              )}
-                              <input
-                                type="number"
-                                min="0"
-                                value={autoPrice}
-                                readOnly={hasTiers}
-                                onChange={(e) =>
-                                  setForm((p) => ({
-                                    ...p,
-                                    ticketPrice: Number(e.target.value),
-                                  }))
-                                }
-                                className={`${inputCls} ${hasTiers ? "opacity-50 cursor-not-allowed pr-8" : ""}`}
-                              />
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                              Total Tickets{" "}
-                              {hasTiers && (
-                                <span className="text-gray-700 normal-case">
-                                  (auto from limits)
-                                </span>
-                              )}
-                            </label>
-                            <div className="relative">
-                              {hasTiers && (
-                                <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-600 pointer-events-none" />
-                              )}
-                              <input
-                                type="number"
-                                min="1"
-                                value={hasTiers ? autoTotal : form.totalTickets}
-                                readOnly={hasTiers}
-                                onChange={(e) =>
-                                  setForm((p) => ({
-                                    ...p,
-                                    totalTickets: Number(e.target.value),
-                                  }))
-                                }
-                                className={`${inputCls} ${hasTiers ? "opacity-50 cursor-not-allowed pr-8" : ""}`}
-                              />
-                            </div>
-                          </div>
+                          <Field label="Ticket price (₦)" htmlFor="ev-price">
+                            <input
+                              id="ev-price"
+                              type="number"
+                              min="0"
+                              value={autoPrice}
+                              onChange={(e) => setForm((p) => ({ ...p, ticketPrice: Number(e.target.value) }))}
+                              className={inputCls}
+                            />
+                          </Field>
+                          <Field label="Total tickets" htmlFor="ev-total">
+                            <input
+                              id="ev-total"
+                              type="number"
+                              min="1"
+                              value={form.totalTickets}
+                              onChange={(e) => setForm((p) => ({ ...p, totalTickets: Number(e.target.value) }))}
+                              className={inputCls}
+                            />
+                          </Field>
                         </div>
                       );
                     })()}
 
+                    {/* Ticket types */}
+                    <div className="space-y-3">
+                      <div className="flex items-end justify-between gap-3">
+                        <div>
+                          <p className="text-[11px] text-gray-400 uppercase tracking-widest">Ticket types</p>
+                          <p className="text-[11px] text-gray-500 mt-1">Optional, e.g. Early Bird, VIP. Each has its own price and limit.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setForm((p) => ({ ...p, ticketTypes: [...p.ticketTypes, { name: "", price: 0 }] }))}
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-full border border-[#FFFF00]/40 text-[#FFFF00] text-[11px] font-bold uppercase tracking-widest hover:border-[#FFFF00] transition-colors flex-shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Add type
+                        </button>
+                      </div>
+
+                      {form.ticketTypes.length === 0 && (
+                        <p className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-gray-500">
+                          No ticket types. The single price above applies to every ticket.
+                        </p>
+                      )}
+
+                      {form.ticketTypes.map((tt, idx) => (
+                        <div key={idx} className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-xs font-bold text-white truncate">
+                              <span className="text-gray-500 font-normal mr-2 tabular-nums">{idx + 1}.</span>
+                              {tt.name.trim() || "New ticket type"}
+                            </p>
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              {entryLabel(tt) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSection("gate")}
+                                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/5 text-[10px] text-gray-400 hover:text-white transition-colors"
+                                  title="Change in Gate entry"
+                                >
+                                  <Clock className="w-3 h-3" /> Entry {entryLabel(tt)}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setForm((p) => ({ ...p, ticketTypes: p.ticketTypes.filter((_, i) => i !== idx) }))}
+                                aria-label={`Remove ${tt.name.trim() || "this ticket type"}`}
+                                className="w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:text-[#FF3333] hover:bg-[#FF3333]/10 transition-colors"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-[1.4fr_1fr_1fr] gap-3">
+                            <Field label="Name" htmlFor={`tt-name-${idx}`} className="col-span-2 sm:col-span-1" small>
+                              <input
+                                id={`tt-name-${idx}`}
+                                value={tt.name}
+                                onChange={(e) => setTier(idx, { name: e.target.value })}
+                                placeholder="e.g. VIP"
+                                className={inputCls}
+                              />
+                            </Field>
+                            <Field label="Price" htmlFor={`tt-price-${idx}`} small>
+                              <div className="relative">
+                                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">₦</span>
+                                <input
+                                  id={`tt-price-${idx}`}
+                                  type="number"
+                                  min="0"
+                                  value={tt.price || ""}
+                                  onChange={(e) => setTier(idx, { price: Number(e.target.value) })}
+                                  placeholder="0"
+                                  className={`${inputCls} pl-8`}
+                                />
+                              </div>
+                            </Field>
+                            <Field label="Limit" htmlFor={`tt-limit-${idx}`} small>
+                              <input
+                                id={`tt-limit-${idx}`}
+                                type="number"
+                                min="1"
+                                value={tt.limit ?? ""}
+                                onChange={(e) => setTier(idx, { limit: e.target.value === "" ? undefined : Number(e.target.value) })}
+                                placeholder="Unlimited"
+                                className={inputCls}
+                              />
+                            </Field>
+                          </div>
+                          {/* What this tier includes — shown under the tier at checkout */}
+                          <Field label="What's included" htmlFor={`tt-desc-${idx}`} small>
+                            <textarea
+                              id={`tt-desc-${idx}`}
+                              value={tt.description ?? ""}
+                              onChange={(e) => setTier(idx, { description: e.target.value })}
+                              rows={3}
+                              placeholder={`Optional, one item per line, e.g.\nPriority entry\nReserved seating`}
+                              className={`${inputCls} resize-y text-xs leading-relaxed`}
+                            />
+                          </Field>
+                        </div>
+                      ))}
+                    </div>
+
                     {/* Age limit */}
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        Age Limit
-                        <span className="ml-1.5 text-gray-700 normal-case">
-                          (optional — buyers must confirm it at checkout)
-                        </span>
-                      </label>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                      <div>
+                        <p className="text-[11px] text-gray-400 uppercase tracking-widest">Age limit</p>
+                        <p className="text-[11px] text-gray-500 mt-1">Optional. Buyers must confirm it at checkout.</p>
+                      </div>
                       <div className="grid grid-cols-2 gap-3">
                         <input
                           type="number"
@@ -859,7 +1066,8 @@ export default function AdminEventsPage() {
                           max="120"
                           value={form.minAge}
                           onChange={(e) => setForm((p) => ({ ...p, minAge: e.target.value }))}
-                          placeholder="Minimum age, e.g. 18"
+                          placeholder="Minimum, e.g. 18"
+                          aria-label="Minimum age"
                           className={inputCls}
                         />
                         <input
@@ -868,15 +1076,16 @@ export default function AdminEventsPage() {
                           max="120"
                           value={form.maxAge}
                           onChange={(e) => setForm((p) => ({ ...p, maxAge: e.target.value }))}
-                          placeholder="Maximum age (optional)"
+                          placeholder="Maximum (optional)"
+                          aria-label="Maximum age"
                           className={inputCls}
                         />
                       </div>
                       {ageError ? (
-                        <p className="text-[#FF3333] text-xs mt-1.5">{ageError}</p>
+                        <p className="text-[#FF3333] text-xs">{ageError}</p>
                       ) : (
                         ageLimitLabel({ minAge: Number(form.minAge) || null, maxAge: Number(form.maxAge) || null }) && (
-                          <p className="text-gray-600 text-xs mt-1.5">
+                          <p className="text-gray-500 text-xs">
                             Checkout will show &ldquo;Age limit:{" "}
                             {ageLimitLabel({ minAge: Number(form.minAge) || null, maxAge: Number(form.maxAge) || null })}
                             &rdquo; and ask buyers to confirm it.
@@ -884,362 +1093,160 @@ export default function AdminEventsPage() {
                         )
                       )}
                     </div>
+                  </div>
 
-                    {/* Ticket Types */}
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <label className="block text-[10px] text-gray-600 uppercase tracking-widest">
-                          Ticket Types
-                          <span className="ml-1.5 text-gray-700 normal-case">
-                            (optional — e.g. VIP, VVIP)
-                          </span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm((p) => ({
-                              ...p,
-                              ticketTypes: [
-                                ...p.ticketTypes,
-                                { name: "", price: 0 },
-                              ],
-                            }))
-                          }
-                          className="text-[10px] text-[#FFFF00] uppercase tracking-widest hover:opacity-70 transition-opacity"
-                        >
-                          + Add Tier
+                  {/* ── 3. Gate entry ── */}
+                  <div data-section="gate" hidden={section !== "gate"} className="space-y-5">
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Give a ticket type an entry time and the gate refuses it before that time and from its end time on. Buyers see
+                      their entry time at checkout and on their ticket. Leave both empty to let a ticket in any time.
+                    </p>
+
+                    {form.ticketTypes.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-gray-500">
+                        Entry times are set per ticket type.{" "}
+                        <button type="button" onClick={() => setSection("tickets")} className="text-[#FFFF00] hover:underline">
+                          Add ticket types first
                         </button>
+                        .
                       </div>
-                      {form.ticketTypes.length === 0 && (
-                        <p className="text-gray-700 text-xs italic">
-                          No tiers — single price above applies. Click + Add
-                          Tier to create multiple ticket types.
-                        </p>
-                      )}
-                      {/* Column headers */}
-                      {form.ticketTypes.length > 0 && (
-                        <div className="grid grid-cols-[1fr_1fr_1fr_2rem] gap-2 mb-1 px-0.5">
-                          <span className="text-[9px] text-gray-700 uppercase tracking-widest">
-                            Name
-                          </span>
-                          <span className="text-[9px] text-gray-700 uppercase tracking-widest">
-                            Price (₦)
-                          </span>
-                          <span className="text-[9px] text-gray-700 uppercase tracking-widest">
-                            Limit (tickets)
-                          </span>
-                          <span />
-                        </div>
-                      )}
-                      <div className="space-y-2">
-                        {form.ticketTypes.map((tt, idx) => (
-                          <div key={idx} className="space-y-2 pb-3 border-b border-white/5 last:border-0">
-                          <div className="grid grid-cols-[1fr_1fr_1fr_2rem] gap-2 items-center">
-                            {/* Name */}
-                            <input
-                              value={tt.name}
-                              onChange={(e) =>
-                                setForm((p) => {
-                                  const types = [...p.ticketTypes];
-                                  types[idx] = {
-                                    ...types[idx],
-                                    name: e.target.value,
-                                  };
-                                  return { ...p, ticketTypes: types };
-                                })
-                              }
-                              placeholder="e.g. VIP"
-                              className={inputCls}
-                            />
-                            {/* Price */}
-                            <div className="relative">
-                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">
-                                ₦
-                              </span>
-                              <input
-                                type="number"
-                                min="0"
-                                value={tt.price || ""}
-                                onChange={(e) =>
-                                  setForm((p) => {
-                                    const types = [...p.ticketTypes];
-                                    types[idx] = {
-                                      ...types[idx],
-                                      price: Number(e.target.value),
-                                    };
-                                    return { ...p, ticketTypes: types };
-                                  })
-                                }
-                                placeholder="0"
-                                className={`${inputCls} pl-7`}
-                              />
+                    ) : (
+                      <div className="space-y-3">
+                        {form.ticketTypes.map((tt, idx) => {
+                          // Preview the exact window on the event date, so a past-midnight slot is obvious
+                          const eventMs = form.date ? new Date(`${form.date}T${form.time || "00:00"}:00`).getTime() : NaN;
+                          const w = entryWindow(eventMs, tt, form.graceEnabled ? Number(form.entryGraceMinutes) : 0);
+                          return (
+                            <div key={idx} className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                              <p className="text-xs font-bold text-white">{tt.name.trim() || `Ticket type ${idx + 1}`}</p>
+                              <div className="grid grid-cols-2 gap-3">
+                                <Field label="Entry from" htmlFor={`tt-from-${idx}`} small>
+                                  <input
+                                    id={`tt-from-${idx}`}
+                                    type="time"
+                                    value={tt.entryStart ?? ""}
+                                    onChange={(e) => setTier(idx, { entryStart: e.target.value || undefined })}
+                                    className={inputCls}
+                                  />
+                                </Field>
+                                <Field label="Until" htmlFor={`tt-until-${idx}`} small>
+                                  <input
+                                    id={`tt-until-${idx}`}
+                                    type="time"
+                                    value={tt.entryEnd ?? ""}
+                                    onChange={(e) => setTier(idx, { entryEnd: e.target.value || undefined })}
+                                    className={inputCls}
+                                  />
+                                </Field>
+                              </div>
+                              {w ? (
+                                <p className="flex items-start gap-1.5 text-[11px] text-gray-400">
+                                  <Clock className="w-3.5 h-3.5 mt-px flex-shrink-0 text-[#FFFF00]/70" />
+                                  Gate admits {formatLagosMoment(w.opensMs)} → {formatLagosMoment(w.endMs)} (Lagos time)
+                                  {w.opensMs < w.startMs ? ", including early arrivals" : ""}.
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-gray-500">No entry times: this ticket can enter any time.</p>
+                              )}
                             </div>
-                            {/* Limit */}
-                            <input
-                              type="number"
-                              min="1"
-                              value={tt.limit ?? ""}
-                              onChange={(e) =>
-                                setForm((p) => {
-                                  const types = [...p.ticketTypes];
-                                  const val = e.target.value;
-                                  types[idx] = {
-                                    ...types[idx],
-                                    limit: val === "" ? undefined : Number(val),
-                                  };
-                                  return { ...p, ticketTypes: types };
-                                })
-                              }
-                              placeholder="Unlimited"
-                              className={inputCls}
-                            />
-                            {/* Remove */}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setForm((p) => ({
-                                  ...p,
-                                  ticketTypes: p.ticketTypes.filter(
-                                    (_, i) => i !== idx,
-                                  ),
-                                }))
-                              }
-                              className="h-10 flex items-center justify-center text-gray-600 hover:text-[#FF3333] transition-colors"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          </div>
-                          {/* What this tier includes — shown under the tier at checkout */}
-                          <textarea
-                            value={tt.description ?? ""}
-                            onChange={(e) =>
-                              setForm((p) => {
-                                const types = [...p.ticketTypes];
-                                types[idx] = { ...types[idx], description: e.target.value };
-                                return { ...p, ticketTypes: types };
-                              })
-                            }
-                            rows={2}
-                            placeholder={`What ${tt.name.trim() || "this ticket"} includes (optional) — one item per line, e.g.\nPriority entry\nReserved seating`}
-                            className={`${inputCls} resize-y text-xs`}
-                          />
-                          {/* Entry window — the gate refuses this tier outside it */}
-                          <div className="grid grid-cols-[auto_1fr_auto_1fr] gap-2 items-center">
-                            <span className="text-[9px] text-gray-600 uppercase tracking-widest">Entry from</span>
-                            <input
-                              type="time"
-                              value={tt.entryStart ?? ""}
-                              onChange={(e) =>
-                                setForm((p) => {
-                                  const types = [...p.ticketTypes];
-                                  types[idx] = { ...types[idx], entryStart: e.target.value || undefined };
-                                  return { ...p, ticketTypes: types };
-                                })
-                              }
-                              aria-label={`${tt.name || "Tier"} entry start time`}
-                              className={`${inputCls} text-xs`}
-                            />
-                            <span className="text-[9px] text-gray-600 uppercase tracking-widest">until</span>
-                            <input
-                              type="time"
-                              value={tt.entryEnd ?? ""}
-                              onChange={(e) =>
-                                setForm((p) => {
-                                  const types = [...p.ticketTypes];
-                                  types[idx] = { ...types[idx], entryEnd: e.target.value || undefined };
-                                  return { ...p, ticketTypes: types };
-                                })
-                              }
-                              aria-label={`${tt.name || "Tier"} entry end time`}
-                              className={`${inputCls} text-xs`}
-                            />
-                          </div>
-                          {(() => {
-                            // Preview the exact window on the event date, so a past-midnight slot is obvious
-                            const eventMs = form.date ? new Date(`${form.date}T${form.time || "00:00"}:00`).getTime() : NaN;
-                            const w = entryWindow(eventMs, tt, form.graceEnabled ? Number(form.entryGraceMinutes) : 0);
-                            return w ? (
-                              <p className="text-[10px] text-gray-500">
-                                Gate admits {formatLagosMoment(w.opensMs)} → {formatLagosMoment(w.endMs)} (Lagos time){w.opensMs < w.startMs ? " — includes early grace" : ""}.
-                              </p>
-                            ) : (
-                              <p className="text-[10px] text-gray-700">No entry times — this ticket can enter any time.</p>
-                            );
-                          })()}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Gate entry rules — only shown once a tier has entry times */}
-                    {(form.ticketTypes.some((t) => entryLabel(t)) || entryError) && (
-                      <div className="rounded-lg border border-white/10 p-4 space-y-3">
-                        <p className="text-[10px] text-gray-500 uppercase tracking-widest">Gate entry times</p>
-                        <p className="text-gray-600 text-xs leading-relaxed">
-                          Tickets are refused at the gate before their tier&apos;s entry time and from its end time on. Buyers see their
-                          entry time at checkout and on their ticket.
-                        </p>
-                        <label className="flex items-center gap-3 text-xs text-gray-300 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={form.graceEnabled}
-                            onChange={(e) => setForm((p) => ({ ...p, graceEnabled: e.target.checked }))}
-                            className="w-4 h-4 accent-[#FFFF00] cursor-pointer"
-                          />
-                          Let early arrivals in up to
-                          <input
-                            type="number"
-                            min="1"
-                            max={MAX_ENTRY_GRACE_MINUTES}
-                            value={form.entryGraceMinutes}
-                            disabled={!form.graceEnabled}
-                            onChange={(e) => setForm((p) => ({ ...p, entryGraceMinutes: e.target.value }))}
-                            aria-label="Early-arrival grace in minutes"
-                            className="w-20 px-2 py-1.5 bg-white/5 border border-white/10 rounded-lg text-white text-xs focus:outline-none focus:border-[#FFFF00] disabled:opacity-40"
-                          />
-                          minutes before their entry time
-                        </label>
-                        <p className="text-gray-500 text-xs leading-relaxed">
-                          <strong className="text-gray-300">Override:</strong> admins, and the one gate agent you give override to on
-                          the Check-in page, can <strong className="text-gray-300">Admit anyway</strong> outside a ticket&apos;s entry
-                          time and extend a tier&apos;s entry time for everyone on the night.
-                        </p>
-                        {entryError && <p className="text-[#FF3333] text-xs">{entryError}</p>}
+                          );
+                        })}
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-                          Status
-                          {form.isPast && (
-                            <Lock className="w-3 h-3 text-gray-600 inline" />
-                          )}
-                        </label>
-                        <div className="relative">
-                          {form.isPast && (
-                            <Lock className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-600 pointer-events-none z-10" />
-                          )}
-                          <select
-                            value={form.status}
-                            onChange={(e) =>
-                              setForm((p) => ({
-                                ...p,
-                                status: e.target.value as DanEvent["status"],
-                              }))
-                            }
-                            disabled={form.isPast}
-                            className={`w-full px-4 py-2.5 bg-[#0a0a0a] border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all ${form.isPast ? "opacity-50 cursor-not-allowed pr-8" : "cursor-pointer"}`}
-                          >
-                            <option value="draft">Draft</option>
-                            <option value="active">Active</option>
-                            <option value="ended">Ended</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-3 pt-5">
+                    <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+                      <label className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-gray-300 cursor-pointer">
                         <input
                           type="checkbox"
-                          id="isPast"
-                          checked={form.isPast}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setForm((p) => ({
-                              ...p,
-                              isPast: checked,
-                              ...(checked
-                                ? { status: "ended" as DanEvent["status"] }
-                                : {}),
-                            }));
-                          }}
-                          className="w-4 h-4 accent-yellow-400"
+                          checked={form.graceEnabled}
+                          onChange={(e) => setForm((p) => ({ ...p, graceEnabled: e.target.checked }))}
+                          className="w-4 h-4 accent-[#FFFF00] cursor-pointer"
                         />
-                        <label
-                          htmlFor="isPast"
-                          className="text-gray-400 text-sm"
-                        >
-                          Mark as past event
-                        </label>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        Cover Image
+                        Let early arrivals in up to
+                        <input
+                          type="number"
+                          min="1"
+                          max={MAX_ENTRY_GRACE_MINUTES}
+                          value={form.entryGraceMinutes}
+                          disabled={!form.graceEnabled}
+                          onChange={(e) => setForm((p) => ({ ...p, entryGraceMinutes: e.target.value }))}
+                          aria-label="Early-arrival grace in minutes"
+                          className="w-20 px-3 py-2 bg-white/[0.04] border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00]/70 disabled:opacity-40"
+                        />
+                        minutes before their entry time
                       </label>
-                      <ImageUpload
-                        value={form.imageUrl}
-                        onChange={(url) =>
-                          setForm((p) => ({ ...p, imageUrl: url }))
-                        }
-                        folder="events"
-                        noCrop
-                      />
+                      <p className="text-gray-500 text-xs leading-relaxed pt-3 border-t border-white/5">
+                        <strong className="text-gray-300">Override:</strong> admins, and the one gate agent you give override to on
+                        the Check-in page, can <strong className="text-gray-300">Admit anyway</strong> outside a ticket&apos;s entry
+                        time and extend a ticket type&apos;s entry time for everyone on the night.
+                      </p>
+                      {entryError && <p className="text-[#FF3333] text-xs">{entryError}</p>}
                     </div>
+                  </div>
 
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        External Ticket Link
-                        <span className="ml-1.5 text-gray-700 normal-case">
-                          (optional — saved only; buy buttons currently use the site&apos;s own checkout)
-                        </span>
-                      </label>
-                      <input
-                        type="url"
-                        value={form.externalTicketUrl}
-                        onChange={(e) =>
-                          setForm((p) => ({ ...p, externalTicketUrl: e.target.value }))
-                        }
-                        placeholder="https://paystack.com/buy/your-event"
-                        className={inputCls}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] text-gray-600 uppercase tracking-widest mb-1.5">
-                        Highlights (one per line)
-                      </label>
+                  {/* ── 4. Extras ── */}
+                  <div data-section="extras" hidden={section !== "extras"} className="space-y-6">
+                    <Field label="Highlights" htmlFor="ev-highlights" hint="One per line. Shown as tags on the event.">
                       <textarea
-                        rows={3}
+                        id="ev-highlights"
+                        rows={4}
                         value={form.highlights}
-                        onChange={(e) =>
-                          setForm((p) => ({ ...p, highlights: e.target.value }))
-                        }
+                        onChange={(e) => setForm((p) => ({ ...p, highlights: e.target.value }))}
                         placeholder={"50+ Vendors\nmusic\nBar Activations"}
-                        className={`${inputCls} resize-none`}
+                        className={`${inputCls} resize-y leading-relaxed`}
                       />
-                    </div>
+                    </Field>
 
                     {/* Sponsors */}
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <label className="block text-[10px] text-gray-600 uppercase tracking-widest">
-                          Sponsors & Partners
-                        </label>
+                    <div className="space-y-3">
+                      <div className="flex items-end justify-between gap-3">
+                        <p className="text-[11px] text-gray-400 uppercase tracking-widest">Sponsors &amp; partners</p>
                         <button
                           type="button"
-                          onClick={() =>
-                            setForm((p) => ({
-                              ...p,
-                              sponsors: [
-                                ...p.sponsors,
-                                { name: "", logoUrl: "" },
-                              ],
-                            }))
-                          }
-                          className="text-[10px] text-[#FFFF00] uppercase tracking-widest hover:opacity-70 transition-opacity"
+                          onClick={() => setForm((p) => ({ ...p, sponsors: [...p.sponsors, { name: "", logoUrl: "" }] }))}
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-full border border-[#FFFF00]/40 text-[#FFFF00] text-[11px] font-bold uppercase tracking-widest hover:border-[#FFFF00] transition-colors flex-shrink-0"
                         >
-                          + Add Sponsor
+                          <Plus className="w-3.5 h-3.5" /> Add sponsor
                         </button>
                       </div>
                       {form.sponsors.length === 0 && (
-                        <p className="text-gray-700 text-xs italic">
-                          No sponsors yet. Click + Add Sponsor to add one.
+                        <p className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center text-xs text-gray-500">
+                          No sponsors yet.
                         </p>
                       )}
-                      <div className="space-y-2">
-                        {form.sponsors.map((sp, idx) => (
-                          <div key={idx} className="flex gap-2 items-center">
+                      {form.sponsors.map((sp, idx) => (
+                        <div key={idx} className="flex gap-2 items-center rounded-xl border border-white/10 bg-white/[0.02] p-2 pl-3">
+                          {/* Logo upload */}
+                          <label
+                            className="relative w-11 h-11 flex-shrink-0 rounded-lg border flex items-center justify-center cursor-pointer transition-all overflow-hidden"
+                            style={{
+                              borderColor:
+                                logoUploading[idx] === "error" ? "#FF3333" : sp.logoUrl ? "rgba(255,255,0,0.3)" : "rgba(255,255,255,0.12)",
+                              background: "rgba(255,255,255,0.03)",
+                            }}
+                            title={sp.logoUrl ? "Change logo" : "Upload logo"}
+                          >
+                            {typeof logoUploading[idx] === "number" ? (
+                              <span className="text-[10px] text-[#FFFF00] tabular-nums">{logoUploading[idx]}%</span>
+                            ) : sp.logoUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={sp.logoUrl} alt="" className="w-8 h-8 object-contain" />
+                            ) : (
+                              <UploadCloud className="w-4 h-4 text-gray-500" />
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              aria-label={sp.logoUrl ? "Change logo" : "Upload logo"}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) uploadSponsorLogo(idx, f);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          <div className="flex-1 min-w-0">
                             <input
                               value={sp.name}
                               onChange={(e) =>
@@ -1250,109 +1257,123 @@ export default function AdminEventsPage() {
                                 })
                               }
                               placeholder="Sponsor name (e.g. FirstBank)"
-                              className={`${inputCls} flex-1`}
+                              aria-label="Sponsor name"
+                              className={inputCls}
                             />
-                            {/* Logo upload */}
-                            <label
-                              className="relative flex items-center gap-2 px-3 py-2.5 rounded-lg border text-xs cursor-pointer transition-all flex-shrink-0"
-                              style={{
-                                background: sp.logoUrl
-                                  ? "rgba(255,255,255,0.04)"
-                                  : "rgba(255,255,255,0.03)",
-                                borderColor:
-                                  logoUploading[idx] === "error"
-                                    ? "#FF3333"
-                                    : sp.logoUrl
-                                      ? "rgba(255,255,0,0.3)"
-                                      : "rgba(255,255,255,0.1)",
-                                color: sp.logoUrl
-                                  ? "#FFFF00"
-                                  : "rgba(255,255,255,0.4)",
-                              }}
-                            >
-                              {sp.logoUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={sp.logoUrl}
-                                  alt=""
-                                  className="w-6 h-6 object-contain rounded"
-                                />
-                              ) : (
-                                <UploadCloud className="w-4 h-4" />
-                              )}
-                              <span className="whitespace-nowrap">
-                                {logoUploading[idx] === "error"
-                                  ? "Error"
-                                  : typeof logoUploading[idx] === "number"
-                                    ? `${logoUploading[idx]}%`
-                                    : sp.logoUrl
-                                      ? "Change"
-                                      : "Upload Logo"}
-                              </span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (f) uploadSponsorLogo(idx, f);
-                                  e.target.value = "";
-                                }}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setForm((p) => ({
-                                  ...p,
-                                  sponsors: p.sponsors.filter(
-                                    (_, i) => i !== idx,
-                                  ),
-                                }))
-                              }
-                              className="w-9 h-10 flex items-center justify-center text-gray-600 hover:text-[#FF3333] transition-colors flex-shrink-0"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
+                            {logoUploading[idx] === "error" && (
+                              <p className="text-[#FF3333] text-[11px] mt-1">The logo didn&apos;t upload. Tap the box to try again.</p>
+                            )}
                           </div>
-                        ))}
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => setForm((p) => ({ ...p, sponsors: p.sponsors.filter((_, i) => i !== idx) }))}
+                            aria-label={`Remove ${sp.name.trim() || "sponsor"}`}
+                            className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-500 hover:text-[#FF3333] hover:bg-[#FF3333]/10 transition-colors flex-shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
 
-                    <motion.button
-                      type="submit"
-                      disabled={saving}
-                      className="w-full py-3.5 rounded-full font-bold uppercase tracking-widest text-sm mt-2"
-                      style={{
-                        background: saving ? "transparent" : "#FFFF00",
-                        color: saving ? "#FFFF00" : "#000",
-                        border: "2px solid #FFFF00",
-                        boxShadow: saving
-                          ? "0 0 15px rgba(255,255,0,0.2)"
-                          : "0 0 25px rgba(255,255,0,0.4)",
-                      }}
-                      whileHover={!saving ? { scale: 1.01 } : {}}
-                      whileTap={!saving ? { scale: 0.98 } : {}}
+                    <Field
+                      label="External ticket link"
+                      htmlFor="ev-external"
+                      hint="Optional. Saved only: the buy buttons use the site's own checkout."
                     >
-                      {saving ? (
-                        <span className="flex items-center justify-center gap-3">
-                          <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
-                          Saving…
-                        </span>
-                      ) : editing ? (
-                        "Save Changes"
-                      ) : (
-                        "Create Event"
-                      )}
-                    </motion.button>
-                  </form>
+                      <input
+                        id="ev-external"
+                        type="url"
+                        value={form.externalTicketUrl}
+                        onChange={(e) => setForm((p) => ({ ...p, externalTicketUrl: e.target.value }))}
+                        placeholder="https://paystack.com/buy/your-event"
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
                 </div>
-              </div>{" "}
-              {/* end scrollable inner */}
+
+                {/* Footer: Back / Next / Save — always visible */}
+                <div className="flex-shrink-0 flex items-center gap-2 px-6 sm:px-8 pt-3 pb-6 sm:pb-7 border-t border-white/8">
+                  <button
+                    type="button"
+                    onClick={() => goSection(-1)}
+                    disabled={sectionIndex === 0}
+                    aria-label="Previous tab"
+                    className="w-12 h-12 flex-shrink-0 rounded-full border border-white/15 flex items-center justify-center text-gray-300 hover:text-white hover:border-white/30 transition-all disabled:opacity-25 disabled:cursor-not-allowed"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  {sectionIndex < FORM_SECTIONS.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => goSection(1)}
+                      className="h-12 px-5 flex-shrink-0 rounded-full border border-white/15 flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-gray-300 hover:text-white hover:border-white/30 transition-all"
+                    >
+                      Next <ChevronRight className="w-4 h-4" />
+                    </button>
+                  )}
+                  <motion.button
+                    type="submit"
+                    disabled={saving}
+                    onClick={revealInvalid}
+                    className="flex-1 h-12 rounded-full font-bold uppercase tracking-widest text-sm"
+                    style={{
+                      background: saving ? "transparent" : "#FFFF00",
+                      color: saving ? "#FFFF00" : "#000",
+                      border: "2px solid #FFFF00",
+                      boxShadow: saving ? "0 0 15px rgba(255,255,0,0.2)" : "0 0 25px rgba(255,255,0,0.4)",
+                    }}
+                    whileHover={!saving ? { scale: 1.01 } : {}}
+                    whileTap={!saving ? { scale: 0.98 } : {}}
+                  >
+                    {saving ? (
+                      <span className="flex items-center justify-center gap-3">
+                        <span className="w-4 h-4 border-2 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+                        Saving…
+                      </span>
+                    ) : editing ? (
+                      "Save Changes"
+                    ) : (
+                      "Create Event"
+                    )}
+                  </motion.button>
+                </div>
+              </form>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/** A labelled form field: label on top, optional hint underneath. */
+function Field({
+  label,
+  hint,
+  htmlFor,
+  className = "",
+  small = false,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  htmlFor?: string;
+  className?: string;
+  small?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={className}>
+      <label
+        htmlFor={htmlFor}
+        className={`block uppercase tracking-widest mb-2 ${small ? "text-[10px] text-gray-500" : "text-[11px] text-gray-400"}`}
+      >
+        {label}
+      </label>
+      {children}
+      {hint && <p className="text-[11px] text-gray-500 mt-1.5 leading-relaxed">{hint}</p>}
     </div>
   );
 }
