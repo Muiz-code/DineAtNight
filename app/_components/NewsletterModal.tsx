@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 import LordIcon from "./LordIcon";
 import { track } from "@vercel/analytics";
+import { useScrollLock } from "@/lib/useScrollLock";
 
 const STORAGE_KEY = "dan_newsletter_seen";
 
@@ -12,6 +13,7 @@ export default function NewsletterModal() {
   const [visible, setVisible] = useState(false);
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "exists">("idle");
+  useScrollLock(visible);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

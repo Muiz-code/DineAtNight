@@ -78,6 +78,18 @@ export type TicketAgeRange = (typeof TICKET_AGE_RANGES)[number];
 export const TICKET_TERMS_URL = "/terms";
 export const PRIVACY_NOTICE_URL = "/terms#data-protection";
 
+// ── Yousend (payment partner) ─────────────────────────────────────────────────
+/**
+ * Where the Yousend buttons go (the event-page popup and "Pay with Yousend" at
+ * checkout). Yousend buyers fund their wallet abroad, then pay on our normal
+ * Paystack checkout (bank transfer from the app, or their Yousend Naira card), so tickets are
+ * still issued automatically. Free-ticket codes for Yousend card holders are a
+ * coupon campaign made in Admin → Coupons.
+ */
+export const YOUSEND_URL = "https://af.yousend.co/zoq9/0z4i3twz";
+/** Sign-up code printed on Yousend's flyer (Yousend's own code, not one of our coupons). */
+export const YOUSEND_SIGNUP_CODE = "DINE26";
+
 // ── Vendor approval email ─────────────────────────────────────────────────────
 /**
  * Fills {eventTitle}, {eventDate} and {venue} in vendor approval emails before

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import Lenis from "lenis";
+import { setScrollEngine } from "@/lib/useScrollLock";
 
 /**
  * Smooth wheel scrolling on the public site (Lenis). Touch scrolling stays
@@ -28,7 +29,9 @@ export default function SmoothScroll() {
       stopInertiaOnNavigate: true,
     });
     lenisRef.current = lenis;
+    setScrollEngine(lenis); // modals pause it (lib/useScrollLock.ts)
     return () => {
+      setScrollEngine(null);
       lenis.destroy();
       lenisRef.current = null;
     };

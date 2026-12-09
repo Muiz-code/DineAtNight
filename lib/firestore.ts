@@ -172,6 +172,7 @@ export interface DanTicket {
   staffOrderReference?: string; // the Paystack payment it came from
   paidByVendor?: boolean; // true = the vendor paid for all their staff
   soldAtGate?: boolean; // bought through the door QR while door sales were on (door price)
+  payVia?: "yousend"; // the buyer picked "Pay with Yousend" at checkout (still paid on Paystack)
 }
 
 /* ═══════════════════════════════════════════════

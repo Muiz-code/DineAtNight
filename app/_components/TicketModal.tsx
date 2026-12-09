@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft, Mail, Minus, Plus, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, CreditCard, Globe, Mail, Minus, Plus, Users, X } from "lucide-react";
 import { useScrollLock } from "@/lib/useScrollLock";
 import { type DanEvent } from "@/lib/firestore";
 import type { TicketAvailability } from "@/lib/ticketInventory";
@@ -12,7 +12,7 @@ import { trackMetaEvent } from "@/lib/metaPixel";
 import { couponDiscountKobo } from "@/lib/coupons";
 import { entryLabel } from "@/lib/entryWindow";
 import { ageConfirmText, ageLimitLabel, allowedAgeRanges, hasAgeLimit } from "@/lib/ageLimits";
-import { MAX_TICKET_QUANTITY, PRIVACY_NOTICE_URL, TICKET_TERMS_URL } from "@/lib/constants";
+import { MAX_TICKET_QUANTITY, PRIVACY_NOTICE_URL, TICKET_TERMS_URL, YOUSEND_SIGNUP_CODE, YOUSEND_URL } from "@/lib/constants";
 
 const inputCls =
   "w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
@@ -37,12 +37,15 @@ export default function TicketModal({
   events,
   onClose,
   doorCode,
+  initialPayMethod = "paystack",
 }: {
   initialEvent: DanEvent;
   events: DanEvent[];
   onClose: () => void;
   /** From the venue's door QR (lib/doorSales.ts): door prices apply while the event's door sales are on */
   doorCode?: string;
+  /** "yousend" when opened from the Yousend popup */
+  initialPayMethod?: "paystack" | "yousend";
 }) {
   useScrollLock(true);
   // Meta Pixel: opening the ticket form is the start of checkout
@@ -121,6 +124,8 @@ export default function TicketModal({
   const ageRange = ageRanges.includes(form.ageRange as (typeof ageRanges)[number]) ? form.ageRange : "";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // Paying from abroad: Yousend, then the same Paystack checkout (recorded on the ticket)
+  const [payMethod, setPayMethod] = useState<"paystack" | "yousend">(initialPayMethod);
 
   // ── Steps ──
   const steps: Step[] = ["tickets", "details", ...(form.quantity > 1 ? (["guests"] as Step[]) : []), "review"];
@@ -145,6 +150,7 @@ export default function TicketModal({
   const fullTotal = activePrice * form.quantity;
   const total = fullTotal - discount;
   const isFree = !!appliedCoupon && form.quantity > 0 && total === 0;
+  const viaYousend = payMethod === "yousend" && !isFree;
 
   const applyCoupon = async () => {
     const code = couponInput.trim();
@@ -210,6 +216,7 @@ export default function TicketModal({
           ...(guestList.length ? { splitTickets: true, guests: guestList } : {}),
           ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
           ...(doorCode ? { doorCode } : {}),
+          ...(viaYousend ? { payVia: "yousend" } : {}),
           ticketPrice: activePrice,
           ticketType: hasTiers ? (selectedTier?.name ?? "") : undefined,
         }),
@@ -225,6 +232,7 @@ export default function TicketModal({
           ticketType: hasTiers ? (selectedTier?.name ?? "general") : "general",
           quantity: form.quantity,
           totalNaira: total,
+          via: viaYousend ? "yousend" : "paystack",
         });
         trackMetaEvent("AddPaymentInfo", {
           content_name: event.title,
@@ -750,6 +758,75 @@ export default function TicketModal({
                       )}
                     </div>
 
+                    {/* How to pay: Paystack in Naira, or Yousend from abroad (then Paystack) */}
+                    {!isFree && (
+                      <div className="space-y-2">
+                        <p id="pay-method-label" className={labelCls}>How do you want to pay?</p>
+                        <div role="radiogroup" aria-labelledby="pay-method-label" className="grid gap-2">
+                          {([
+                            { id: "paystack", icon: CreditCard, title: "Pay in Naira", sub: "Card, bank transfer or USSD on Paystack.", color: "#FFFF00" },
+                            { id: "yousend", icon: Globe, title: "Paying from abroad? Pay with Yousend", sub: "Fund Yousend in pounds, dollars or euros, then pay by transfer or with your Yousend card.", color: "#00C2FF" },
+                          ] as const).map((o) => {
+                            const active = payMethod === o.id;
+                            const Icon = o.icon;
+                            return (
+                              <button
+                                key={o.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                onClick={() => setPayMethod(o.id)}
+                                className="flex items-start gap-3 p-4 rounded-xl border text-left transition-all"
+                                style={{
+                                  borderColor: active ? o.color : "rgba(255,255,255,0.1)",
+                                  background: active ? `${o.color}0f` : "transparent",
+                                }}
+                              >
+                                <Icon className="w-4 h-4 mt-0.5 flex-shrink-0" style={{ color: active ? o.color : "#888" }} />
+                                <span>
+                                  <span className="block text-sm font-bold" style={{ color: active ? o.color : "#ddd" }}>{o.title}</span>
+                                  <span className="block text-xs text-gray-500 mt-0.5">{o.sub}</span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {viaYousend && (
+                          <div className="rounded-xl border border-[#00C2FF]/30 bg-[#00C2FF]/[0.05] p-4 space-y-3">
+                            <p className="text-[10px] font-bold uppercase tracking-widest text-[#00C2FF]">How to pay with Yousend</p>
+                            <ol className="space-y-2 text-xs text-gray-300 leading-relaxed">
+                              {[
+                                <>Download Yousend and create an account.</>,
+                                <>Sign up with code <span className="font-mono font-bold text-white">{YOUSEND_SIGNUP_CODE}</span>.</>,
+                                <>Get verified and fund your wallet.</>,
+                                <>Tap <span className="font-bold text-white">Continue to pay</span> below and choose <span className="font-bold text-white">Transfer</span>. Paystack shows you an account number and the exact amount to send.</>,
+                                <>In the Yousend app, send that exact amount to that account. We email your tickets as soon as it arrives.</>,
+                              ].map((text, i) => (
+                                <li key={i} className="flex gap-2.5">
+                                  <span className="shrink-0 w-5 h-5 rounded-full bg-[#00C2FF]/15 text-[#00C2FF] text-[10px] font-bold flex items-center justify-center">{i + 1}</span>
+                                  <span>{text}</span>
+                                </li>
+                              ))}
+                            </ol>
+                            <p className="text-[11px] text-gray-500">
+                              Already have your Yousend Naira card? Choose Card on Paystack instead. Finish steps 1 to 3 before you tap Continue to pay, then pay straight away, because your tickets are held for 15 minutes.
+                            </p>
+                            {YOUSEND_URL && (
+                              <a
+                                href={YOUSEND_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => track("yousend_click", { from: "checkout" })}
+                                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold text-[#04161c] bg-[#00C2FF]"
+                              >
+                                Get Yousend <ArrowUpRight className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* What they entered, with quick edit links */}
                     <div className="rounded-lg border border-white/10 p-4 space-y-2 text-sm">
                       <div className="flex items-start justify-between gap-3">
@@ -854,6 +931,8 @@ export default function TicketModal({
                   "Checking availability..."
                 ) : isLast && isFree ? (
                   "Claim free ticket →"
+                ) : isLast && viaYousend ? (
+                  `Continue to pay ₦${total.toLocaleString()} →`
                 ) : isLast ? (
                   `Pay ₦${total.toLocaleString()} via Paystack →`
                 ) : (
@@ -867,7 +946,9 @@ export default function TicketModal({
                   ? "Tick the box above to agree to the ticket terms."
                   : isFree
                     ? "No payment needed. Your ticket is emailed straight away."
-                    : "Secured by Paystack. Your ticket is emailed after payment."}
+                    : viaYousend
+                      ? "You'll pay by transfer from your Yousend app, or with your Yousend Naira card. Your ticket is emailed after payment."
+                      : "Secured by Paystack. Your ticket is emailed after payment."}
               </p>
             )}
           </div>

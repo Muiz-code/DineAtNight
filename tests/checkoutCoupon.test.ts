@@ -135,3 +135,19 @@ describe("POST /api/tickets/coupon (checkout Apply button)", () => {
     expect((await res.json()).error).toBe("That code isn't valid. Check it and try again.");
   });
 });
+
+describe("Pay with Yousend at checkout", () => {
+  it("still a Paystack payment, recorded on the ticket and in Paystack metadata", async () => {
+    const res = await initialize(order({ payVia: "yousend" }));
+    expect(await res.json()).toMatchObject({ authorization_url: expect.any(String) });
+    expect(paystackCalls[0]).toMatchObject({ amount: 1_450_000, channels: ["bank_transfer", "card"], metadata: { payVia: "yousend" } });
+    expect(fake.store.get("tickets/PSK1")).toMatchObject({ status: "pending", payVia: "yousend" });
+  });
+
+  it("ignores any other value", async () => {
+    await initialize(order({ payVia: "bitcoin" }));
+    expect(paystackCalls[0].metadata.payVia).toBeUndefined();
+    expect((paystackCalls[0] as Record<string, unknown>).channels).toBeUndefined(); // every payment method, as usual
+    expect(fake.store.get("tickets/PSK1")!.payVia).toBeUndefined();
+  });
+});

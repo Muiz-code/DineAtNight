@@ -119,6 +119,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ free: true, reference });
     }
 
+    // "Pay with Yousend" at checkout: still a Paystack payment, recorded for the partner.
+    // Bank transfer from the Yousend app first; card for buyers who already have their Yousend Naira card
+    // (a physical card, so most won't have it yet).
+    const payVia = body.payVia === "yousend" ? ("yousend" as const) : undefined;
+
     // Initialize Paystack transaction
     const paystackRes = await fetch(
       "https://api.paystack.co/transaction/initialize",
@@ -132,6 +137,7 @@ export async function POST(req: NextRequest) {
           email,
           amount: amountKobo,
           currency: "NGN",
+          ...(payVia ? { channels: ["bank_transfer", "card"] } : {}),
           callback_url: `${APP_URL}/tickets/verify`,
           metadata: {
             eventId,
@@ -143,6 +149,7 @@ export async function POST(req: NextRequest) {
             ticketType: quote.ticketType ?? "",
             ...(couponCode ? { couponCode } : {}),
             ...(quote.atGate ? { soldAtGate: true } : {}),
+            ...(payVia ? { payVia } : {}),
           },
         }),
       }
@@ -173,6 +180,7 @@ export async function POST(req: NextRequest) {
         quantity: qty,
         ...(quote.ticketType ? { ticketType: quote.ticketType } : {}),
         ...(quote.atGate ? { soldAtGate: true } : {}),
+        ...(payVia ? { payVia } : {}),
         amount: amountKobo,
         reference,
       }, couponCode);

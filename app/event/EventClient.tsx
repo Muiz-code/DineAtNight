@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import SectionFadeIn from "../_components/SectionFadeIn";
 import Link from "next/link";
 import TicketModal from "../_components/TicketModal";
+import YousendPopup from "../_components/YousendPopup";
 import Toast from "../_components/Toast";
 import Footer from "../_components/Footer";
 import Carousel from "../_components/Carousel";
@@ -178,6 +179,8 @@ export default function EventClient({
 }) {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [ticketEvent, setTicketEvent] = useState<DanEvent | null>(null);
+  // Opened from the Yousend popup: checkout starts on "Pay with Yousend"
+  const [payWithYousend, setPayWithYousend] = useState(false);
   // Door QR at the venue (lib/doorSales.ts): /event?buy=<eventId>&door=<code> opens checkout for that event
   const [doorCode, setDoorCode] = useState<string | undefined>(undefined);
   const buyLinkHandled = useRef(false);
@@ -591,6 +594,12 @@ export default function EventClient({
 
       <Footer />
 
+      {/* Yousend partner ads: once per session, never over checkout */}
+      <YousendPopup
+        suppressed={!!ticketEvent}
+        onBuy={activeEvents[0] ? () => { setPayWithYousend(true); setTicketEvent(activeEvents[0]); } : undefined}
+      />
+
       {/* Modals */}
       <AnimatePresence>
         {ticketEvent && (
@@ -599,8 +608,10 @@ export default function EventClient({
             // From the door QR: just this event, with its door code
             events={doorCode ? [activeEvents.find((e) => e.id === ticketEvent.id) ?? ticketEvent] : activeEvents}
             doorCode={doorCode}
+            initialPayMethod={payWithYousend ? "yousend" : "paystack"}
             onClose={() => {
               setTicketEvent(null);
+              setPayWithYousend(false);
               setDoorCode(undefined);
             }}
           />
