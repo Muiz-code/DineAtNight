@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Eye, ExternalLink, Megaphone, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, Expand, ExternalLink, Eye, Megaphone, MousePointerClick, Pause, Play, Plus, Trash2, X } from "lucide-react";
 import ImageUpload from "@/app/_components/ImageUpload";
 import PopupView, { loadPopupImages } from "@/app/_components/PopupView";
 import { logAdminAction } from "@/lib/adminLog";
@@ -38,10 +38,12 @@ type Draft = {
 };
 
 const inputCls =
-  "w-full px-4 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700";
+  "w-full px-3.5 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-600";
 const labelCls = "block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5";
 const chipCls = (on: boolean) =>
   `px-3 py-1.5 rounded-lg border text-xs font-bold transition-all ${on ? "border-[#FFFF00] bg-[#FFFF00]/10 text-[#FFFF00]" : "border-white/10 text-gray-400 hover:border-white/25"}`;
+const ghostBtn =
+  "flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-white/30 disabled:opacity-40";
 
 const STATUS_COLORS: Record<ReturnType<typeof popupStatusLabel>, string> = {
   Live: "#00FF41",
@@ -55,7 +57,8 @@ const STATUS_COLORS: Record<ReturnType<typeof popupStatusLabel>, string> = {
 const toDateInput = (ms: number | null) => (ms ? new Date(ms + 60 * 60 * 1000).toISOString().slice(0, 10) : "");
 /** "YYYY-MM-DD" → midnight that day in Lagos. */
 const startOfLagosDay = (d: string) => (d ? Date.parse(`${d}T00:00:00+01:00`) || null : null);
-const dateLabel = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" });
+const dateLabel = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short" });
+const pagesLabel = (keys: PopupPage[]) => keys.map((k) => POPUP_PAGES.find((p) => p.key === k)?.label ?? k).join(", ");
 
 const newSlide = (): PopupSlide => ({ image: "", alt: "", caption: "", cta: { kind: "link", url: "", placement: "button", label: "" } });
 const emptyDraft = (): Draft => ({ name: "", pages: ["event"], startDate: "", endDate: "", accent: DEFAULT_POPUP_ACCENT, slides: [newSlide()] });
@@ -76,6 +79,16 @@ const fieldsOf = (d: Draft) => ({
   slides: d.slides,
 });
 
+function StatusPill({ status }: { status: ReturnType<typeof popupStatusLabel> }) {
+  const c = STATUS_COLORS[status];
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest" style={{ color: c, background: `${c}14` }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: c }} />
+      {status}
+    </span>
+  );
+}
+
 export default function PopupsPage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,6 +98,8 @@ export default function PopupsPage() {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState<{ popup: PublicPopup; aspects: number[] } | null>(null);
+  /** The flyer shown in the side preview */
+  const [active, setActive] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const { confirm, dialog } = useConfirm();
   const router = useRouter();
@@ -114,19 +129,22 @@ export default function PopupsPage() {
   const openEditor = (row: Row | null) => {
     setDraft(row ? draftOf(row) : emptyDraft());
     setEditing(row ? row.id : "new");
-    window.scrollTo({ top: 0 });
+    setActive(0);
+    document.querySelector(".admin-scroll")?.scrollTo({ top: 0 });
   };
 
   const setSlide = (i: number, change: (s: PopupSlide) => PopupSlide) =>
     setDraft((d) => ({ ...d, slides: d.slides.map((s, k) => (k === i ? change(s) : s)) }));
-  const moveSlide = (i: number, d: number) =>
+  const moveSlide = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= draft.slides.length) return;
     setDraft((dr) => {
       const slides = [...dr.slides];
-      const j = i + d;
-      if (j < 0 || j >= slides.length) return dr;
       [slides[i], slides[j]] = [slides[j], slides[i]];
       return { ...dr, slides };
     });
+    setActive(j);
+  };
 
   /** Saves the form (and optionally the status). Returns the id, or null if it failed. */
   const save = async (status?: Popup["status"]): Promise<string | null> => {
@@ -169,6 +187,17 @@ export default function PopupsPage() {
     }
   };
 
+  const goLive = async () => {
+    const problem = draftProblem(draft);
+    if (problem) return toast.error(problem);
+    const ok = await confirm({
+      title: "Put this pop-up live?",
+      message: `Visitors on ${pagesLabel(draft.pages)} will see it${draft.startDate ? ` from ${draft.startDate}` : ""}, once per visit. Check the preview first if you haven't.`,
+      confirmLabel: "Go live",
+    });
+    if (ok) await save("live");
+  };
+
   const remove = async () => {
     if (!current) return;
     const ok = await confirm({
@@ -195,7 +224,7 @@ export default function PopupsPage() {
     }
   };
 
-  /** Preview what's in the form now (saved or not) */
+  /** Full-size preview of what's in the form now (saved or not) */
   const preview = async () => {
     const problem = draftProblem(draft);
     if (problem) return toast.error(problem);
@@ -222,19 +251,14 @@ export default function PopupsPage() {
   // ── List ──
   if (!editing) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6 max-w-4xl">
         {dialog}
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h1 className="text-2xl font-bold text-white">Pop-ups</h1>
-            <p className="text-gray-500 text-sm mt-1">
-              Flyers that pop up on the site, like the Yousend offer. Each counts its views and clicks. New pop-ups start as drafts, so you can preview them first.
-            </p>
+            <p className="text-gray-500 text-sm mt-1">Flyers that pop up on the site. Each one counts its views and clicks.</p>
           </div>
-          <button
-            onClick={() => openEditor(null)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FFFF00] text-black text-xs font-bold uppercase tracking-widest"
-          >
+          <button onClick={() => openEditor(null)} className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FFFF00] text-black text-xs font-bold uppercase tracking-widest">
             <Plus className="w-4 h-4" /> New pop-up
           </button>
         </div>
@@ -248,39 +272,38 @@ export default function PopupsPage() {
             <p className="text-gray-400 text-sm">No pop-ups yet.</p>
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="rounded-xl border border-white/8 divide-y divide-white/5 overflow-hidden">
             {rows.map((r) => {
               const status = popupStatusLabel(r, now);
+              const stats = [
+                { label: "Views", value: r.stats.views.toLocaleString() },
+                { label: "Clicks", value: totalClicks(r.stats).toLocaleString() },
+                { label: "Click rate", value: clickRate(r.stats) },
+              ];
               return (
-                <button key={r.id} onClick={() => openEditor(r)} className="text-left rounded-xl border border-white/8 hover:border-white/20 overflow-hidden transition-all">
-                  <div className="flex gap-3 p-4">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {r.slides[0]?.image && <img src={r.slides[0].image} alt="" className="w-16 h-16 rounded-lg object-cover flex-shrink-0" />}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="w-1.5 h-1.5 rounded-full" style={{ background: STATUS_COLORS[status] }} />
-                        <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: STATUS_COLORS[status] }}>
-                          {status}
-                        </span>
-                      </div>
-                      <p className="text-white font-bold truncate mt-1">{r.name}</p>
-                      <p className="text-gray-500 text-xs truncate">
-                        {r.pages.map((k) => POPUP_PAGES.find((p) => p.key === k)?.label ?? k).join(", ")} · {r.slides.length} flyer{r.slides.length === 1 ? "" : "s"}
-                      </p>
+                <button key={r.id} onClick={() => openEditor(r)} className="w-full flex items-center gap-4 p-3 sm:p-4 text-left hover:bg-white/[0.03] transition-colors">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {r.slides[0]?.image ? <img src={r.slides[0].image} alt="" className="w-12 h-12 rounded-lg object-cover flex-shrink-0" /> : <div className="w-12 h-12 rounded-lg bg-white/5 flex-shrink-0" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-white font-bold truncate">{r.name}</p>
+                      <StatusPill status={status} />
                     </div>
+                    <p className="text-gray-500 text-xs truncate mt-0.5">
+                      {pagesLabel(r.pages)} · {r.slides.length} flyer{r.slides.length === 1 ? "" : "s"}
+                      {r.endsAt ? ` · until ${dateLabel(r.endsAt)}` : ""}
+                      <span className="sm:hidden"> · {stats[0].value} views · {stats[1].value} clicks</span>
+                    </p>
                   </div>
-                  <div className="grid grid-cols-3 border-t border-white/5 text-center">
-                    {[
-                      { label: "Views", value: r.stats.views.toLocaleString() },
-                      { label: "Clicks", value: totalClicks(r.stats).toLocaleString() },
-                      { label: "Click rate", value: clickRate(r.stats) },
-                    ].map((s) => (
-                      <div key={s.label} className="py-2.5">
+                  <div className="hidden sm:flex gap-6 text-right">
+                    {stats.map((s) => (
+                      <div key={s.label} className="w-16">
                         <p className="text-white font-bold text-sm">{s.value}</p>
                         <p className="text-[10px] text-gray-500 uppercase tracking-widest">{s.label}</p>
                       </div>
                     ))}
                   </div>
+                  <ChevronRight className="w-4 h-4 text-gray-600 flex-shrink-0" />
                 </button>
               );
             })}
@@ -293,172 +316,159 @@ export default function PopupsPage() {
   // ── Editor ──
   const status = current ? popupStatusLabel(current, now) : "Draft";
   const isLive = current?.status === "live";
+  const shown = Math.min(active, draft.slides.length - 1);
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="max-w-6xl">
       {dialog}
-      <button onClick={() => setEditing(null)} className="flex items-center gap-2 text-gray-400 hover:text-white text-xs font-bold uppercase tracking-widest">
-        <ArrowLeft className="w-4 h-4" /> All pop-ups
-      </button>
 
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="text-2xl font-bold text-white">{current ? current.name : "New pop-up"}</h1>
-          <p className="text-xs mt-1 font-bold uppercase tracking-widest" style={{ color: STATUS_COLORS[status] }}>
-            {status}
-            {current?.status === "live" && current.endsAt ? ` · until ${dateLabel(current.endsAt)}` : ""}
-            {status === "Scheduled" && current?.startsAt ? ` · from ${dateLabel(current.startsAt)}` : ""}
-          </p>
+      {/* Top bar: stays in view while scrolling */}
+      <div className="sticky top-14 md:top-0 z-20 -mx-4 sm:-mx-6 md:-mx-8 -mt-4 sm:-mt-6 md:-mt-8 px-4 sm:px-6 md:px-8 py-3 mb-6 bg-[#050505] border-b border-white/8 flex items-center gap-3 flex-wrap">
+        <button onClick={() => setEditing(null)} aria-label="All pop-ups" className="w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-white flex-shrink-0">
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+        <div className="min-w-0 flex-1">
+          <p className="text-white font-bold truncate">{draft.name.trim() || (current ? current.name : "New pop-up")}</p>
+          <div className="flex items-center gap-2 mt-0.5">
+            <StatusPill status={status} />
+            {dirty && current && <span className="text-[11px] text-[#FFFF00]">Unsaved changes</span>}
+          </div>
         </div>
-        <div className="flex gap-2 flex-wrap">
-          <button onClick={preview} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-white/30">
+        <div className="w-full sm:w-auto flex gap-2 [&>button]:flex-1 sm:[&>button]:flex-none [&>button]:justify-center">
+          <button onClick={preview} className={`${ghostBtn} lg:hidden`}>
             <Eye className="w-3.5 h-3.5" /> Preview
           </button>
-          <button
-            onClick={previewOnSite}
-            disabled={saving}
-            title="Saves, then opens the page with this pop-up. Only admins see it there."
-            className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-white/30 disabled:opacity-40"
-          >
-            <ExternalLink className="w-3.5 h-3.5" /> Preview on site
+          <button onClick={() => save()} disabled={saving || !dirty} className={ghostBtn}>
+            {saving ? "Saving…" : current ? "Save" : "Save draft"}
           </button>
+          {!isLive ? (
+            <button onClick={goLive} disabled={saving} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#00FF41] text-black text-xs font-bold uppercase tracking-widest disabled:opacity-40">
+              <Play className="w-3.5 h-3.5" /> {dirty ? "Save & go live" : "Go live"}
+            </button>
+          ) : (
+            <button onClick={() => save("paused")} disabled={saving} className="flex items-center gap-2 px-4 py-2 rounded-lg border border-[#FF9F1C]/50 text-[#FF9F1C] text-xs font-bold uppercase tracking-widest disabled:opacity-40">
+              <Pause className="w-3.5 h-3.5" /> Pause
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Counts */}
-      {current && (
-        <div className="rounded-xl border border-white/8 p-4 space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: "Views", value: current.stats.views.toLocaleString() },
-              { label: "Clicks", value: totalClicks(current.stats).toLocaleString() },
-              { label: "Click rate", value: clickRate(current.stats) },
-              { label: "Closed", value: current.stats.closes.toLocaleString() },
-            ].map((s) => (
-              <div key={s.label}>
-                <p className="text-[10px] text-gray-500 uppercase tracking-widest">{s.label}</p>
-                <p className="text-2xl font-bold text-white mt-1">{s.value}</p>
-              </div>
-            ))}
-          </div>
-          {current.slides.length > 1 && (
-            <div className="flex gap-3 flex-wrap border-t border-white/5 pt-3">
-              {current.slides.map((s, i) => (
-                <div key={i} className="flex items-center gap-2 text-xs text-gray-400">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={s.image} alt="" className="w-8 h-8 rounded object-cover" />
-                  Flyer {i + 1}: <span className="text-white font-bold">{(current.stats.clicks[String(i)] ?? 0).toLocaleString()}</span> clicks
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+        <div className="space-y-4 min-w-0">
+          {/* Counts */}
+          {current && (
+            <div className="rounded-xl border border-white/8 grid grid-cols-4 divide-x divide-white/5" title="A view is counted once per visitor visit. Previews aren't counted.">
+              {[
+                { label: "Views", value: current.stats.views.toLocaleString() },
+                { label: "Clicks", value: totalClicks(current.stats).toLocaleString() },
+                { label: "Click rate", value: clickRate(current.stats) },
+                { label: "Closed", value: current.stats.closes.toLocaleString() },
+              ].map((s) => (
+                <div key={s.label} className="px-3 sm:px-4 py-3">
+                  <p className="text-[10px] text-gray-500 uppercase tracking-widest">{s.label}</p>
+                  <p className="text-xl font-bold text-white mt-0.5">{s.value}</p>
                 </div>
               ))}
             </div>
           )}
-          <p className="text-[11px] text-gray-600">A view is counted once per visitor visit. Previews aren&apos;t counted.</p>
-        </div>
-      )}
 
-      {/* Details */}
-      <div className="rounded-xl border border-white/8 p-4 space-y-4">
-        <div>
-          <label className={labelCls}>Name (only admins see it)</label>
-          <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Yousend – December" className={inputCls} />
-        </div>
-        <div>
-          <p className={labelCls}>Show on</p>
-          <div className="flex gap-2 flex-wrap">
-            {POPUP_PAGES.map((p) => {
-              const on = draft.pages.includes(p.key);
-              return (
-                <button
-                  key={p.key}
-                  type="button"
-                  onClick={() => setDraft({ ...draft, pages: on ? draft.pages.filter((k) => k !== p.key) : [...draft.pages, p.key] })}
-                  className={chipCls(on)}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div className="grid sm:grid-cols-3 gap-4">
-          <div>
-            <label className={labelCls}>From (optional)</label>
-            <input type="date" value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} className={inputCls} />
-          </div>
-          <div>
-            <label className={labelCls}>Until (optional)</label>
-            <input type="date" value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} className={inputCls} />
-          </div>
-          <div>
-            <label className={labelCls}>Colour</label>
-            <div className="flex items-center gap-2">
-              <input type="color" value={draft.accent} onChange={(e) => setDraft({ ...draft, accent: e.target.value.toUpperCase() })} className="w-11 h-10 rounded-lg bg-transparent border border-white/10 cursor-pointer" />
-              <span className="text-gray-400 text-xs font-mono">{draft.accent}</span>
+          {/* Details */}
+          <div className="rounded-xl border border-white/8 p-4 space-y-4">
+            <div>
+              <label className={labelCls}>Name (only admins see it)</label>
+              <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Yousend – December" className={inputCls} />
+            </div>
+            <div>
+              <p className={labelCls}>Show on</p>
+              <div className="flex gap-2 flex-wrap">
+                {POPUP_PAGES.map((p) => {
+                  const on = draft.pages.includes(p.key);
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, pages: on ? draft.pages.filter((k) => k !== p.key) : [...draft.pages, p.key] })}
+                      className={chipCls(on)}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_auto] gap-3">
+              <div>
+                <label className={labelCls}>Starts (optional)</label>
+                <input type="date" value={draft.startDate} onChange={(e) => setDraft({ ...draft, startDate: e.target.value })} className={inputCls} />
+              </div>
+              <div>
+                <label className={labelCls}>Ends (optional)</label>
+                <input type="date" value={draft.endDate} onChange={(e) => setDraft({ ...draft, endDate: e.target.value })} className={inputCls} />
+              </div>
+              <div>
+                <label className={labelCls}>Colour</label>
+                <input
+                  type="color"
+                  value={draft.accent}
+                  onChange={(e) => setDraft({ ...draft, accent: e.target.value.toUpperCase() })}
+                  title="Colour of the button and slide dots"
+                  className="w-[42px] h-[42px] rounded-lg bg-transparent border border-white/10 cursor-pointer"
+                />
+              </div>
             </div>
           </div>
+
+          {/* Flyers */}
+          {draft.slides.map((s, i) => (
+            <SlideEditor
+              key={i}
+              index={i}
+              count={draft.slides.length}
+              slide={s}
+              accent={draft.accent}
+              clicks={current ? current.stats.clicks[String(i)] ?? 0 : null}
+              selected={i === shown}
+              onSelect={() => setActive(i)}
+              onChange={(change) => setSlide(i, change)}
+              onMove={(d) => moveSlide(i, d)}
+              onRemove={() => {
+                setDraft((d) => ({ ...d, slides: d.slides.filter((_, k) => k !== i) }));
+                setActive(0);
+              }}
+            />
+          ))}
+          {draft.slides.length < MAX_POPUP_SLIDES && (
+            <button
+              onClick={() => {
+                setDraft((d) => ({ ...d, slides: [...d.slides, newSlide()] }));
+                setActive(draft.slides.length);
+              }}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-dashed border-white/15 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-white/30 hover:text-white"
+            >
+              <Plus className="w-4 h-4" /> Add a flyer
+            </button>
+          )}
+
+          {current && (
+            <button onClick={remove} className="flex items-center gap-2 text-gray-500 hover:text-[#FF3333] text-xs font-bold uppercase tracking-widest pt-2">
+              <Trash2 className="w-3.5 h-3.5" /> Delete this pop-up
+            </button>
+          )}
         </div>
-      </div>
 
-      {/* Flyers */}
-      {draft.slides.map((s, i) => (
-        <SlideEditor
-          key={i}
-          index={i}
-          count={draft.slides.length}
-          slide={s}
-          accent={draft.accent}
-          onChange={(change) => setSlide(i, change)}
-          onMove={(d) => moveSlide(i, d)}
-          onRemove={() => setDraft((d) => ({ ...d, slides: d.slides.filter((_, k) => k !== i) }))}
-        />
-      ))}
-      {draft.slides.length < MAX_POPUP_SLIDES && (
-        <button
-          onClick={() => setDraft((d) => ({ ...d, slides: [...d.slides, newSlide()] }))}
-          className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-dashed border-white/15 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-white/30 hover:text-white"
-        >
-          <Plus className="w-4 h-4" /> Add another flyer
-        </button>
-      )}
-
-      {/* Save / live */}
-      <div className="sticky bottom-0 -mx-4 px-4 py-3 bg-[#050505]/95 border-t border-white/8 flex gap-2 flex-wrap items-center">
-        <button
-          onClick={() => save()}
-          disabled={saving || !dirty}
-          className="px-4 py-2.5 rounded-lg border border-white/15 text-white text-xs font-bold uppercase tracking-widest hover:border-white/30 disabled:opacity-40"
-        >
-          {saving ? "Saving…" : current ? "Save changes" : "Save as draft"}
-        </button>
-        {!isLive ? (
-          <button
-            onClick={async () => {
-              const ok = await confirm({
-                title: "Put this pop-up live?",
-                message: `Visitors on ${draft.pages.map((k) => POPUP_PAGES.find((p) => p.key === k)?.label).join(", ")} will see it${draft.startDate ? ` from ${draft.startDate}` : ""}, once per visit. Preview it first if you haven't.`,
-                confirmLabel: "Go live",
-              });
-              if (ok) await save("live");
-            }}
-            disabled={saving}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#00FF41] text-black text-xs font-bold uppercase tracking-widest disabled:opacity-40"
-          >
-            <Play className="w-3.5 h-3.5" /> {dirty ? "Save & go live" : "Go live"}
-          </button>
-        ) : (
-          <button
-            onClick={() => save("paused")}
-            disabled={saving}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg border border-[#FF9F1C]/50 text-[#FF9F1C] text-xs font-bold uppercase tracking-widest disabled:opacity-40"
-          >
-            <Pause className="w-3.5 h-3.5" /> Pause
-          </button>
-        )}
-        {dirty && current && <span className="text-[11px] text-[#FFFF00]">Unsaved changes{isLive ? " (visitors see the saved version)" : ""}</span>}
-        {current && (
-          <button onClick={remove} className="ml-auto flex items-center gap-2 px-3 py-2.5 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FF3333]/50 hover:text-[#FF3333]">
-            <Trash2 className="w-3.5 h-3.5" /> Delete
-          </button>
-        )}
+        {/* Live preview (desktop) */}
+        <aside className="hidden lg:block sticky top-24 space-y-3">
+          <p className={labelCls}>What visitors see</p>
+          <PopupMock slides={draft.slides} accent={draft.accent} index={shown} onSelect={setActive} />
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={preview} className={`${ghostBtn} justify-center`}>
+              <Expand className="w-3.5 h-3.5" /> Full size
+            </button>
+            <button onClick={previewOnSite} disabled={saving} title="Saves, then opens the page with this pop-up. Only admins see it there." className={`${ghostBtn} justify-center`}>
+              <ExternalLink className="w-3.5 h-3.5" /> On the site
+            </button>
+          </div>
+          {isLive && dirty && <p className="text-[11px] text-gray-500">Visitors see the saved version until you save.</p>}
+        </aside>
       </div>
 
       <AnimatePresence>
@@ -485,14 +495,96 @@ export default function PopupsPage() {
 
 /** Same checks as the server, so Preview catches them first. */
 function draftProblem(d: Draft): string | null {
+  if (!d.pages.length) return "Choose at least one page to show the pop-up on.";
   for (const [i, s] of d.slides.entries()) {
     const n = i + 1;
     if (!s.image) return `Flyer ${n}: upload an image.`;
     if (s.cta.kind === "link" && !/^https:\/\/\S+$/i.test(s.cta.url ?? "") && !/^\/\S*$/.test(s.cta.url ?? "")) return `Flyer ${n}: enter the full link, starting with https://`;
     if (s.cta.kind !== "none" && s.cta.placement === "button" && !s.cta.label.trim()) return `Flyer ${n}: give the button some text.`;
-    if (s.cta.kind !== "none" && s.cta.placement === "area" && (!s.cta.area || s.cta.area.width < 2 || s.cta.area.height < 2)) return `Flyer ${n}: draw the clickable area on the flyer.`;
+    if (s.cta.kind !== "none" && s.cta.placement === "area" && (!s.cta.area || s.cta.area.width < 2 || s.cta.area.height < 2)) return `Flyer ${n}: mark the flyer's button.`;
   }
   return null;
+}
+
+/** A row of options where exactly one is picked. */
+function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="inline-flex flex-wrap rounded-lg bg-white/5 p-1 gap-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          disabled={o.disabled}
+          onClick={() => onChange(o.value)}
+          className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all disabled:opacity-40 ${value === o.value ? "bg-[#FFFF00] text-black" : "text-gray-400 hover:text-white"}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The clickable area drawn over a flyer (% of the image). */
+function AreaOutline({ area, accent }: { area: PopupArea; accent: string }) {
+  return (
+    <span
+      className="absolute pointer-events-none"
+      style={{
+        left: `${area.left}%`,
+        top: `${area.top}%`,
+        width: `${area.width}%`,
+        height: `${area.height}%`,
+        border: `2px dashed ${accent}`,
+        background: `${accent}33`,
+        borderRadius: 6,
+      }}
+    />
+  );
+}
+
+/** A small, still copy of the pop-up, updated as the form changes. */
+function PopupMock({ slides, accent, index, onSelect }: { slides: PopupSlide[]; accent: string; index: number; onSelect: (i: number) => void }) {
+  const s = slides[index];
+  if (!s) return null;
+  const cta = s.cta;
+  return (
+    <div className="rounded-2xl overflow-hidden border bg-[#050505]" style={{ borderColor: `${accent}40`, boxShadow: `0 0 40px ${accent}1a` }}>
+      {s.image ? (
+        <div className="relative">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={s.image} alt="" className="block w-full h-auto" />
+          {cta.kind !== "none" && cta.placement === "area" && cta.area && <AreaOutline area={cta.area} accent={accent} />}
+        </div>
+      ) : (
+        <div className="aspect-[4/5] flex items-center justify-center text-gray-600 text-xs">Upload flyer {index + 1}</div>
+      )}
+      {(slides.length > 1 || (cta.kind !== "none" && cta.placement === "button") || s.caption) && (
+        <div className="px-3 py-3 space-y-2.5">
+          {cta.kind !== "none" && cta.placement === "button" && (
+            <div className="rounded-full py-2.5 text-center text-xs font-bold uppercase tracking-widest text-black truncate px-3" style={{ background: accent }}>
+              {cta.label || "Button text"}
+            </div>
+          )}
+          {slides.length > 1 && (
+            <div className="flex justify-center gap-1.5">
+              {slides.map((_, k) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-label={`Show flyer ${k + 1}`}
+                  onClick={() => onSelect(k)}
+                  className="h-1.5 rounded-full transition-all"
+                  style={{ width: k === index ? 22 : 8, background: k === index ? accent : "rgba(255,255,255,0.25)" }}
+                />
+              ))}
+            </div>
+          )}
+          {s.caption && <p className="text-center text-[11px] text-gray-300">{s.caption}</p>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function SlideEditor({
@@ -500,6 +592,9 @@ function SlideEditor({
   count,
   slide,
   accent,
+  clicks,
+  selected,
+  onSelect,
   onChange,
   onMove,
   onRemove,
@@ -508,72 +603,86 @@ function SlideEditor({
   count: number;
   slide: PopupSlide;
   accent: string;
+  /** Saved pop-ups: clicks on this flyer */
+  clicks: number | null;
+  selected: boolean;
+  onSelect: () => void;
   onChange: (change: (s: PopupSlide) => PopupSlide) => void;
   onMove: (d: number) => void;
   onRemove: () => void;
 }) {
+  const [marking, setMarking] = useState(false);
+  const [more, setMore] = useState(false);
   const cta = slide.cta;
   const setCta = (c: Partial<PopupSlide["cta"]>) => onChange((s) => ({ ...s, cta: { ...s.cta, ...c } }));
+  const marked = !!cta.area && cta.area.width >= 2 && cta.area.height >= 2;
+  const iconBtn = "w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:text-white disabled:opacity-30";
+
   return (
-    <div className="rounded-xl border border-white/8 p-4 space-y-4">
-      <div className="flex items-center justify-between">
+    <div
+      onFocusCapture={onSelect}
+      onPointerDownCapture={onSelect}
+      className={`rounded-xl border p-4 transition-colors ${selected ? "border-white/20" : "border-white/8"}`}
+    >
+      <div className="flex items-center gap-2 mb-3">
         <p className="text-[10px] text-[#FFFF00] uppercase tracking-widest font-bold">Flyer {index + 1}</p>
-        <div className="flex gap-1">
-          <button onClick={() => onMove(-1)} disabled={index === 0} aria-label="Move up" className="w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-white disabled:opacity-30">
+        {clicks !== null && (
+          <span className="flex items-center gap-1 text-[11px] text-gray-500">
+            <MousePointerClick className="w-3 h-3" /> {clicks.toLocaleString()} click{clicks === 1 ? "" : "s"}
+          </span>
+        )}
+        <div className="ml-auto flex">
+          <button onClick={() => onMove(-1)} disabled={index === 0} aria-label="Move up" className={iconBtn}>
             <ArrowUp className="w-3.5 h-3.5" />
           </button>
-          <button onClick={() => onMove(1)} disabled={index === count - 1} aria-label="Move down" className="w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-white disabled:opacity-30">
+          <button onClick={() => onMove(1)} disabled={index === count - 1} aria-label="Move down" className={iconBtn}>
             <ArrowDown className="w-3.5 h-3.5" />
           </button>
           {count > 1 && (
-            <button onClick={onRemove} aria-label="Remove flyer" className="w-8 h-8 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 hover:text-[#FF3333]">
+            <button onClick={onRemove} aria-label="Remove flyer" className={`${iconBtn} hover:!text-[#FF3333]`}>
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-4">
-        <div className="space-y-2">
-          {cta.kind !== "none" && cta.placement === "area" && slide.image ? (
-            <AreaPicker image={slide.image} area={cta.area} accent={accent} onChange={(area) => setCta({ area })} />
-          ) : (
-            <ImageUpload value={slide.image} onChange={(image) => onChange((s) => ({ ...s, image }))} folder="events/popups" noCrop hint="The flyer, any shape. Big images are shrunk on upload." />
-          )}
-          {cta.kind !== "none" && cta.placement === "area" && slide.image && (
-            <div className="flex gap-2 flex-wrap">
-              <button onClick={() => setCta({ area: { left: 0, top: 0, width: 100, height: 100 } })} className={chipCls(false)}>
-                Whole flyer
-              </button>
-              <button onClick={() => onChange((s) => ({ ...s, image: "" }))} className={chipCls(false)}>
+      <div className="flex flex-col sm:flex-row gap-4">
+        {/* Flyer image */}
+        <div className="sm:w-36 flex-shrink-0">
+          {slide.image ? (
+            <div className="space-y-1.5">
+              <div className="relative rounded-lg overflow-hidden border border-white/10 max-w-[180px] sm:max-w-none">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={slide.image} alt="" className="block w-full h-auto" />
+                {cta.kind !== "none" && cta.placement === "area" && cta.area && <AreaOutline area={cta.area} accent={accent} />}
+              </div>
+              <button onClick={() => onChange((s) => ({ ...s, image: "" }))} className="text-[11px] text-gray-500 hover:text-white underline underline-offset-2">
                 Change image
               </button>
             </div>
+          ) : (
+            <ImageUpload value="" onChange={(image) => onChange((s) => ({ ...s, image }))} folder="events/popups" noCrop hint="Any shape" />
           )}
         </div>
 
-        <div className="space-y-4">
+        {/* What it does */}
+        <div className="flex-1 min-w-0 space-y-3">
           <div>
-            <p className={labelCls}>Button</p>
-            <div className="flex gap-2 flex-wrap">
-              {(
-                [
-                  { kind: "link", label: "Open a link" },
-                  { kind: "checkout", label: "Open ticket checkout" },
-                  { kind: "none", label: "No button" },
-                ] as const
-              ).map((o) => (
-                <button key={o.kind} type="button" onClick={() => setCta({ kind: o.kind })} className={chipCls(cta.kind === o.kind)}>
-                  {o.label}
-                </button>
-              ))}
-            </div>
+            <p className={labelCls}>When someone taps it</p>
+            <Segmented
+              value={cta.kind}
+              onChange={(kind) => setCta({ kind })}
+              options={[
+                { value: "link", label: "Open a link" },
+                { value: "checkout", label: "Open ticket checkout" },
+                { value: "none", label: "Nothing" },
+              ]}
+            />
           </div>
 
           {cta.kind === "link" && (
             <div className="space-y-2">
-              <label className={labelCls}>Link (Instagram, WhatsApp, a partner&apos;s site…)</label>
-              <input value={cta.url ?? ""} onChange={(e) => setCta({ url: e.target.value.trim() })} placeholder="https://" className={inputCls} />
+              <input value={cta.url ?? ""} onChange={(e) => setCta({ url: e.target.value.trim() })} placeholder="https://… (Instagram, WhatsApp, a partner's site)" className={inputCls} />
               <div className="flex gap-2 flex-wrap">
                 {POPUP_LINK_SHORTCUTS.map((l) => (
                   <button key={l.url} type="button" onClick={() => setCta({ url: l.url, label: cta.label || l.label })} className={chipCls(cta.url === l.url)}>
@@ -586,46 +695,129 @@ function SlideEditor({
           {cta.kind === "checkout" && (
             <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
               <input type="checkbox" checked={cta.payWithYousend === true} onChange={(e) => setCta({ payWithYousend: e.target.checked })} className="w-4 h-4 accent-[#FFFF00]" />
-              Open checkout with &quot;Pay with Yousend&quot; picked
+              Have &quot;Pay with Yousend&quot; picked
             </label>
           )}
 
           {cta.kind !== "none" && (
-            <>
-              <div>
-                <p className={labelCls}>Where</p>
-                <div className="flex gap-2 flex-wrap">
-                  <button type="button" onClick={() => setCta({ placement: "button" })} className={chipCls(cta.placement === "button")}>
-                    Button under the flyer
-                  </button>
-                  <button type="button" onClick={() => setCta({ placement: "area" })} disabled={!slide.image} className={`${chipCls(cta.placement === "area")} disabled:opacity-40`}>
-                    Over the flyer&apos;s own button
-                  </button>
-                </div>
-                {cta.placement === "area" && (
-                  <p className="text-[11px] text-gray-500 mt-1.5">Drag on the flyer to draw the clickable area over its printed button.</p>
+            <div>
+              <p className={labelCls}>Button</p>
+              <Segmented
+                value={cta.placement}
+                onChange={(placement) => {
+                  setCta({ placement });
+                  if (placement === "area" && !marked && slide.image) setMarking(true);
+                }}
+                options={[
+                  { value: "button", label: "Add a button" },
+                  { value: "area", label: "Use the flyer's own button", disabled: !slide.image },
+                ]}
+              />
+              <div className="mt-2">
+                {cta.placement === "button" ? (
+                  <input
+                    value={cta.label}
+                    onChange={(e) => setCta({ label: e.target.value })}
+                    placeholder={cta.kind === "checkout" ? "Button text, e.g. Buy tickets" : "Button text, e.g. Follow us"}
+                    maxLength={60}
+                    className={inputCls}
+                  />
+                ) : (
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <button type="button" onClick={() => setMarking(true)} className={ghostBtn}>
+                      <MousePointerClick className="w-3.5 h-3.5" /> {marked ? "Move the button area" : "Mark the button"}
+                    </button>
+                    {marked ? (
+                      <span className="flex items-center gap-1 text-[11px] text-[#00FF41]">
+                        <Check className="w-3 h-3" /> Marked
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[#FF9F1C]">Not marked yet</span>
+                    )}
+                  </div>
                 )}
               </div>
-              <div>
-                <label className={labelCls}>{cta.placement === "button" ? "Button text" : "What the area does (for screen readers)"}</label>
-                <input
-                  value={cta.label}
-                  onChange={(e) => setCta({ label: e.target.value })}
-                  placeholder={cta.kind === "checkout" ? "Buy tickets" : "Follow us on Instagram"}
-                  maxLength={60}
-                  className={inputCls}
-                />
-              </div>
-            </>
+            </div>
           )}
 
           <div>
-            <label className={labelCls}>Line under the flyer (optional)</label>
-            <input value={slide.caption} onChange={(e) => onChange((s) => ({ ...s, caption: e.target.value }))} maxLength={200} className={inputCls} />
+            <button type="button" onClick={() => setMore((m) => !m)} className="flex items-center gap-1 text-[11px] text-gray-500 hover:text-white">
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${more ? "rotate-180" : ""}`} /> More
+              {!more && (slide.caption ? " · has a line under it" : "")}
+            </button>
+            {more && (
+              <div className="space-y-3 mt-3">
+                <div>
+                  <label className={labelCls}>Line under the flyer (optional)</label>
+                  <input value={slide.caption} onChange={(e) => onChange((s) => ({ ...s, caption: e.target.value }))} maxLength={200} className={inputCls} />
+                </div>
+                {cta.kind !== "none" && cta.placement === "area" && (
+                  <div>
+                    <label className={labelCls}>What the button does (read out to blind visitors)</label>
+                    <input value={cta.label} onChange={(e) => setCta({ label: e.target.value })} maxLength={60} placeholder="e.g. Request your Yousend card" className={inputCls} />
+                  </div>
+                )}
+                <div>
+                  <label className={labelCls}>The flyer&apos;s words (read out to blind visitors)</label>
+                  <textarea value={slide.alt} onChange={(e) => onChange((s) => ({ ...s, alt: e.target.value }))} rows={3} maxLength={600} className={inputCls} />
+                </div>
+              </div>
+            )}
           </div>
+        </div>
+      </div>
+
+      {marking && slide.image && (
+        <MarkButtonDialog
+          image={slide.image}
+          area={cta.area}
+          accent={accent}
+          onClose={() => setMarking(false)}
+          onDone={(area) => {
+            setCta({ area });
+            setMarking(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Big flyer to drag a box over its printed button. */
+function MarkButtonDialog({ image, area, accent, onClose, onDone }: { image: string; area?: PopupArea; accent: string; onClose: () => void; onDone: (a: PopupArea) => void }) {
+  const [value, setValue] = useState<PopupArea | undefined>(area);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const ok = !!value && value.width >= 2 && value.height >= 2;
+  return (
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/85 p-4" role="dialog" aria-modal="true" aria-label="Mark the button">
+      <div className="bg-[#0a0a0a] border border-white/10 rounded-2xl overflow-hidden max-w-3xl w-full">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-white/8">
           <div>
-            <label className={labelCls}>The flyer&apos;s text (for screen readers)</label>
-            <textarea value={slide.alt} onChange={(e) => onChange((s) => ({ ...s, alt: e.target.value }))} rows={2} maxLength={600} className={inputCls} />
+            <p className="text-xs font-bold uppercase tracking-widest text-white">Mark the button</p>
+            <p className="text-[11px] text-gray-500 mt-0.5">Drag a box over the button printed on the flyer. Tapping inside the box does the action.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-gray-500 hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-4 flex justify-center bg-black/40">
+          <AreaPicker image={image} area={value} accent={accent} onChange={setValue} />
+        </div>
+        <div className="flex gap-2 px-5 py-3 border-t border-white/8 items-center">
+          <button type="button" onClick={() => setValue({ left: 0, top: 0, width: 100, height: 100 })} className={chipCls(false)}>
+            Whole flyer
+          </button>
+          <div className="ml-auto flex gap-2">
+            <button type="button" onClick={onClose} className={ghostBtn}>
+              Cancel
+            </button>
+            <button type="button" disabled={!ok} onClick={() => value && onDone(value)} className="px-4 py-2 rounded-lg bg-[#FFFF00] text-black text-xs font-bold uppercase tracking-widest disabled:opacity-40">
+              Done
+            </button>
           </div>
         </div>
       </div>
@@ -642,13 +834,16 @@ function AreaPicker({ image, area, accent, onChange }: { image: string; area?: P
     const clamp = (v: number) => Math.min(100, Math.max(0, v));
     return { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) };
   };
-  const rect = drag
+  const dragRect = drag
     ? { left: Math.min(drag.x0, drag.x), top: Math.min(drag.y0, drag.y), width: Math.abs(drag.x - drag.x0), height: Math.abs(drag.y - drag.y0) }
-    : area;
+    : null;
+  // A tap without dragging keeps the box that's there
+  const drawing = !!dragRect && (dragRect.width >= 1 || dragRect.height >= 1);
+  const rect = drawing ? dragRect : area;
   return (
     <div
       ref={box}
-      className="relative rounded-lg overflow-hidden border border-white/10 cursor-crosshair select-none touch-none"
+      className="relative inline-block rounded-lg overflow-hidden border border-white/10 cursor-crosshair select-none touch-none"
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
         const p = point(e);
@@ -660,29 +855,17 @@ function AreaPicker({ image, area, accent, onChange }: { image: string; area?: P
         setDrag({ ...drag, x: p.x, y: p.y });
       }}
       onPointerUp={() => {
-        if (drag && rect && rect.width >= 1 && rect.height >= 1) {
+        if (drawing && dragRect && dragRect.width >= 1 && dragRect.height >= 1) {
           const r1 = (v: number) => Math.round(v * 10) / 10;
-          onChange({ left: r1(rect.left), top: r1(rect.top), width: r1(rect.width), height: r1(rect.height) });
+          onChange({ left: r1(dragRect.left), top: r1(dragRect.top), width: r1(dragRect.width), height: r1(dragRect.height) });
         }
         setDrag(null);
       }}
+      onPointerCancel={() => setDrag(null)}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={image} alt="" draggable={false} className="block w-full h-auto pointer-events-none" />
-      {rect && (
-        <span
-          className="absolute pointer-events-none"
-          style={{
-            left: `${rect.left}%`,
-            top: `${rect.top}%`,
-            width: `${rect.width}%`,
-            height: `${rect.height}%`,
-            border: `2px dashed ${accent}`,
-            background: `${accent}33`,
-            borderRadius: 6,
-          }}
-        />
-      )}
+      <img src={image} alt="" draggable={false} className="block w-auto h-auto max-w-full max-h-[65vh] pointer-events-none" />
+      {rect && <AreaOutline area={rect} accent={accent} />}
     </div>
   );
 }
