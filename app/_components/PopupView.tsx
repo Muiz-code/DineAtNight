@@ -228,6 +228,7 @@ function CtaControl({
   children?: React.ReactNode;
 }) {
   const still = useReducedMotion();
+  const labelBelow = (slide.cta.area?.top ?? 100) < 6;
   const label = slide.cta.label || (slide.cta.kind === "checkout" ? "Buy tickets" : "Open link");
   const ring = `0 0 0 2px ${accent}, 0 0 24px ${accent}88`;
   const common = {
@@ -250,14 +251,21 @@ function CtaControl({
         animate={still ? { opacity: 0.8 } : { opacity: [0, 1, 0] }}
         transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
       />
-      <motion.span
+      {/* Sits on the area's top edge so it never covers the flyer's own text (bottom edge if the area is at the very top) */}
+      <span
         aria-hidden
-        className="pointer-events-none absolute bottom-1 right-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 shadow-lg ring-1 ring-white/25"
-        animate={still ? undefined : { y: [0, -3, 0], scale: [1, 0.9, 1] }}
-        transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
+        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${labelBelow ? "bottom-0 translate-y-1/2" : "top-0 -translate-y-1/2"}`}
       >
-        <Pointer className="h-4 w-4" style={{ color: accent }} />
-      </motion.span>
+        <motion.span
+          className="flex items-center gap-1 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-bold uppercase tracking-wider text-black"
+          style={{ background: accent, boxShadow: `0 2px 10px rgba(0,0,0,0.45), 0 0 12px ${accent}88` }}
+          animate={still ? undefined : { y: [0, -3, 0] }}
+          transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
+        >
+          <Pointer className="h-3.5 w-3.5" />
+          Click here
+        </motion.span>
+      </span>
     </>
   ) : (
     children
