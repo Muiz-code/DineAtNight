@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, Expand, ExternalLink, Eye, Megaphone, MousePointerClick, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Expand, ExternalLink, Eye, Megaphone, MousePointerClick, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import ImageUpload from "@/app/_components/ImageUpload";
 import PopupView, { loadPopupImages } from "@/app/_components/PopupView";
 import { logAdminAction } from "@/lib/adminLog";
@@ -79,11 +79,22 @@ const fieldsOf = (d: Draft) => ({
   slides: d.slides,
 });
 
+/** List filter tabs (Scheduled counts as Live) */
+const LIST_TABS = [
+  { key: "all", label: "All", accent: "#FFFF00" },
+  { key: "live", label: "Live", accent: "#00FF41" },
+  { key: "draft", label: "Draft", accent: "#888888" },
+  { key: "paused", label: "Paused", accent: "#FF9F1C" },
+  { key: "ended", label: "Ended", accent: "#FF3333" },
+] as const;
+type ListTab = (typeof LIST_TABS)[number]["key"];
+const tabOf = (status: ReturnType<typeof popupStatusLabel>): ListTab =>
+  status === "Live" || status === "Scheduled" ? "live" : status === "Draft" ? "draft" : status === "Paused" ? "paused" : "ended";
+
 function StatusPill({ status }: { status: ReturnType<typeof popupStatusLabel> }) {
   const c = STATUS_COLORS[status];
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest" style={{ color: c, background: `${c}14` }}>
-      <span className="w-1.5 h-1.5 rounded-full" style={{ background: c }} />
+    <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full" style={{ color: c, background: `${c}22` }}>
       {status}
     </span>
   );
@@ -101,6 +112,7 @@ export default function PopupsPage() {
   /** The flyer shown in the side preview */
   const [active, setActive] = useState(0);
   const [now, setNow] = useState(() => Date.now());
+  const [listTab, setListTab] = useState<ListTab>("all");
   const { confirm, dialog } = useConfirm();
   const router = useRouter();
 
@@ -198,23 +210,23 @@ export default function PopupsPage() {
     if (ok) await save("live");
   };
 
-  const remove = async () => {
-    if (!current) return;
+  const remove = async (row: Row | null = current) => {
+    if (!row) return;
     const ok = await confirm({
-      title: `Delete "${current.name}"?`,
+      title: `Delete "${row.name}"?`,
       message: "It comes off the site straight away, and its view and click counts are deleted too. This can't be undone.",
       confirmLabel: "Delete",
       danger: true,
     });
     if (!ok) return;
     try {
-      const res = await adminFetch(`/api/admin/popups/${encodeURIComponent(current.id)}`, { method: "DELETE" });
+      const res = await adminFetch(`/api/admin/popups/${encodeURIComponent(row.id)}`, { method: "DELETE" });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         toast.error(data.error ?? "Couldn't delete the pop-up. Please try again.");
         return;
       }
-      await logAdminAction("DELETE_POPUP", `Deleted pop-up "${current.name}"`, { type: "popup", id: current.id, name: current.name });
+      await logAdminAction("DELETE_POPUP", `Deleted pop-up "${row.name}"`, { type: "popup", id: row.id, name: row.name });
       toast.success("Pop-up deleted");
       setEditing(null);
       await load();
@@ -250,30 +262,90 @@ export default function PopupsPage() {
 
   // ── List ──
   if (!editing) {
+    const counts = Object.fromEntries(LIST_TABS.map((t) => [t.key, 0])) as Record<ListTab, number>;
+    for (const r of rows) {
+      counts.all++;
+      counts[tabOf(popupStatusLabel(r, now))]++;
+    }
+    const shownRows = listTab === "all" ? rows : rows.filter((r) => tabOf(popupStatusLabel(r, now)) === listTab);
+    const iconBtn = "w-9 h-9 rounded-lg border border-white/10 flex items-center justify-center text-gray-400 transition-all";
     return (
-      <div className="space-y-6 max-w-4xl">
+      <div className="w-full space-y-6">
         {dialog}
-        <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="flex items-start sm:items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-white">Pop-ups</h1>
-            <p className="text-gray-500 text-sm mt-1">Flyers that pop up on the site. Each one counts its views and clicks.</p>
+            <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Pop-ups</h1>
+            <p className="text-gray-600 text-sm mt-0.5">Flyers that pop up on the site, with their views and clicks</p>
           </div>
-          <button onClick={() => openEditor(null)} className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FFFF00] text-black text-xs font-bold uppercase tracking-widest">
-            <Plus className="w-4 h-4" /> New pop-up
-          </button>
+          <motion.button
+            onClick={() => openEditor(null)}
+            className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-bold uppercase tracking-widest text-black flex-shrink-0"
+            style={{ background: "#FFFF00", boxShadow: "0 0 20px rgba(255,255,0,0.4)" }}
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.97 }}
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden xs:inline">New Pop-up</span>
+            <span className="xs:hidden">New</span>
+          </motion.button>
         </div>
+
+        {/* Tabs, scrollable on mobile */}
+        <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
+          <div className="flex gap-1 p-1 rounded-xl border border-white/8 bg-white/[0.02] w-fit min-w-max">
+            {LIST_TABS.map(({ key, label, accent }) => {
+              const on = listTab === key;
+              return (
+                <button
+                  key={key}
+                  onClick={() => setListTab(key)}
+                  className="relative flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-bold uppercase tracking-widest transition-all duration-200"
+                  style={{ color: on ? accent : "rgba(255,255,255,0.3)", background: on ? `${accent}12` : "transparent" }}
+                >
+                  {label}
+                  <span
+                    className="text-[10px] px-1.5 py-0.5 rounded-full font-bold"
+                    style={{ background: on ? `${accent}25` : "rgba(255,255,255,0.06)", color: on ? accent : "rgba(255,255,255,0.3)" }}
+                  >
+                    {counts[key]}
+                  </span>
+                  {on && (
+                    <motion.span
+                      layoutId="popup-tab-underline"
+                      className="absolute bottom-0 left-3 right-3 h-px rounded-full"
+                      style={{ background: accent, boxShadow: `0 0 8px ${accent}` }}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {loading ? (
-          <p className="text-gray-500 text-sm">Loading…</p>
+          <div className="flex items-center justify-center h-48">
+            <div className="w-8 h-8 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
+          </div>
         ) : loadError ? (
-          <p className="text-[#FF3333] text-sm">{loadError}</p>
-        ) : rows.length === 0 ? (
-          <div className="rounded-xl border border-white/8 p-10 text-center space-y-2">
-            <Megaphone className="w-8 h-8 text-gray-600 mx-auto" />
-            <p className="text-gray-400 text-sm">No pop-ups yet.</p>
+          <div className="text-center py-16 space-y-3">
+            <p className="text-gray-500 text-sm">{loadError}</p>
+            <button onClick={() => void load()} className="px-4 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
+              Try again
+            </button>
+          </div>
+        ) : shownRows.length === 0 ? (
+          <div className="rounded-xl border border-dashed py-16 text-center" style={{ borderColor: "rgba(255,255,255,0.1)" }}>
+            <Megaphone className="w-7 h-7 text-gray-700 mx-auto mb-3" />
+            <p className="text-gray-600 text-sm">{rows.length ? "No pop-ups here." : "No pop-ups yet."}</p>
+            {!rows.length && (
+              <button onClick={() => openEditor(null)} className="mt-4 text-[#FFFF00] text-sm underline">
+                Make your first pop-up
+              </button>
+            )}
           </div>
         ) : (
-          <div className="rounded-xl border border-white/8 divide-y divide-white/5 overflow-hidden">
-            {rows.map((r) => {
+          <motion.div key={listTab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="space-y-3">
+            {shownRows.map((r) => {
               const status = popupStatusLabel(r, now);
               const stats = [
                 { label: "Views", value: r.stats.views.toLocaleString() },
@@ -281,33 +353,59 @@ export default function PopupsPage() {
                 { label: "Click rate", value: clickRate(r.stats) },
               ];
               return (
-                <button key={r.id} onClick={() => openEditor(r)} className="w-full flex items-center gap-4 p-3 sm:p-4 text-left hover:bg-white/[0.03] transition-colors">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {r.slides[0]?.image ? <img src={r.slides[0].image} alt="" className="w-12 h-12 rounded-lg object-cover flex-shrink-0" /> : <div className="w-12 h-12 rounded-lg bg-white/5 flex-shrink-0" />}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-white font-bold truncate">{r.name}</p>
+                <div key={r.id} className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-3 sm:p-4 flex items-start sm:items-center gap-3 sm:gap-5 hover:border-white/15 transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => openEditor(r)}
+                    aria-label={`Edit ${r.name}`}
+                    className="relative w-20 h-20 sm:w-[4.5rem] sm:h-[4.5rem] rounded-lg overflow-hidden flex-shrink-0 bg-white/[0.03]"
+                  >
+                    {r.slides[0]?.image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={r.slides[0].image} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
+                    ) : (
+                      <Megaphone className="w-6 h-6 text-gray-700 absolute inset-0 m-auto" />
+                    )}
+                  </button>
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="min-w-0">
                       <StatusPill status={status} />
+                      <button type="button" onClick={() => openEditor(r)} className="block text-left max-w-full">
+                        <h3 className="text-white font-bold text-base leading-snug truncate mt-1.5 hover:text-[#FFFF00] transition-colors">{r.name}</h3>
+                      </button>
+                      <p className="text-gray-500 text-xs mt-0.5 truncate">
+                        {pagesLabel(r.pages)} · {r.slides.length} flyer{r.slides.length === 1 ? "" : "s"}
+                        {r.endsAt ? ` · until ${dateLabel(r.endsAt)}` : ""}
+                      </p>
                     </div>
-                    <p className="text-gray-500 text-xs truncate mt-0.5">
-                      {pagesLabel(r.pages)} · {r.slides.length} flyer{r.slides.length === 1 ? "" : "s"}
-                      {r.endsAt ? ` · until ${dateLabel(r.endsAt)}` : ""}
-                      <span className="sm:hidden"> · {stats[0].value} views · {stats[1].value} clicks</span>
-                    </p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 sm:hidden">
+                      {stats.map((st) => (
+                        <p key={st.label} className="text-xs text-gray-500 whitespace-nowrap">
+                          <span className="text-white font-bold tabular-nums">{st.value}</span> {st.label.toLowerCase()}
+                        </p>
+                      ))}
+                    </div>
                   </div>
-                  <div className="hidden sm:flex gap-6 text-right">
-                    {stats.map((s) => (
-                      <div key={s.label} className="w-16">
-                        <p className="text-white font-bold text-sm">{s.value}</p>
-                        <p className="text-[10px] text-gray-500 uppercase tracking-widest">{s.label}</p>
+                  <div className="hidden sm:flex gap-6">
+                    {stats.map((st) => (
+                      <div key={st.label} className="text-right min-w-[4rem]">
+                        <p className="text-white font-bold text-sm tabular-nums">{st.value}</p>
+                        <p className="text-[10px] text-gray-600 uppercase tracking-widest">{st.label}</p>
                       </div>
                     ))}
                   </div>
-                  <ChevronRight className="w-4 h-4 text-gray-600 flex-shrink-0" />
-                </button>
+                  <div className="flex flex-col sm:flex-row items-center gap-2">
+                    <button onClick={() => openEditor(r)} title="Edit" aria-label={`Edit ${r.name}`} className={`${iconBtn} hover:text-white hover:border-white/30`}>
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => void remove(r)} title="Delete" aria-label={`Delete ${r.name}`} className={`${iconBtn} hover:text-[#FF3333] hover:border-[#FF3333]/30`}>
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
               );
             })}
-          </div>
+          </motion.div>
         )}
       </div>
     );
@@ -318,7 +416,7 @@ export default function PopupsPage() {
   const isLive = current?.status === "live";
   const shown = Math.min(active, draft.slides.length - 1);
   return (
-    <div className="max-w-6xl">
+    <div className="w-full">
       {dialog}
 
       {/* Top bar: stays in view while scrolling */}
@@ -327,7 +425,7 @@ export default function PopupsPage() {
           <ArrowLeft className="w-4 h-4" />
         </button>
         <div className="min-w-0 flex-1">
-          <p className="text-white font-bold truncate">{draft.name.trim() || (current ? current.name : "New pop-up")}</p>
+          <p className="text-white font-bold uppercase tracking-widest truncate">{draft.name.trim() || (current ? current.name : "New pop-up")}</p>
           <div className="flex items-center gap-2 mt-0.5">
             <StatusPill status={status} />
             {dirty && current && <span className="text-[11px] text-[#FFFF00]">Unsaved changes</span>}
@@ -449,7 +547,7 @@ export default function PopupsPage() {
           )}
 
           {current && (
-            <button onClick={remove} className="flex items-center gap-2 text-gray-500 hover:text-[#FF3333] text-xs font-bold uppercase tracking-widest pt-2">
+            <button onClick={() => remove()} className="flex items-center gap-2 text-gray-500 hover:text-[#FF3333] text-xs font-bold uppercase tracking-widest pt-2">
               <Trash2 className="w-3.5 h-3.5" /> Delete this pop-up
             </button>
           )}
