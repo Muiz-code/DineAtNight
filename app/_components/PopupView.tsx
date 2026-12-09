@@ -228,7 +228,10 @@ function CtaControl({
   children?: React.ReactNode;
 }) {
   const still = useReducedMotion();
-  const labelBelow = (slide.cta.area?.top ?? 100) < 6;
+  const area = slide.cta.area;
+  // Where "Click here" goes: beside the area pointing right when there's room on its left (flyers usually have art
+  // there, not text), otherwise above it pointing down, or below it pointing up when the area is at the very top.
+  const side: "left" | "top" | "bottom" = !area ? "top" : area.left >= 30 ? "left" : area.top >= 12 ? "top" : "bottom";
   const label = slide.cta.label || (slide.cta.kind === "checkout" ? "Buy tickets" : "Open link");
   const ring = `0 0 0 2px ${accent}, 0 0 24px ${accent}88`;
   const common = {
@@ -251,19 +254,39 @@ function CtaControl({
         animate={still ? { opacity: 0.8 } : { opacity: [0, 1, 0] }}
         transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
       />
-      {/* Sits on the area's top edge so it never covers the flyer's own text (bottom edge if the area is at the very top) */}
+      {/* A small "Click here" bubble outside the area whose tail touches its edge and points at it, so it never
+          covers the button's text. Dark with an accent outline so it shows even on a button the accent's colour. */}
       <span
         aria-hidden
-        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 ${labelBelow ? "bottom-0 translate-y-1/2" : "top-0 -translate-y-1/2"}`}
+        className={`pointer-events-none absolute ${
+          side === "left"
+            ? "right-full top-1/2 -translate-y-1/2 translate-x-[2px]"
+            : side === "top"
+              ? "bottom-full left-1/2 -translate-x-1/2 translate-y-[2px]"
+              : "top-full left-1/2 -translate-x-1/2 -translate-y-[2px]"
+        }`}
       >
         <motion.span
-          className="flex items-center gap-1 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-bold uppercase tracking-wider text-black"
-          style={{ background: accent, boxShadow: `0 2px 10px rgba(0,0,0,0.45), 0 0 12px ${accent}88` }}
-          animate={still ? undefined : { y: [0, -3, 0] }}
-          transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
+          className={`flex items-center ${side === "left" ? "flex-row" : side === "top" ? "flex-col" : "flex-col-reverse"}`}
+          animate={still ? undefined : side === "left" ? { x: [0, 3, 0] } : { y: side === "top" ? [0, 3, 0] : [0, -3, 0] }}
+          transition={still ? undefined : { duration: 1.4, repeat: Infinity, repeatDelay: 0.3, ease: "easeInOut" }}
         >
-          <Pointer className="h-3.5 w-3.5" />
-          Click here
+          <span
+            className="flex items-center gap-1 whitespace-nowrap rounded-full bg-[#0a0a0a] py-1 pl-2 pr-2.5 text-[10px] font-bold uppercase leading-none tracking-wider text-white"
+            style={{ border: `1.5px solid ${accent}`, boxShadow: `0 3px 10px rgba(0,0,0,0.5), 0 0 10px ${accent}55` }}
+          >
+            <Pointer className={`h-3 w-3 ${side === "left" ? "rotate-90" : side === "top" ? "rotate-180" : ""}`} style={{ color: accent }} />
+            Click here
+          </span>
+          {side === "left" ? (
+            <svg width="7" height="12" viewBox="0 0 7 12" className="-ml-px">
+              <path d="M0.5 0 L6.5 6 L0.5 12" fill="#0a0a0a" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg width="12" height="7" viewBox="0 0 12 7" className={side === "top" ? "-mt-px" : "-mb-px rotate-180"}>
+              <path d="M0 0.5 L6 6.5 L12 0.5" fill="#0a0a0a" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
+            </svg>
+          )}
         </motion.span>
       </span>
     </>
