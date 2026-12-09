@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence } from "framer-motion";
 import PopupView, { loadPopupImages } from "./PopupView";
 import { isScrollLocked } from "@/lib/useScrollLock";
+import { popupGate } from "@/lib/popupGate";
 import { OPEN_CHECKOUT_EVENT, popupPageFor, type PopupSlide, type PublicPopup } from "@/lib/popups";
 
 /** Each pop-up shows once per visit (browser tab session). */
@@ -22,8 +23,10 @@ function send(id: string, body: Record<string, unknown>) {
 }
 
 /**
- * Site pop-ups from Admin → Pop-ups, on the pages each one is set for. One per page view: when several
- * share a page, a random one the visitor hasn't seen this visit, then another on their next page view.
+ * Site pop-ups from Admin → Pop-ups, on the pages each one is set for. At most one per page load
+ * (lib/popupGate.ts): moving around the site after one has shown brings no more until a reload or a
+ * later visit. When several share a page, it's a random one the visitor hasn't seen this visit.
+ * The newsletter sign-up waits for it (lib/popupGate.ts).
  * `?popup_preview=<id>` shows one to a signed-in admin whatever its status
  * (not counted).
  */
@@ -36,9 +39,11 @@ export default function SitePopups() {
     const params = new URLSearchParams(window.location.search);
     if (params.has("door")) sessionStorage.setItem(OFF_KEY, "1");
     const previewId = params.get("popup_preview");
-    if (!previewId && (sessionStorage.getItem(OFF_KEY) || !popupPageFor(pathname))) return;
+    if (!previewId && (sessionStorage.getItem(OFF_KEY) || !popupPageFor(pathname) || popupGate.shownThisLoad())) return;
 
+    popupGate.checking();
     let cancelled = false;
+    let opened = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     (async () => {
       try {
@@ -49,13 +54,17 @@ export default function SitePopups() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           if (previewId) console.error("[popups] preview failed:", data.error ?? res.status);
+          popupGate.none();
           return;
         }
         const list: PublicPopup[] = Array.isArray(data.popups) ? data.popups : [];
         // Several on one page: a random one of those this visitor hasn't seen yet, so each gets a fair share
         const unseen = list.filter((p) => !sessionStorage.getItem(SEEN_KEY + p.id));
         const next = previewId ? list[0] : unseen[Math.floor(Math.random() * unseen.length)];
-        if (!next || cancelled) return;
+        if (!next || cancelled) {
+          popupGate.none();
+          return;
+        }
         const started = Date.now();
         const aspects = await loadPopupImages(next);
         // Never on top of checkout or another modal: wait until it's closed
@@ -65,6 +74,8 @@ export default function SitePopups() {
             timer = setTimeout(open, 1000);
             return;
           }
+          opened = true;
+          popupGate.opened();
           if (!previewId) {
             sessionStorage.setItem(SEEN_KEY + next.id, "1");
             send(next.id, { type: "view" });
@@ -74,15 +85,22 @@ export default function SitePopups() {
         timer = setTimeout(open, Math.max(0, MIN_DELAY_MS - (Date.now() - started)));
       } catch (err) {
         console.error("[popups] load failed:", err);
+        popupGate.none();
       }
     })();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (!opened) popupGate.none();
     };
   }, [pathname]);
 
   const current = shown && shown.path === pathname ? shown : null;
+  // Closed by any route (the X, its button, or leaving the page): the newsletter may follow after a gap
+  const isOpen = !!current;
+  useEffect(() => {
+    if (isOpen) return () => popupGate.closed();
+  }, [isOpen]);
 
   const close = () => {
     if (current && !current.preview) send(current.popup.id, { type: "close" });

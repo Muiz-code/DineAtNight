@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import LordIcon from "./LordIcon";
 import { track } from "@vercel/analytics";
 import { useScrollLock } from "@/lib/useScrollLock";
+import { popupGate } from "@/lib/popupGate";
 
 const STORAGE_KEY = "dan_newsletter_seen";
 
@@ -15,10 +16,16 @@ export default function NewsletterModal() {
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "exists">("idle");
   useScrollLock(visible);
 
+  // After 1.5 s, once no site pop-up is being loaded or shown, and not straight after one (lib/popupGate.ts)
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (localStorage.getItem(STORAGE_KEY)) return;
-    const timer = setTimeout(() => setVisible(true), 1500);
+    let timer: ReturnType<typeof setTimeout>;
+    const tryShow = () => {
+      if (popupGate.newsletterMayShow()) setVisible(true);
+      else timer = setTimeout(tryShow, 1000);
+    };
+    timer = setTimeout(tryShow, 1500);
     return () => clearTimeout(timer);
   }, []);
 
