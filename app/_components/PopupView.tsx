@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { ChevronLeft, ChevronRight, Pointer, X } from "lucide-react";
 import { useScrollLock } from "@/lib/useScrollLock";
 import type { PopupSlide, PublicPopup } from "@/lib/popups";
 
@@ -139,6 +139,7 @@ export default function PopupView({
               key={`area-${i}`}
               slide={current}
               accent={accent}
+              hotspot
               onClick={() => onCta(i, current)}
               className="absolute z-[5] block cursor-pointer transition-[background-color,box-shadow] duration-200 hover:bg-white/15 active:bg-white/25  focus-visible:outline-none"
               style={{
@@ -214,6 +215,7 @@ function CtaControl({
   onClick,
   className,
   style,
+  hotspot = false,
   children,
 }: {
   slide: PopupSlide;
@@ -221,13 +223,15 @@ function CtaControl({
   onClick: () => void;
   className: string;
   style: React.CSSProperties;
+  /** A tap area marked on the flyer: shows a pulsing outline and a hand so people know it's tappable. */
+  hotspot?: boolean;
   children?: React.ReactNode;
 }) {
+  const still = useReducedMotion();
   const label = slide.cta.label || (slide.cta.kind === "checkout" ? "Buy tickets" : "Open link");
   const ring = `0 0 0 2px ${accent}, 0 0 24px ${accent}88`;
   const common = {
     "aria-label": children ? undefined : label,
-    title: children ? undefined : label,
     onClick,
     className,
     style,
@@ -236,17 +240,39 @@ function CtaControl({
     onFocus: (e: React.FocusEvent<HTMLElement>) => !children && (e.currentTarget.style.boxShadow = ring),
     onBlur: (e: React.FocusEvent<HTMLElement>) => !children && (e.currentTarget.style.boxShadow = ""),
   };
+  const content = hotspot ? (
+    <>
+      <motion.span
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{ borderRadius: "inherit", boxShadow: `0 0 0 2px ${accent}, 0 0 18px ${accent}aa` }}
+        initial={{ opacity: 0 }}
+        animate={still ? { opacity: 0.8 } : { opacity: [0, 1, 0] }}
+        transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
+      />
+      <motion.span
+        aria-hidden
+        className="pointer-events-none absolute bottom-1 right-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 shadow-lg ring-1 ring-white/25"
+        animate={still ? undefined : { y: [0, -3, 0], scale: [1, 0.9, 1] }}
+        transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
+      >
+        <Pointer className="h-4 w-4" style={{ color: accent }} />
+      </motion.span>
+    </>
+  ) : (
+    children
+  );
   if (slide.cta.kind === "link" && slide.cta.url) {
     const external = /^https:/i.test(slide.cta.url);
     return (
       <a href={slide.cta.url} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})} {...common}>
-        {children}
+        {content}
       </a>
     );
   }
   return (
     <button type="button" {...common}>
-      {children}
+      {content}
     </button>
   );
 }

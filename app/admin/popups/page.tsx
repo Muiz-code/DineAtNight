@@ -57,6 +57,11 @@ const STATUS_COLORS: Record<ReturnType<typeof popupStatusLabel>, string> = {
 const toDateInput = (ms: number | null) => (ms ? new Date(ms + 60 * 60 * 1000).toISOString().slice(0, 10) : "");
 /** "YYYY-MM-DD" → midnight that day in Lagos. */
 const startOfLagosDay = (d: string) => (d ? Date.parse(`${d}T00:00:00+01:00`) || null : null);
+/** Other live or scheduled pop-ups on any of the same pages. Visitors get one per page view, newest saved first. */
+const sharingPages = (rows: Row[], id: string | null, pages: PopupPage[], now: number) =>
+  rows.filter((r) => r.id !== id && ["Live", "Scheduled"].includes(popupStatusLabel(r, now)) && r.pages.some((p) => pages.includes(p)));
+const quoteNames = (rs: Row[]) => rs.map((r) => `"${r.name}"`).join(", ");
+
 const dateLabel = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", day: "numeric", month: "short" });
 const pagesLabel = (keys: PopupPage[]) => keys.map((k) => POPUP_PAGES.find((p) => p.key === k)?.label ?? k).join(", ");
 
@@ -202,9 +207,22 @@ export default function PopupsPage() {
   const goLive = async () => {
     const problem = draftProblem(draft);
     if (problem) return toast.error(problem);
+    const others = sharingPages(rows, current?.id ?? null, draft.pages, now);
     const ok = await confirm({
       title: "Put this pop-up live?",
-      message: `Visitors on ${pagesLabel(draft.pages)} will see it${draft.startDate ? ` from ${draft.startDate}` : ""}, once per visit. Check the preview first if you haven't.`,
+      message: (
+        <>
+          <p>
+            Visitors on {pagesLabel(draft.pages)} will see it{draft.startDate ? ` from ${draft.startDate}` : ""}, once per visit. Check the preview first if you haven&apos;t.
+          </p>
+          {others.length > 0 && (
+            <p className="mt-3 text-[#FF9F1C]/90">
+              {quoteNames(others)} {others.length === 1 ? "is" : "are"} also on these pages. Visitors only get one pop-up at a time: this one first (it&apos;s the
+              newest), then the next one when they open another page.
+            </p>
+          )}
+        </>
+      ),
       confirmLabel: "Go live",
     });
     if (ok) await save("live");
@@ -377,6 +395,11 @@ export default function PopupsPage() {
                         {pagesLabel(r.pages)} · {r.slides.length} flyer{r.slides.length === 1 ? "" : "s"}
                         {r.endsAt ? ` · until ${dateLabel(r.endsAt)}` : ""}
                       </p>
+                      {(status === "Live" || status === "Scheduled") && sharingPages(rows, r.id, r.pages, now).length > 0 && (
+                        <p className="text-[11px] mt-1 text-[#FF9F1C]/90 leading-snug">
+                          Shares a page with {quoteNames(sharingPages(rows, r.id, r.pages, now))}. Visitors see one at a time, newest first.
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1 sm:hidden">
                       {stats.map((st) => (
