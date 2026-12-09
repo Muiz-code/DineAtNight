@@ -26,7 +26,10 @@ import crypto from "crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { Resend } from "resend";
 import { adminDb, downloadStorageFile } from "./firebase-admin";
-import { generateUnsubscribeUrl } from "./resend";
+import { generateUnsubscribeUrl, renderCheckoutFollowUpForSend, type CheckoutFollowUpKey } from "./resend";
+import { getSiteEmailFields } from "./emailTemplates";
+import type { SiteEmailFields } from "./siteEmailTemplates";
+import { followUpKeyFor, markReminded, paidSince, type CheckoutPerson, type FollowUpChoice } from "./unpaidCheckouts";
 import { broadcastHeaders, renderBroadcastEmail } from "./broadcastEmail";
 import { resolveAttachments, type ResendAttachment } from "./broadcastAttachments";
 import type { EmailAttachment } from "./emailAttachments";
@@ -74,7 +77,13 @@ const CALL_GRACE_MS = 40_000;
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL ?? "hello@dineatnight.com";
 const FROM = `Dine At Night <${FROM_EMAIL}>`;
 
-export type Audience = "subscribers" | "vendors";
+/**
+ * subscribers: the newsletter list · vendors: approved vendors ·
+ * checkouts: people who didn't finish paying (each with their order, `people`) ·
+ * typed: addresses typed or pasted in by an admin
+ */
+export type Audience = "subscribers" | "vendors" | "checkouts" | "typed";
+export const isAudience = (v: unknown): v is Audience => v === "subscribers" || v === "vendors" || v === "checkouts" || v === "typed";
 
 export interface CampaignInput {
   subject: string;
@@ -91,6 +100,10 @@ export interface CampaignInput {
   createdBy: string;
   /** "Resend to new": the Sent item this goes out again for */
   resendOf?: string;
+  /** checkouts: each email's order, in the same order as `emails` */
+  people?: CheckoutPerson[];
+  /** checkouts: send each person a follow-up template instead of the written body */
+  template?: FollowUpChoice;
 }
 
 /** The fields of a campaign doc in `newsletters` this file reads */
@@ -102,6 +115,8 @@ interface CampaignDoc {
   linkLabel?: string;
   audience: Audience;
   attachments: EmailAttachment[];
+  template?: FollowUpChoice;
+  createdBy?: string;
   status: CampaignStatus;
   active: boolean;
   createdAtMs: number;
@@ -120,6 +135,8 @@ interface ChunkDoc {
   /** Positions that were newsletter subscribers when the campaign was created */
   subscribed: number[];
   state: Record<string, string>;
+  /** checkouts: each email's order, by position */
+  people?: CheckoutPerson[];
 }
 
 const db = () => adminDb();
@@ -154,13 +171,16 @@ const docSafe = (email: string) => !email.includes("/");
 export async function createCampaign(input: CampaignInput, now = Date.now()): Promise<{ id: string; total: number }> {
   const seen = new Set<string>();
   const emails: string[] = [];
-  for (const raw of input.emails) {
+  const people: CheckoutPerson[] = [];
+  input.emails.forEach((raw, i) => {
     const email = raw.trim();
     const key = email.toLowerCase();
-    if (!key.includes("@") || seen.has(key)) continue;
+    if (!key.includes("@") || seen.has(key)) return;
     seen.add(key);
     emails.push(email);
-  }
+    if (input.people?.[i]) people.push(input.people[i]);
+  });
+  const withPeople = input.people != null && people.length === emails.length;
   const copies = [...new Set(input.copies.map((c) => c.trim().toLowerCase()))].filter((c) => c.includes("@") && !seen.has(c));
 
   const chunks: string[][] = [];
@@ -182,7 +202,14 @@ export async function createCampaign(input: CampaignInput, now = Date.now()): Pr
   // Recipients first, so a run never finds a campaign without them
   await Promise.all(
     chunks.map((chunk, n) =>
-      chunkRef(id, n).set({ campaignId: id, index: n, emails: chunk, subscribed: subscribed[n], state: {} } satisfies ChunkDoc),
+      chunkRef(id, n).set({
+        campaignId: id,
+        index: n,
+        emails: chunk,
+        subscribed: subscribed[n],
+        state: {},
+        ...(withPeople ? { people: people.slice(n * CHUNK_SIZE, n * CHUNK_SIZE + chunk.length) } : {}),
+      } satisfies ChunkDoc),
     ),
   );
   const progress = computeProgress(
@@ -197,6 +224,7 @@ export async function createCampaign(input: CampaignInput, now = Date.now()): Pr
     attachments: input.attachments,
     ...(input.linkUrl ? { linkUrl: input.linkUrl, linkLabel: input.linkLabel ?? "" } : {}),
     audience: input.audience,
+    ...(input.template && withPeople ? { template: input.template } : {}),
     // The Sent tab orders by sentAt; for a campaign it's when it was created
     sentAt: Timestamp.fromMillis(now),
     createdAtMs: now,
@@ -335,7 +363,7 @@ export async function runCampaign(id: string, opts: RunOptions): Promise<RunOutc
   };
 }
 
-type ChunkMemory = { size: number; emails: string[]; subscribed: Set<number>; state: Record<string, string> };
+type ChunkMemory = { size: number; emails: string[]; subscribed: Set<number>; state: Record<string, string>; people: CheckoutPerson[] };
 
 /** One run of one campaign, holding its lease. */
 class CampaignRun {
@@ -361,6 +389,8 @@ class CampaignRun {
   private mailjetPerCall = MAILJET_MAX_MESSAGES_PER_CALL;
   private lastCall: Partial<Record<EmailProvider, number>> = {};
   private resend: Resend | null = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+  /** Saved wording of the follow-up templates (template sends), loaded once a run */
+  private templateFields = new Map<CheckoutFollowUpKey, SiteEmailFields>();
 
   constructor(
     private id: string,
@@ -530,6 +560,10 @@ class CampaignRun {
       }
       if (giveBack) await releaseNewsletterQuota(reservation, giveBack);
       await this.save(chunk);
+      if (doc.audience === "checkouts") {
+        const refs = group.filter((it) => /^[mr]$/.test(this.stateOf(it)[String(it.pos)] ?? "")).flatMap((it) => this.personOf(it)?.refs ?? []);
+        if (refs.length) await markReminded(refs, doc.createdBy || "email list", this.now()).catch((err) => console.error("[newsletterSender] couldn't note who was reminded:", err));
+      }
     }
   }
 
@@ -541,7 +575,7 @@ class CampaignRun {
     this.chunks = snaps.map((s) => {
       const c = (s.data() ?? {}) as Partial<ChunkDoc>;
       const emails = Array.isArray(c.emails) ? c.emails : [];
-      return { size: emails.length, emails, subscribed: new Set(c.subscribed ?? []), state: { ...(c.state ?? {}) } };
+      return { size: emails.length, emails, subscribed: new Set(c.subscribed ?? []), state: { ...(c.state ?? {}) }, people: Array.isArray(c.people) ? c.people : [] };
     });
     this.loaded = true;
 
@@ -579,12 +613,31 @@ class CampaignRun {
     return true;
   }
 
+  private async fieldsFor(key: CheckoutFollowUpKey): Promise<SiteEmailFields> {
+    const cached = this.templateFields.get(key);
+    if (cached) return cached;
+    const fields = await getSiteEmailFields(key);
+    this.templateFields.set(key, fields);
+    return fields;
+  }
+
+  private personOf(it: WorkItem): CheckoutPerson | undefined {
+    return it.chunk >= 0 ? this.chunks[it.chunk]?.people[it.pos] : undefined;
+  }
+
   private render(items: WorkItem[]): Promise<OutgoingEmail[]> {
     const { doc, id } = this;
     return Promise.all(
       items.map(async (it) => {
         // Everyone gets their own unsubscribe link: the list, vendors and copies
         const unsub = await generateUnsubscribeUrl(it.email);
+        const person = doc.template ? this.personOf(it) : undefined;
+        if (doc.template && person) {
+          // "Use a template": their own name and order, in the saved wording
+          const key = followUpKeyFor(doc.template, person);
+          const r = renderCheckoutFollowUpForSend(key, person, await this.fieldsFor(key), unsub);
+          return { to: it.email, subject: r.subject, html: r.html, text: r.text, headers: r.headers, customId: `${id}-${it.chunk}-${it.pos}` };
+        }
         const { html, text } = renderBroadcastEmail({
           subject: doc.subject,
           bodyHtml: doc.bodyHtml,
@@ -680,6 +733,14 @@ class CampaignRun {
     suppressed.forEach((s, i) => {
       if (s.exists) gone.add(list[i]);
     });
+    if (this.doc.audience === "checkouts") {
+      // Paid since the send was queued: nothing to remind them about
+      const withOrder = list.filter((it) => !gone.has(it) && this.personOf(it));
+      if (withOrder.length) {
+        const paid = await paidSince(withOrder.map((it) => ({ email: it.email, eventId: this.personOf(it)!.eventId, refs: this.personOf(it)!.refs })));
+        withOrder.forEach((it) => paid.has(it.email.trim().toLowerCase()) && gone.add(it));
+      }
+    }
     if (this.doc.audience === "subscribers") {
       // The unsubscribe link deletes the subscriber doc (/api/unsubscribe)
       const was = list.filter((it) => !gone.has(it) && this.chunks[it.chunk].subscribed.has(it.pos));

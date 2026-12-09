@@ -10,7 +10,8 @@ import { db, getAuthClient } from "@/lib/firebase";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Copy, Download, Mail, Ticket, Trash2, Send,
-  X, Link2, RotateCcw, Store, Eye, FileText, Search, Paperclip,
+  X, Link2, RotateCcw, Store, Eye, FileText, Search, Paperclip, CreditCard, PencilLine, Keyboard,
+  UserPlus,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import RichTextEditor from "@/app/admin/_components/RichTextEditor";
@@ -23,6 +24,10 @@ import { attachmentDownloadUrl, uploadEmailImage } from "@/lib/emailUploads";
 import { estimateQueue, isActiveStatus, readProgress, type CampaignStatus } from "@/lib/newsletterQueue";
 import { toast } from "@/app/admin/_components/toastStore";
 import { matchesSearch, normalizeSearch } from "@/lib/emailListSearch";
+import {
+  TypedEmailsPanel, UnpaidCheckoutsPanel, matchesUnpaidFilter, parseTypedEmails,
+  type UnpaidFilter, type UnpaidRow,
+} from "@/app/admin/_components/FollowUpAudiences";
 
 /** Column widths of the email and vendor lists on wider screens */
 const EMAIL_COLS = "md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.4fr)_6.5rem_6rem_1.75rem]";
@@ -47,9 +52,23 @@ interface SubscriberRow { id: string; email: string; subscribedAt?: string; sour
 interface TicketEmailRow { email: string; name: string; eventTitle: string; source: "ticket" }
 interface VendorRow { id: string; email: string; brandName: string; ownerName: string; phone: string; source: "vendor" }
 type EmailRow = SubscriberRow | TicketEmailRow;
-type Tab = "all" | "newsletter" | "tickets" | "vendors" | "sent";
-/** Who a send went to. Vendors are kept separate from the newsletter audience. */
-type Audience = "subscribers" | "vendors";
+type Tab = "all" | "newsletter" | "tickets" | "vendors" | "unpaid" | "sent";
+/**
+ * Who a send went to. Vendors are kept separate from the newsletter audience;
+ * checkouts = people who didn't finish paying, typed = addresses typed in.
+ */
+type Audience = "subscribers" | "vendors" | "checkouts" | "typed";
+const AUDIENCE_LABEL: Record<Audience, string> = {
+  subscribers: "Newsletter",
+  vendors: "Vendors",
+  checkouts: "Didn't finish paying",
+  typed: "Typed-in emails",
+};
+const readAudience = (v: unknown): Audience => (v === "vendors" || v === "checkouts" || v === "typed" ? v : "subscribers");
+/** Only the list and vendors can be sent again to people who joined later */
+const canResendTo = (a: Audience) => a === "subscribers" || a === "vendors";
+/** "Use a template" choices for Didn't Finish Paying */
+type FollowUp = "auto" | "ticket_checkout_reminder" | "ticket_payment_failed";
 
 interface SentNewsletter {
   id: string;
@@ -128,7 +147,7 @@ function toSentItem(id: string, data: DocumentData): SentNewsletter {
     recipients: isCampaign ? [] : data.recipients ?? [],
     recipientsLoaded: !isCampaign,
     copiedTo: Array.isArray(data.copiedTo) && data.copiedTo.length ? data.copiedTo : undefined,
-    audience: data.audience === "vendors" ? "vendors" : "subscribers",
+    audience: readAudience(data.audience),
     resendOf: typeof data.resendOf === "string" ? data.resendOf : undefined,
     campaign: isCampaign
       ? {
@@ -242,7 +261,38 @@ export default function SubscribersPage() {
   const [now, setNow]                     = useState(0); // when the Sent list was loaded (ms)
   const [campaignBusy, setCampaignBusy]   = useState<string | null>(null);
 
-  useEffect(() => { fetchData(); }, []);
+  // Didn't Finish Paying (lib/unpaidCheckouts.ts) and Type Emails
+  const [unpaid, setUnpaid]               = useState<{ rows: UnpaidRow[]; paystackChecked: boolean } | null>(null);
+  const [unpaidLoading, setUnpaidLoading] = useState(false);
+  const [unpaidError, setUnpaidError]     = useState("");
+  const [unpaidPicked, setUnpaidPicked]   = useState<Set<string>>(new Set()); // lower-cased emails
+  const [unpaidFilter, setUnpaidFilter]   = useState<UnpaidFilter>("all");
+  const [typedText, setTypedText]         = useState("");
+  /** "Add emails manually": the compose window with a box to type addresses into, whatever tab is open */
+  const [manual, setManual]               = useState(false);
+  const [composeMode, setComposeMode]     = useState<"template" | "write">("template");
+  const [followUp, setFollowUp]           = useState<FollowUp>("auto");
+  const [tplPreview, setTplPreview]       = useState<{ to: string; subject: string; html: string } | null>(null);
+  const [tplBusy, setTplBusy]             = useState(false);
+
+  useEffect(() => { fetchData(); loadUnpaid(); }, []);
+
+  /** Who didn't finish paying; people already emailed start unticked */
+  const loadUnpaid = async () => {
+    setUnpaidLoading(true);
+    setUnpaidError("");
+    const data = await callApi("/api/admin/newsletter/checkouts", "GET");
+    if (data.ok) {
+      const rows = (data.rows as UnpaidRow[] | undefined) ?? [];
+      setUnpaid({ rows, paystackChecked: data.paystackChecked === true });
+      setUnpaidPicked(new Set(rows.filter((r) => !r.reminderSentAt).map((r) => r.email.toLowerCase())));
+      if (data.paystackChecked !== true) setFollowUp((f) => (f === "auto" ? "ticket_checkout_reminder" : f));
+    } else {
+      console.error("[subscribers] couldn't load unfinished checkouts:", data.error);
+      setUnpaidError(data.error ?? "Couldn't load who didn't finish paying. Please try again.");
+    }
+    setUnpaidLoading(false);
+  };
 
   const loadQuota = async () => {
     const data = await callApi("/api/admin/newsletter/campaigns", "GET");
@@ -344,19 +394,32 @@ export default function SubscribersPage() {
     if (tab === "tickets")    return r.source === "ticket";
     return true; // "all"
   });
-  const isVendorTab     = tab === "vendors";
+  // Who the compose window sends to (manual entry wins over the tab)
+  const isManual        = manual;
+  const isVendorTab     = !manual && tab === "vendors";
+  const isUnpaidTab     = !manual && tab === "unpaid";
   const vendorEmails    = vendors.map((v) => v.email);
-  /** Everyone on the tab: who a newsletter goes to. The search never changes this. */
-  const audienceEmails  = isVendorTab ? vendorEmails : Array.from(new Set(tabRows.map((r) => r.email)));
+  const unpaidRows      = unpaid?.rows ?? [];
+  const unpaidShown     = unpaidRows.filter((r) => matchesUnpaidFilter(r, unpaidFilter) && matchesSearch(search, [r.email, r.name, r.ticketType ?? ""]));
+  const unpaidSelected  = unpaidRows.filter((r) => unpaidPicked.has(r.email.toLowerCase()));
+  const typed           = parseTypedEmails(typedText, suppressed);
+  const templateMode    = isUnpaidTab && composeMode === "template";
+  /** Everyone on the tab: who a newsletter goes to. The search never changes this (Didn't Finish Paying: who's ticked). */
+  const audienceEmails  = isVendorTab ? vendorEmails
+    : isUnpaidTab ? unpaidSelected.map((r) => r.email)
+    : isManual ? typed.valid
+    : Array.from(new Set(tabRows.map((r) => r.email)));
   // The search (lib/emailListSearch.ts) filters what's listed, copied and exported
   const searching       = normalizeSearch(search) !== "";
   const emailRows       = tabRows.filter((r) => matchesSearch(search, [r.email, r.source === "ticket" ? r.name : ""]));
   const vendorRows      = vendors.filter((v) => matchesSearch(search, [v.email, v.brandName, v.ownerName]));
-  const uniqueEmails    = isVendorTab ? vendorRows.map((v) => v.email) : Array.from(new Set(emailRows.map((r) => r.email)));
+  const uniqueEmails    = tab === "vendors" ? vendorRows.map((v) => v.email) : Array.from(new Set(emailRows.map((r) => r.email)));
   const newsletterRows  = rows.filter((r): r is SubscriberRow => r.source === "newsletter");
   const newsletterCount = newsletterRows.length;
   const ticketCount     = new Set(rows.filter((r) => r.source === "ticket").map((r) => r.email)).size;
-  const composeAudience: Audience = isVendorTab ? "vendors" : "subscribers";
+  const composeAudience: Audience = isVendorTab ? "vendors" : isUnpaidTab ? "checkouts" : isManual ? "typed" : "subscribers";
+  const peopleWord = (n: number) => (n === 1 ? "person" : "people");
+  const closeCompose = () => { setCompose(false); setManual(false); };
 
   /** The original send and every "Resend to new" of it */
   const familyOf = (item: SentNewsletter) => {
@@ -371,6 +434,7 @@ export default function SubscribersPage() {
    */
   const newRecipientsFor = (item: SentNewsletter) => {
     const { items } = familyOf(item);
+    if (!canResendTo(item.audience)) return [];
     if (items.some((n) => !n.recipientsLoaded)) return []; // couldn't load who it went to: don't guess
     const pool = item.audience === "vendors" ? vendorEmails : Array.from(new Set(rows.map((r) => r.email)));
     const originalSet = new Set(items.flatMap((n) => n.recipients).map((e) => e.toLowerCase()));
@@ -404,13 +468,13 @@ export default function SubscribersPage() {
   };
 
   const handleExport = () => {
-    const count = isVendorTab ? vendorRows.length : emailRows.length;
+    const count = tab === "vendors" ? vendorRows.length : emailRows.length;
     if (count === 0) {
       toast.info(searching ? "No one matches the search, so there's nothing to export." : "There are no emails to export yet.");
       return;
     }
     try {
-      if (isVendorTab) {
+      if (tab === "vendors") {
         const data = vendorRows.map((v) => ({ Email: v.email, Brand: v.brandName, Owner: v.ownerName, Phone: v.phone }));
         const ws = XLSX.utils.json_to_sheet(data);
         const wb = XLSX.utils.book_new();
@@ -480,9 +544,9 @@ export default function SubscribersPage() {
 
   const hasBody     = bodyHtml !== "";
   const uploadsBusy = imageUploading || attachUploading;
-  const copyList    = parseCopyList(copyText, audienceEmails);
+  const copyList    = parseCopyList(templateMode ? "" : copyText, audienceEmails);
   const copyProblem = copyListProblem(copyList);
-  const canSend     = !!subject.trim() && hasBody && !uploadsBusy && !copyProblem;
+  const canSend     = templateMode ? audienceEmails.length > 0 : !!subject.trim() && hasBody && !uploadsBusy && !copyProblem;
 
   const composePayload = (): SendPayload => ({
     subject: subject.trim(),
@@ -511,28 +575,54 @@ export default function SubscribersPage() {
   const handleSend = async () => {
     if (!canSend) return;
     if (audienceEmails.length === 0) {
-      toast.error(isVendorTab ? "There are no approved vendors to email yet." : "There's no one to send to yet.");
+      toast.error(isVendorTab ? "There are no approved vendors to email yet." : isUnpaidTab ? "Tick at least one person to email." : isManual ? "Type at least one valid email address." : "There's no one to send to yet.");
       return;
     }
     setSending(true);
-    const data = await callApi("/api/admin/newsletter/campaigns", "POST", {
-      ...composePayload(),
-      emails: audienceEmails,
-      copies: copyList.emails,
-    });
+    const references = unpaidSelected.flatMap((r) => r.refs);
+    const data = await callApi(
+      "/api/admin/newsletter/campaigns",
+      "POST",
+      templateMode
+        ? { audience: "checkouts", references, template: followUp }
+        : {
+            ...composePayload(),
+            ...(isUnpaidTab ? { references } : { emails: audienceEmails }),
+            copies: copyList.emails,
+          },
+    );
     if (data.ok) {
-      setSubject(""); setBodyHtml(""); setEditorKey((k) => k + 1); setAttachments([]); setCopyText("");
-      setLinkChoice(""); setCustomUrl(""); setTestError("");
-      setCompose(false);
+      if (!templateMode) {
+        setSubject(""); setBodyHtml(""); setEditorKey((k) => k + 1); setAttachments([]); setCopyText("");
+        setLinkChoice(""); setCustomUrl("");
+      }
+      setTestError("");
+      closeCompose();
+      if (isManual) setTypedText("");
       const message = data.message ?? "Queued. The Sent tab shows how it's going.";
       // Paused: queued, but the email service refused it; the message says what to do
       if (data.status === "paused") toast.error("Email queued but paused", { description: message });
-      else toast.success(isVendorTab ? "Email sent to vendors" : "Newsletter sent", { description: message });
+      else toast.success(isVendorTab ? "Email sent to vendors" : isUnpaidTab || isManual ? "Email sent" : "Newsletter sent", { description: message });
     } else {
       toast.error("Email not sent", { description: data.error ?? "Failed to send." });
     }
     setSending(false);
     await refreshSent();
+    if (isUnpaidTab && data.ok) await loadUnpaid();
+  };
+
+  /** "Use a template": the email the first ticked person would get (and, with testTo, a test copy) */
+  const templateCall = async (testTo?: string) => {
+    const first = unpaidSelected[0];
+    if (!first) return { ok: false, error: "Tick at least one person first." } as Awaited<ReturnType<typeof callApi>>;
+    return callApi("/api/admin/newsletter/checkouts/preview", "POST", { reference: first.refs[0], template: followUp, ...(testTo ? { testTo } : {}) });
+  };
+  const previewTemplate = async () => {
+    setTplBusy(true);
+    const data = await templateCall();
+    setTplBusy(false);
+    if (data.ok) setTplPreview({ to: String(data.to ?? ""), subject: String(data.subject ?? ""), html: String(data.html ?? "") });
+    else toast.error("Preview not loaded", { description: data.error ?? "Please try again." });
   };
 
   const handleTestSend = async () => {
@@ -543,6 +633,13 @@ export default function SubscribersPage() {
     }
     setTesting(true);
     setTestError("");
+    if (templateMode) {
+      const data = await templateCall(to);
+      if (data.ok) toast.success("Test email sent", { description: `Test sent to ${to}, with ${unpaidSelected[0]?.name ?? "the first person"}'s details.` });
+      else toast.error("Test not sent", { description: data.error ?? "The test couldn't be sent." });
+      setTesting(false);
+      return;
+    }
     const data = await callApi("/api/admin/newsletter", "POST", { ...composePayload(), emails: [to], test: true });
     const via = data.provider === "mailjet" ? " via Mailjet" : data.provider === "resend" ? " via Resend" : "";
     if (data.ok) toast.success("Test email sent", { description: `Test sent to ${to}${via}.` });
@@ -611,7 +708,7 @@ export default function SubscribersPage() {
       <div className="p-5 space-y-5">
         <dl className="divide-y divide-white/[0.06]">
           {row("Sent", sentAt ? sentAt.toLocaleString("en-NG", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—")}
-          {row("To", <>{item.audience === "vendors" ? "Approved vendors" : "Newsletter list"}{item.resendOf ? <span className="text-gray-500"> · people who joined later</span> : null}</>)}
+          {row("To", <>{item.audience === "vendors" ? "Approved vendors" : item.audience === "subscribers" ? "Newsletter list" : AUDIENCE_LABEL[item.audience]}{item.resendOf ? <span className="text-gray-500"> · people who joined later</span> : null}</>)}
           {row("Delivered", <span className="tabular-nums">{c && c.status !== "done" ? `${c.progress.sent.toLocaleString("en-NG")} of ${c.progress.total.toLocaleString("en-NG")}` : `${item.recipientCount.toLocaleString("en-NG")} people`}</span>)}
           {item.copiedTo?.length ? row("Copy to", <span className="break-all text-gray-300">{item.copiedTo.join(", ")}</span>) : null}
           {item.linkUrl ? row("Button", <><span className="text-[#FFFF00]">{item.linkLabel || "Link"}</span><span className="block text-xs text-gray-500 break-all">{item.linkUrl}</span></>) : null}
@@ -665,14 +762,14 @@ export default function SubscribersPage() {
         </div>
 
         <div className="space-y-2 pt-1">
-          <button
+          {canResendTo(item.audience) && <button
             type="button"
             onClick={() => { setSentPreviewId(null); openResend(item); }}
             className="w-full flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#00FF41]/50 hover:text-white transition-all"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             {newCount > 0 ? <>Send to <span className="text-[#00FF41]">{newCount.toLocaleString("en-NG")} new</span> {newCount === 1 ? "person" : "people"}</> : "Send to new people"}
-          </button>
+          </button>}
           {confirmDeleteSent ? (
             <div className="flex items-center gap-2 rounded-lg border border-[#FF3333]/30 p-2">
               <p className="flex-1 text-xs text-gray-300 pl-1">Delete this from the history? The emails already sent aren&apos;t affected.</p>
@@ -732,6 +829,7 @@ export default function SubscribersPage() {
     { key: "newsletter", label: "Newsletter" },
     { key: "tickets",    label: "Ticket Buyers" },
     { key: "vendors",    label: `Approved Vendors (${vendors.length})` },
+    { key: "unpaid",     label: `Didn't Finish Paying${unpaid ? ` (${unpaid.rows.length})` : ""}` },
     { key: "sent",     label: `Sent (${sent.length})` },
   ];
 
@@ -745,7 +843,7 @@ export default function SubscribersPage() {
           <p className="text-gray-600 text-xs mt-1">{newsletterCount} newsletter · {ticketCount} ticket buyers · {vendors.length} approved vendors</p>
         </div>
         <div className="flex gap-2 flex-wrap">
-          {tab !== "sent" && (
+          {tab !== "sent" && tab !== "unpaid" && (
             <>
               <button onClick={handleCopy} className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-400 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all">
                 <Copy className="w-3.5 h-3.5" />Copy
@@ -756,11 +854,17 @@ export default function SubscribersPage() {
             </>
           )}
           <button
-            onClick={() => setCompose(true)}
+            onClick={() => { setManual(true); setCompose(true); }}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all"
+          >
+            <UserPlus className="w-3.5 h-3.5" />Add emails manually
+          </button>
+          <button
+            onClick={() => { setManual(false); setCompose(true); }}
             className="flex items-center gap-2 px-3 py-2 rounded-lg border border-[#FFFF00]/40 text-[#FFFF00] text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00] transition-all"
             style={{ boxShadow: "0 0 12px rgba(255,255,0,0.1)" }}
           >
-            <Send className="w-3.5 h-3.5" />{isVendorTab ? "Email Vendors" : "Send Newsletter"}
+            <Send className="w-3.5 h-3.5" />{tab === "vendors" ? "Email Vendors" : tab === "unpaid" ? `Email ${unpaidSelected.length} ${peopleWord(unpaidSelected.length)}` : "Send Newsletter"}
           </button>
         </div>
       </div>
@@ -769,7 +873,7 @@ export default function SubscribersPage() {
       <AnimatePresence>
         {compose && (
           <motion.div className="fixed inset-0 z-[300] flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={sending ? undefined : () => setCompose(false)} />
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={sending ? undefined : () => closeCompose()} />
             <motion.div
               className="relative w-full max-w-2xl bg-[#050505] border border-[#FFFF00]/25 rounded-2xl p-6 space-y-4 max-h-[92vh] overflow-y-auto scrollbar-hide"
               style={{ boxShadow: "0 0 60px rgba(255,255,0,0.1)" }}
@@ -777,19 +881,67 @@ export default function SubscribersPage() {
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-lg font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>{isVendorTab ? "Email Approved Vendors" : "Send Newsletter"}</h2>
+                  <h2 className="text-lg font-bold uppercase tracking-widest" style={{ color: "#FFFF00" }}>
+                    {isVendorTab ? "Email Approved Vendors" : isUnpaidTab ? "Email People Who Didn't Pay" : isManual ? "Add Emails Manually" : "Send Newsletter"}
+                  </h2>
                   <p className="text-gray-600 text-xs mt-0.5">
                     {isVendorTab
                       ? `Sending to ${audienceEmails.length} approved vendor${audienceEmails.length !== 1 ? "s" : ""}`
-                      : `Sending to ${audienceEmails.length} recipient${audienceEmails.length !== 1 ? "s" : ""} (${tab === "sent" ? "all" : tab})`}
-                    {searching && tab !== "sent" ? " · the search doesn't change who it goes to" : ""}
+                      : isUnpaidTab || isManual
+                        ? `Sending to ${audienceEmails.length} ${peopleWord(audienceEmails.length)}${isUnpaidTab ? " you ticked" : ""}`
+                        : `Sending to ${audienceEmails.length} recipient${audienceEmails.length !== 1 ? "s" : ""} (${tab === "sent" ? "all" : tab})`}
+                    {searching && tab !== "sent" && !isUnpaidTab && !isManual ? " · the search doesn't change who it goes to" : ""}
                   </p>
                 </div>
-                <button onClick={() => setCompose(false)} disabled={sending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
+                <button onClick={() => closeCompose()} disabled={sending} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white transition-all disabled:opacity-30">
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
+              {isManual && <TypedEmailsPanel text={typedText} onText={setTypedText} parsed={typed} />}
+
+              {isUnpaidTab && (
+                <div className="space-y-3">
+                  <div className="inline-flex rounded-lg bg-white/5 p-1 gap-1">
+                    {([["template", "Use a template", CreditCard], ["write", "Write my own", PencilLine]] as const).map(([key, label, Icon]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setComposeMode(key)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${composeMode === key ? "bg-[#FFFF00] text-black" : "text-gray-400 hover:text-white"}`}
+                      >
+                        <Icon className="w-3.5 h-3.5" /> {label}
+                      </button>
+                    ))}
+                  </div>
+                  {templateMode && (
+                    <div className="space-y-2">
+                      {([
+                        { key: "auto", title: "Matched to each person", note: "\"Payment didn't go through\" for people Paystack declined, the unfinished checkout reminder for everyone else.", off: !unpaid?.paystackChecked },
+                        { key: "ticket_checkout_reminder", title: "Unfinished checkout reminder", note: "For everyone: \"You left your spot at Dine At Night\".", off: false },
+                        { key: "ticket_payment_failed", title: "Payment didn't go through", note: "For everyone: says the payment was declined and how to pay by transfer.", off: false },
+                      ] as const).map((o) => (
+                        <label
+                          key={o.key}
+                          className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition-colors ${followUp === o.key ? "border-[#FFFF00]/50 bg-[#FFFF00]/[0.04]" : "border-white/10 hover:border-white/20"} ${o.off ? "opacity-40 pointer-events-none" : ""}`}
+                        >
+                          <input type="radio" name="follow-up" checked={followUp === o.key} onChange={() => setFollowUp(o.key)} className="mt-0.5 accent-[#FFFF00]" />
+                          <span>
+                            <span className="block text-sm text-white font-medium">{o.title}</span>
+                            <span className="block text-xs text-gray-500 mt-0.5">{o.note}</span>
+                          </span>
+                        </label>
+                      ))}
+                      <p className="text-gray-600 text-xs">
+                        Each person gets their own name, event and the tickets they picked, with a button to finish buying. Change the wording on{" "}
+                        <a href="/admin/email-templates?email=ticket_checkout_reminder" target="_blank" className="text-[#FFFF00] underline underline-offset-2">Email Templates</a>.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!templateMode && <>
               {/* Subject */}
               <div>
                 <label className="block text-[10px] text-gray-500 uppercase tracking-widest mb-1.5">Subject *</label>
@@ -805,7 +957,7 @@ export default function SubscribersPage() {
                   onChange={setBodyHtml}
                   uploadImage={uploadEmailImage}
                   onUploadingChange={setImageUploading}
-                  placeholder={isVendorTab ? "Write your message to vendors here…" : "Write your newsletter message here…"}
+                  placeholder={isVendorTab ? "Write your message to vendors here…" : isManual || isUnpaidTab ? "Write your message here…" : "Write your newsletter message here…"}
                 />
                 <p className="text-gray-700 text-xs mt-1">
                   Headings, lists, quotes, links and pictures (add, paste or drop them in) — styled with Dine At Night branding automatically. Click a picture to give it a description.
@@ -876,13 +1028,15 @@ export default function SubscribersPage() {
                 )}
               </div>
 
+              </>}
+
               {/* Preview + test */}
               <div className="rounded-xl border border-white/8 bg-white/2 p-3 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setPreview({ email: composePayload(), attachments })}
-                    disabled={!hasBody && !subject.trim()}
+                    onClick={() => (templateMode ? previewTemplate() : setPreview({ email: composePayload(), attachments }))}
+                    disabled={templateMode ? tplBusy || audienceEmails.length === 0 : !hasBody && !subject.trim()}
                     className="flex items-center gap-2 px-3 py-2 rounded-lg border border-white/10 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00]/40 hover:text-[#FFFF00] transition-all disabled:opacity-30"
                   >
                     <Eye className="w-3.5 h-3.5" />Preview
@@ -908,7 +1062,9 @@ export default function SubscribersPage() {
                 <p className="text-gray-700 text-xs">
                   {testError
                     ? <span style={{ color: "#FF3333" }}>{testError}</span>
-                    : "A test sends one copy, marked [TEST], with the attachments — check it in Gmail, Outlook or Apple Mail before sending to everyone."}
+                    : templateMode
+                      ? `Preview and test use the first person you ticked${unpaidSelected[0] ? ` (${unpaidSelected[0].name !== "there" ? unpaidSelected[0].name : unpaidSelected[0].email})` : ""}. The test is marked [TEST].`
+                      : "A test sends one copy, marked [TEST], with the attachments — check it in Gmail, Outlook or Apple Mail before sending to everyone."}
                 </p>
               </div>
 
@@ -925,7 +1081,9 @@ export default function SubscribersPage() {
                   </span>
                 ) : uploadsBusy
                   ? "Waiting for uploads…"
-                  : `Send to ${audienceEmails.length} ${isVendorTab ? "vendor" : "recipient"}${audienceEmails.length !== 1 ? "s" : ""} →`}
+                  : isUnpaidTab || isManual
+                    ? `Send to ${audienceEmails.length} ${peopleWord(audienceEmails.length)} →`
+                    : `Send to ${audienceEmails.length} ${isVendorTab ? "vendor" : "recipient"}${audienceEmails.length !== 1 ? "s" : ""} →`}
               </button>
               <p className="text-gray-600 text-xs text-center">
                 {sending
@@ -1026,6 +1184,30 @@ export default function SubscribersPage() {
         )}
       </AnimatePresence>
 
+      {/* ── "Use a template" preview ── */}
+      <AnimatePresence>
+        {tplPreview && (
+          <motion.div className="fixed inset-0 z-[310] flex items-center justify-center px-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setTplPreview(null)} />
+            <motion.div
+              className="relative w-full max-w-2xl bg-[#050505] border border-white/10 rounded-2xl overflow-hidden flex flex-col max-h-[92vh]"
+              initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }}
+            >
+              <div className="flex items-start justify-between gap-3 px-5 py-3 border-b border-white/8">
+                <div className="min-w-0">
+                  <p className="text-[10px] text-gray-600 uppercase tracking-widest">Preview · as {tplPreview.to} gets it</p>
+                  <p className="text-white text-sm font-medium truncate mt-0.5">{tplPreview.subject}</p>
+                </div>
+                <button onClick={() => setTplPreview(null)} aria-label="Close" className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center text-gray-400 hover:text-white shrink-0">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <iframe title="Email preview" srcDoc={tplPreview.html} sandbox="" className="w-full flex-1 min-h-[70vh] bg-white" />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* ── Tabs ── */}
       <div className="flex items-center justify-between border-b" style={{ borderColor: "rgba(255,255,255,0.07)" }}>
         <div className="flex gap-1 overflow-x-auto scrollbar-hide">
@@ -1068,7 +1250,7 @@ export default function SubscribersPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Escape") setSearch(""); }}
-                  placeholder={isVendorTab ? "Search by email, brand or owner" : "Search by email or name"}
+                  placeholder={tab === "vendors" ? "Search by email, brand or owner" : tab === "unpaid" ? "Search by email, name or ticket" : "Search by email or name"}
                   aria-label="Search this list"
                   className="w-full pl-10 pr-10 py-2.5 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700 [&::-webkit-search-cancel-button]:hidden"
                 />
@@ -1083,7 +1265,7 @@ export default function SubscribersPage() {
                   </button>
                 )}
               </div>
-              {searching && (
+              {searching && tab !== "unpaid" && (
                 <p className="text-gray-600 text-xs">Search only filters this list (and what Copy and Export take); newsletters still go to everyone on the tab.</p>
               )}
             </div>
@@ -1116,17 +1298,21 @@ export default function SubscribersPage() {
                     className="group flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 cursor-pointer transition-colors hover:bg-white/[0.02]"
                     onClick={() => openSentPreview(item.id)}
                   >
-                    <div className="hidden sm:flex w-9 h-9 rounded-xl items-center justify-center shrink-0" style={{ background: item.audience === "vendors" ? "rgba(255,159,28,0.08)" : "rgba(255,255,0,0.06)" }}>
+                    <div className="hidden sm:flex w-9 h-9 rounded-xl items-center justify-center shrink-0" style={{ background: item.audience === "vendors" ? "rgba(255,159,28,0.08)" : item.audience === "checkouts" ? "rgba(255,51,51,0.08)" : "rgba(255,255,0,0.06)" }}>
                       {item.audience === "vendors"
                         ? <Store className="w-4 h-4" style={{ color: "#FF9F1C" }} />
-                        : <Mail className="w-4 h-4" style={{ color: "#FFFF00" }} />}
+                        : item.audience === "checkouts"
+                          ? <CreditCard className="w-4 h-4" style={{ color: "#FF3333" }} />
+                          : item.audience === "typed"
+                            ? <Keyboard className="w-4 h-4" style={{ color: "#FFFF00" }} />
+                            : <Mail className="w-4 h-4" style={{ color: "#FFFF00" }} />}
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-white text-sm font-medium truncate">{item.subject}</p>
                       <p className="flex items-center gap-x-1.5 gap-y-0.5 flex-wrap mt-0.5 text-xs text-gray-500">
                         <span className="tabular-nums">{sentAt ? sentAt.toLocaleDateString("en-NG", { day: "numeric", month: "short" }) : "—"}</span>
                         <span className="text-gray-700">·</span>
-                        <span>{item.audience === "vendors" ? "Vendors" : "Newsletter"}</span>
+                        <span>{AUDIENCE_LABEL[item.audience]}</span>
                         <span className="text-gray-700">·</span>
                         <span className="tabular-nums">
                           {c && c.status !== "done" ? `${c.progress.sent.toLocaleString("en-NG")} of ${c.progress.total.toLocaleString("en-NG")} sent` : `${item.recipientCount.toLocaleString("en-NG")} sent`}
@@ -1183,7 +1369,23 @@ export default function SubscribersPage() {
           </motion.div>
         )
 
-      ) : isVendorTab ? (
+      ) : tab === "unpaid" ? (
+        /* ── Didn't finish paying ── */
+        <UnpaidCheckoutsPanel
+          rows={unpaidRows}
+          shown={unpaidShown}
+          paystackChecked={unpaid?.paystackChecked ?? true}
+          loading={unpaidLoading && !unpaid}
+          error={unpaid ? "" : unpaidError}
+          onRetry={loadUnpaid}
+          selected={unpaidPicked}
+          onToggle={(email) => setUnpaidPicked((prev) => { const next = new Set(prev); if (next.has(email)) next.delete(email); else next.add(email); return next; })}
+          onSelectMany={(emails, on) => setUnpaidPicked((prev) => { const next = new Set(prev); emails.forEach((e) => (on ? next.add(e) : next.delete(e))); return next; })}
+          filter={unpaidFilter}
+          onFilter={setUnpaidFilter}
+        />
+
+      ) : tab === "vendors" ? (
         /* ── Approved vendors ── */
         vendors.length === 0 ? (
           <div className="text-center py-16 text-gray-600 text-sm">No approved vendors yet.</div>

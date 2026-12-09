@@ -38,6 +38,7 @@ export const SITE_EMAIL_KEYS = [
   "ticket_guest",
   "ticket_staff_pass",
   "ticket_checkout_reminder",
+  "ticket_payment_failed",
   "newsletter_welcome",
   "order_dispatched",
   "order_delivered",
@@ -403,7 +404,8 @@ export const SITE_EMAILS: SiteEmailDef[] = [
     key: "ticket_checkout_reminder",
     group: "Tickets",
     label: "Unfinished checkout reminder",
-    sentWhen: "When you press Remind on an unfinished checkout (Tickets → Pending). Only for people who haven't bought since.",
+    sentWhen:
+      "When you press Remind on an unfinished checkout (Tickets → Pending), or email people who didn't finish paying from Email List. Only for people who haven't bought since.",
     fields: [
       SUBJECT,
       PREVIEW,
@@ -431,7 +433,44 @@ export const SITE_EMAILS: SiteEmailDef[] = [
       intro:
         "Hey {name}! 👋 You were so close. You started your checkout for **{eventTitle}** but didn't finish.\n\nGood food, great music, neon lights and an amazing crowd… the night won't be the same without you. ✨",
       outro:
-        "Tickets are going fast, so grab yours before they're gone. 🔥\n\nNo ticket was issued and you weren't charged. Trouble paying? Email contact@dineatnight.com and we'll sort you out.",
+        "Tickets are going fast, so grab yours before they're gone. 🔥\n\n**Paying from abroad?** You can now pay with Yousend: get the Yousend app, sign up with code **DINE26**, add money to your wallet, then tap **Pay with Yousend** at checkout. It only takes a few steps.\n\nNo ticket was issued and you weren't charged. Trouble paying? Email contact@dineatnight.com and we'll sort you out.",
+    },
+  },
+
+  {
+    key: "ticket_payment_failed",
+    group: "Tickets",
+    label: "Payment didn't go through",
+    sentWhen:
+      "From Email List → Didn't Finish Paying, to people whose payment Paystack declined (with \"Use a template\"). Only for people who haven't bought since.",
+    fields: [
+      SUBJECT,
+      PREVIEW,
+      HEADING,
+      { key: "intro", label: "Text above the box", kind: "text", rows: 3 },
+      { key: "outro", label: "Text below the button", kind: "text", rows: 4, hint: "Leave blank for none." },
+    ],
+    placeholders: [
+      { key: "name", description: "Their name, as typed at checkout" },
+      { key: "eventTitle", description: "Event name" },
+      { key: "eventDate", description: "Event date, e.g. 17th December (blank if unknown)" },
+      { key: "venue", description: "Event venue (blank if unknown)" },
+      { key: "ticketType", description: "The ticket type they picked, e.g. VIP (blank for single-price events)" },
+      { key: "quantity", description: "How many tickets they picked" },
+    ],
+    fixed: [
+      "The box with what they picked: event, date, ticket type and number of tickets",
+      "The Complete My Purchase button (opens the ticket page to pay)",
+      FOOTER_FIXED,
+    ],
+    defaults: {
+      subject: "{name}, your payment for {eventTitle} didn't go through",
+      preview: "No ticket was issued. Here's how to finish paying.",
+      heading: "Your payment didn't go through",
+      intro:
+        "Hi {name}, you tried to pay for **{eventTitle}**, but the payment was declined, so no ticket was issued.\n\nThis usually happens when a bank blocks online payments or a card has a spending limit.",
+      outro:
+        "Try again with another card, or choose **Transfer** on the payment page to pay by bank transfer.\n\n**Paying from abroad?** You can now pay with Yousend: get the Yousend app, sign up with code **DINE26**, add money to your wallet, then tap **Pay with Yousend** at checkout. It only takes a few steps.\n\nIf money left your account, your bank returns it. Still stuck? Email contact@dineatnight.com and we'll help.",
     },
   },
 

@@ -1091,12 +1091,15 @@ export type CheckoutReminderData = {
 };
 
 /** Sent by an admin to someone who started a checkout and never paid (lib/checkoutReminder.ts). */
+/** The emails for people who didn't finish paying: same layout, different wording */
+export type CheckoutFollowUpKey = "ticket_checkout_reminder" | "ticket_payment_failed";
+
 export function renderCheckoutReminderEmail(
   data: Omit<CheckoutReminderData, "email">,
   fields: SiteEmailFields,
   unsubscribe: Unsubscribe,
+  key: CheckoutFollowUpKey = "ticket_checkout_reminder",
 ): Rendered {
-  const key = "ticket_checkout_reminder";
   const accent = "#FFFF00";
   const vars = pickVars(key, {
     name: data.name,
@@ -1146,6 +1149,26 @@ export function renderCheckoutReminderEmail(
 /** The reminder exactly as `data.email` would get it (saved wording), without sending — for the admin's preview. */
 export const previewCheckoutReminderEmail = (data: Omit<CheckoutReminderData, "email">, fields: SiteEmailFields): Rendered =>
   renderCheckoutReminderEmail(data, fields, previewUnsubscribe(true));
+
+/**
+ * A follow-up as one person gets it from a bulk send (Email List → Didn't
+ * Finish Paying): the plain text carries the unsubscribe footer, and the
+ * List-Unsubscribe headers come along, as send() would add them.
+ */
+export function renderCheckoutFollowUpForSend(
+  key: CheckoutFollowUpKey,
+  data: Omit<CheckoutReminderData, "email">,
+  fields: SiteEmailFields,
+  unsubscribeUrl: string,
+): Rendered & { headers: Record<string, string> | undefined } {
+  const unsubscribe = { url: unsubscribeUrl, transactional: true };
+  const r = renderCheckoutReminderEmail(data, fields, unsubscribe, key);
+  return { ...r, text: r.text + unsubscribeFooterText(unsubscribe), headers: broadcastHeaders(unsubscribeUrl) };
+}
+
+/** A follow-up for the admin to look at first (no real unsubscribe link). */
+export const previewCheckoutFollowUp = (key: CheckoutFollowUpKey, data: Omit<CheckoutReminderData, "email">, fields: SiteEmailFields): Rendered =>
+  renderCheckoutReminderEmail(data, fields, previewUnsubscribe(true), key);
 
 export async function sendCheckoutReminderEmail(data: CheckoutReminderData): Promise<boolean> {
   const unsubscribe = { url: await unsubscribeLinkFor(data.email), transactional: true };
@@ -1245,6 +1268,7 @@ export function renderSiteEmailPreview(key: SiteEmailKey, fields: SiteEmailField
     case "contact_confirmation":
       return renderContactConfirmationEmail({ name: "Ada Okafor", topic: "General enquiry" }, fields, u);
     case "ticket_checkout_reminder":
+    case "ticket_payment_failed":
       return renderCheckoutReminderEmail(
         {
           name: SAMPLE_TICKET.name,
@@ -1256,6 +1280,7 @@ export function renderSiteEmailPreview(key: SiteEmailKey, fields: SiteEmailField
         },
         fields,
         u,
+        key,
       );
   }
 }

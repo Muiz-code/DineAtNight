@@ -223,7 +223,7 @@ export async function fetchPaystackSuccesses(): Promise<{ txs: PaystackTx[]; tru
 }
 
 /** GETs every page of a Paystack list endpoint (`path` already has its query). */
-async function paystackPages(path: string, maxPages: number): Promise<Record<string, unknown>[]> {
+export async function paystackPages(path: string, maxPages: number): Promise<Record<string, unknown>[]> {
   const secret = process.env.PAYSTACK_SECRET_KEY;
   if (!secret) throw new Error("PAYSTACK_SECRET_KEY is not set");
   const out: Record<string, unknown>[] = [];

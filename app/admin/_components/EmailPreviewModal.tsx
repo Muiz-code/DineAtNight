@@ -11,7 +11,7 @@ export interface BroadcastPreviewInput {
   body?: string;
   linkUrl?: string;
   linkLabel?: string;
-  audience: "subscribers" | "vendors";
+  audience: "subscribers" | "vendors" | "checkouts" | "typed";
 }
 
 /**

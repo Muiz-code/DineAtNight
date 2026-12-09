@@ -72,7 +72,7 @@ export interface BroadcastEmailInput {
    */
   unsubscribeUrl: string | null;
   /** Who the email is for (default subscribers). Vendor sends also say why they got it. */
-  audience?: "subscribers" | "vendors";
+  audience?: "subscribers" | "vendors" | "checkouts" | "typed";
 }
 
 /**
