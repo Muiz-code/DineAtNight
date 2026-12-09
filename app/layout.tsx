@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { Poppins, Anton, Space_Grotesk } from "next/font/google";
+import "lenis/dist/lenis.css";
 import "./globals.css";
 import Navbar from "./_components/Navbar";
 import ScrollProgressBar from "./_components/ScrollProgressBar";
+import SmoothScroll from "./_components/SmoothScroll";
 import { Analytics } from "@vercel/analytics/next";
 import MetaPixel from "./_components/MetaPixel";
 
@@ -257,6 +259,7 @@ export default function RootLayout({
       <body
         className={`${poppins.variable} ${anton.variable} ${spaceGrotesk.variable} antialiased`}
       >
+        <SmoothScroll />
         <ScrollProgressBar />
         <Navbar />
         {children}

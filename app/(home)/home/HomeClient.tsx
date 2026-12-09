@@ -415,12 +415,31 @@ const stats = [
  * Curved gallery carousel: the middle photo faces you, the ones either side
  * turn in and dim, like the inside of a cylinder. Swipe/drag, tap a side photo,
  * or use the arrows. Tapping the middle photo opens that event's gallery.
+ *
+ * Moves on by itself every few seconds while it's on screen; it waits while
+ * you hover or use it, when the tab is hidden, and for reduced motion. Any
+ * swipe, tap or arrow restarts the wait.
  */
+const GALLERY_AUTOPLAY_MS = 4000;
+
 function CurvedGallery({ items }: { items: DanGalleryItem[] }) {
   // Unbounded, so it loops both ways; items[mod(k)] is shown at position k
   const [active, setActive] = useState(0);
   const panned = useRef(false);
   const n = items.length;
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inView = useInView(rootRef, { amount: 0.4 });
+  const reduced = useReducedMotion();
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (n < 2 || paused || !inView || reduced) return;
+    const id = setTimeout(() => {
+      if (!document.hidden) setActive((a) => a + 1);
+    }, GALLERY_AUTOPLAY_MS);
+    return () => clearTimeout(id);
+  }, [active, paused, inView, reduced, n]);
+
   if (n === 0) return null;
   const mod = (i: number) => ((i % n) + n) % n;
   const current = items[mod(active)];
@@ -431,7 +450,14 @@ function CurvedGallery({ items }: { items: DanGalleryItem[] }) {
   for (let k = active - reach; k <= active + reach; k++) shown.push(k);
 
   return (
-    <div className="pointer-events-auto">
+    <div
+      ref={rootRef}
+      className="pointer-events-auto"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
       <motion.div
         className="relative mx-auto w-[60vw] max-w-[300px] aspect-[3/4] select-none"
         style={{ perspective: 1100, touchAction: "pan-y" }}
