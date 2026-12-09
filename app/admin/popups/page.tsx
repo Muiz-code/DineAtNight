@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, Expand, ExternalLink, Eye, Megaphone, MousePointerClick, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import ImageUpload from "@/app/_components/ImageUpload";
-import PopupView, { loadPopupImages } from "@/app/_components/PopupView";
+import PopupView, { ClickHereHint, loadPopupImages } from "@/app/_components/PopupView";
 import { logAdminAction } from "@/lib/adminLog";
 import { adminFetch } from "@/lib/adminSessionClient";
 import { endOfLagosDay } from "@/lib/coupons";
@@ -13,8 +13,10 @@ import {
   clickRate,
   DEFAULT_POPUP_ACCENT,
   MAX_POPUP_SLIDES,
+  POPUP_HINT_SIDES,
   POPUP_LINK_SHORTCUTS,
   POPUP_PAGES,
+  popupHintSide,
   popupStatusLabel,
   totalClicks,
   type Popup,
@@ -647,7 +649,7 @@ function Segmented<T extends string>({ value, options, onChange }: { value: T; o
 }
 
 /** The clickable area drawn over a flyer (% of the image). */
-function AreaOutline({ area, accent }: { area: PopupArea; accent: string }) {
+function AreaOutline({ area, accent, children }: { area: PopupArea; accent: string; children?: React.ReactNode }) {
   return (
     <span
       className="absolute pointer-events-none"
@@ -660,7 +662,9 @@ function AreaOutline({ area, accent }: { area: PopupArea; accent: string }) {
         background: `${accent}33`,
         borderRadius: 6,
       }}
-    />
+    >
+      {children}
+    </span>
   );
 }
 
@@ -675,7 +679,11 @@ function PopupMock({ slides, accent, index, onSelect }: { slides: PopupSlide[]; 
         <div className="relative">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={s.image} alt="" className="block w-full h-auto" />
-          {cta.kind !== "none" && cta.placement === "area" && cta.area && <AreaOutline area={cta.area} accent={accent} />}
+          {cta.kind !== "none" && cta.placement === "area" && cta.area && (
+            <AreaOutline area={cta.area} accent={accent}>
+              <ClickHereHint area={cta.area} hint={cta.hint} accent={accent} />
+            </AreaOutline>
+          )}
         </div>
       ) : (
         <div className="aspect-[4/5] flex items-center justify-center text-gray-600 text-xs">Upload flyer {index + 1}</div>
@@ -855,6 +863,30 @@ function SlideEditor({
                     ) : (
                       <span className="text-[11px] text-[#FF9F1C]">Not marked yet</span>
                     )}
+                  </div>
+                )}
+                {cta.placement === "area" && marked && (
+                  <div className="mt-3">
+                    <p className={labelCls}>&quot;Click here&quot; label</p>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {POPUP_HINT_SIDES.map((h) => (
+                        <button
+                          key={h.value}
+                          type="button"
+                          onClick={() => setCta({ hint: h.value === "auto" ? undefined : h.value })}
+                          className={chipCls((cta.hint ?? "auto") === h.value)}
+                        >
+                          {h.label}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-gray-600 mt-1.5">
+                      {(cta.hint ?? "auto") === "auto"
+                        ? `Auto: ${({ left: "to the left of", right: "to the right of", top: "above", bottom: "below", off: "" } as const)[popupHintSide(cta.area, undefined)]} the button. Pick a side if it covers words on the flyer.`
+                        : cta.hint === "off"
+                          ? "No label, just the glowing outline."
+                          : "Check the preview: it shouldn't cover words on the flyer."}
+                    </p>
                   </div>
                 )}
               </div>

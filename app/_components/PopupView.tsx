@@ -1,10 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion, type TargetAndTransition } from "framer-motion";
 import { ChevronLeft, ChevronRight, Pointer, X } from "lucide-react";
 import { useScrollLock } from "@/lib/useScrollLock";
-import type { PopupSlide, PublicPopup } from "@/lib/popups";
+import { popupHintSide, type PopupArea, type PopupHintSide, type PopupSlide, type PublicPopup } from "@/lib/popups";
+
+/** The "Click here" bubble on each side of a marked area: where it sits, which way it bobs, and where the hand and tail point. */
+const HINT_LAYOUT: Record<"left" | "right" | "top" | "bottom", { box: string; flex: string; bob: TargetAndTransition; hand: string; tail: string }> = {
+  left: { box: "right-full top-1/2 -translate-y-1/2 translate-x-[2px]", flex: "flex-row", bob: { x: [0, 3, 0] }, hand: "rotate-90", tail: "-ml-px" },
+  right: { box: "left-full top-1/2 -translate-y-1/2 -translate-x-[2px]", flex: "flex-row-reverse", bob: { x: [0, -3, 0] }, hand: "-rotate-90", tail: "-mr-px rotate-180" },
+  top: { box: "bottom-full left-1/2 -translate-x-1/2 translate-y-[2px]", flex: "flex-col", bob: { y: [0, 3, 0] }, hand: "rotate-180", tail: "-mt-px" },
+  bottom: { box: "top-full left-1/2 -translate-x-1/2 -translate-y-[2px]", flex: "flex-col-reverse", bob: { y: [0, -3, 0] }, hand: "", tail: "-mb-px rotate-180" },
+};
 
 const SLIDE_MS = 7000;
 
@@ -208,6 +216,41 @@ export default function PopupView({
   );
 }
 
+/** The "Click here" bubble beside a marked area, its tail pointing at it (Admin → Pop-ups picks the side). */
+export function ClickHereHint({ area, hint: chosen, accent }: { area?: PopupArea; hint?: PopupHintSide; accent: string }) {
+  const still = useReducedMotion();
+  const side = popupHintSide(area, chosen);
+  if (side === "off") return null;
+  const hint = HINT_LAYOUT[side];
+  const sideways = side === "left" || side === "right";
+  return (
+    <span aria-hidden className={`pointer-events-none absolute ${hint.box}`}>
+      <motion.span
+        className={`flex items-center ${hint.flex}`}
+        animate={still ? undefined : hint.bob}
+        transition={still ? undefined : { duration: 1.4, repeat: Infinity, repeatDelay: 0.3, ease: "easeInOut" }}
+      >
+        <span
+          className="flex items-center gap-1 whitespace-nowrap rounded-full bg-[#0a0a0a] py-1 pl-2 pr-2.5 text-[10px] font-bold uppercase leading-none tracking-wider text-white"
+          style={{ border: `1.5px solid ${accent}`, boxShadow: `0 3px 10px rgba(0,0,0,0.5), 0 0 10px ${accent}55` }}
+        >
+          <Pointer className={`h-3 w-3 ${hint.hand}`} style={{ color: accent }} />
+          Click here
+        </span>
+        {sideways ? (
+          <svg width="7" height="12" viewBox="0 0 7 12" className={hint.tail}>
+            <path d="M0.5 0 L6.5 6 L0.5 12" fill="#0a0a0a" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <svg width="12" height="7" viewBox="0 0 12 7" className={hint.tail}>
+            <path d="M0 0.5 L6 6.5 L12 0.5" fill="#0a0a0a" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
+          </svg>
+        )}
+      </motion.span>
+    </span>
+  );
+}
+
 /** The CTA as a link (opens a new tab) or a button (checkout), with its label for screen readers. */
 function CtaControl({
   slide,
@@ -228,10 +271,6 @@ function CtaControl({
   children?: React.ReactNode;
 }) {
   const still = useReducedMotion();
-  const area = slide.cta.area;
-  // Where "Click here" goes: beside the area pointing right when there's room on its left (flyers usually have art
-  // there, not text), otherwise above it pointing down, or below it pointing up when the area is at the very top.
-  const side: "left" | "top" | "bottom" = !area ? "top" : area.left >= 30 ? "left" : area.top >= 12 ? "top" : "bottom";
   const label = slide.cta.label || (slide.cta.kind === "checkout" ? "Buy tickets" : "Open link");
   const ring = `0 0 0 2px ${accent}, 0 0 24px ${accent}88`;
   const common = {
@@ -254,41 +293,7 @@ function CtaControl({
         animate={still ? { opacity: 0.8 } : { opacity: [0, 1, 0] }}
         transition={still ? undefined : { duration: 1.8, repeat: Infinity, repeatDelay: 0.4, ease: "easeInOut" }}
       />
-      {/* A small "Click here" bubble outside the area whose tail touches its edge and points at it, so it never
-          covers the button's text. Dark with an accent outline so it shows even on a button the accent's colour. */}
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute ${
-          side === "left"
-            ? "right-full top-1/2 -translate-y-1/2 translate-x-[2px]"
-            : side === "top"
-              ? "bottom-full left-1/2 -translate-x-1/2 translate-y-[2px]"
-              : "top-full left-1/2 -translate-x-1/2 -translate-y-[2px]"
-        }`}
-      >
-        <motion.span
-          className={`flex items-center ${side === "left" ? "flex-row" : side === "top" ? "flex-col" : "flex-col-reverse"}`}
-          animate={still ? undefined : side === "left" ? { x: [0, 3, 0] } : { y: side === "top" ? [0, 3, 0] : [0, -3, 0] }}
-          transition={still ? undefined : { duration: 1.4, repeat: Infinity, repeatDelay: 0.3, ease: "easeInOut" }}
-        >
-          <span
-            className="flex items-center gap-1 whitespace-nowrap rounded-full bg-[#0a0a0a] py-1 pl-2 pr-2.5 text-[10px] font-bold uppercase leading-none tracking-wider text-white"
-            style={{ border: `1.5px solid ${accent}`, boxShadow: `0 3px 10px rgba(0,0,0,0.5), 0 0 10px ${accent}55` }}
-          >
-            <Pointer className={`h-3 w-3 ${side === "left" ? "rotate-90" : side === "top" ? "rotate-180" : ""}`} style={{ color: accent }} />
-            Click here
-          </span>
-          {side === "left" ? (
-            <svg width="7" height="12" viewBox="0 0 7 12" className="-ml-px">
-              <path d="M0.5 0 L6.5 6 L0.5 12" fill="#0a0a0a" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
-            </svg>
-          ) : (
-            <svg width="12" height="7" viewBox="0 0 12 7" className={side === "top" ? "-mt-px" : "-mb-px rotate-180"}>
-              <path d="M0 0.5 L6 6.5 L12 0.5" fill="#0a0a0a" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
-            </svg>
-          )}
-        </motion.span>
-      </span>
+      <ClickHereHint area={slide.cta.area} hint={slide.cta.hint} accent={accent} />
     </>
   ) : (
     children

@@ -50,6 +50,28 @@ export interface PopupArea {
   width: number;
   height: number;
 }
+/** Where the "Click here" bubble sits beside a marked area. auto picks from where the area is; off hides it. */
+export type PopupHintSide = "auto" | "left" | "right" | "top" | "bottom" | "off";
+export const POPUP_HINT_SIDES: { value: PopupHintSide; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "left", label: "Left" },
+  { value: "right", label: "Right" },
+  { value: "top", label: "Above" },
+  { value: "bottom", label: "Below" },
+  { value: "off", label: "Off" },
+];
+/**
+ * The side the bubble actually goes on. Auto: left of the area when there's room (flyers usually have art
+ * there, not text), else right, else above, else below when the area is at the very top.
+ */
+export function popupHintSide(area: PopupArea | undefined, hint: PopupHintSide | undefined): Exclude<PopupHintSide, "auto"> {
+  if (hint && hint !== "auto") return hint;
+  if (!area) return "top";
+  if (area.left >= 30) return "left";
+  if (100 - (area.left + area.width) >= 30) return "right";
+  return area.top >= 12 ? "top" : "bottom";
+}
+
 export interface PopupCta {
   /** none: just the flyer; link: opens `url` in a new tab; checkout: opens ticket checkout */
   kind: "none" | "link" | "checkout";
@@ -60,6 +82,8 @@ export interface PopupCta {
   /** Button text (placement "button"); also read out by screen readers for an area */
   label: string;
   area?: PopupArea;
+  /** "Click here" bubble position for an area; missing means auto */
+  hint?: PopupHintSide;
 }
 export interface PopupSlide {
   image: string; // https URL (uploaded) or a /path in public/
@@ -204,6 +228,8 @@ export function cleanPopupInput(input: Record<string, unknown>): Pick<Popup, "na
         area.width = Math.min(area.width, 100 - area.left);
         area.height = Math.min(area.height, 100 - area.top);
         cta.area = area;
+        const hint = POPUP_HINT_SIDES.find((h) => h.value === c.hint)?.value;
+        if (hint && hint !== "auto") cta.hint = hint;
         if (!cta.label) cta.label = kind === "checkout" ? "Buy tickets" : "Open link";
       }
     }

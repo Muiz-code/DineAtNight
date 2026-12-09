@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { createFakeFirestore } from "./fakeFirestore";
-import { cleanPopupInput, clickRate, isPopupLive, popupPageFor, popupStatusLabel, type Popup } from "@/lib/popups";
+import { cleanPopupInput, clickRate, isPopupLive, popupHintSide, popupPageFor, popupStatusLabel, type Popup } from "@/lib/popups";
 
 let fake: ReturnType<typeof createFakeFirestore>;
 vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
@@ -78,6 +78,23 @@ describe("rules", () => {
   it("keeps an area inside the flyer and fills in its label", () => {
     const out = cleanPopupInput(input({ slides: [slide({ cta: { kind: "checkout", payWithYousend: true, placement: "area", label: "", area: { left: 90, top: 50, width: 40, height: 10 } } })] }));
     expect(out.slides[0].cta).toEqual({ kind: "checkout", payWithYousend: true, placement: "area", label: "Buy tickets", area: { left: 90, top: 50, width: 10, height: 10 } });
+  });
+
+  it("keeps a chosen \"Click here\" side, drops auto and nonsense", () => {
+    const area = { left: 10, top: 50, width: 30, height: 10 };
+    const hintOf = (hint: unknown) => cleanPopupInput(input({ slides: [slide({ cta: { kind: "checkout", placement: "area", label: "Go", area, hint } })] })).slides[0].cta.hint;
+    expect(hintOf("right")).toBe("right");
+    expect(hintOf("off")).toBe("off");
+    expect(hintOf("auto")).toBeUndefined();
+    expect(hintOf("sideways")).toBeUndefined();
+  });
+
+  it("auto puts \"Click here\" left, then right, then above, then below", () => {
+    expect(popupHintSide({ left: 54, top: 79, width: 35, height: 6 }, undefined)).toBe("left");
+    expect(popupHintSide({ left: 5, top: 50, width: 30, height: 6 }, "auto")).toBe("right");
+    expect(popupHintSide({ left: 0, top: 84, width: 100, height: 13 }, undefined)).toBe("top");
+    expect(popupHintSide({ left: 0, top: 2, width: 100, height: 10 }, undefined)).toBe("bottom");
+    expect(popupHintSide({ left: 54, top: 79, width: 35, height: 6 }, "top")).toBe("top");
   });
 });
 
