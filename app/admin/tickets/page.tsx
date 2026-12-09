@@ -60,12 +60,18 @@ function StatTile({ label, value, sub, bar, tone }: {
   );
 }
 
-function TypeBadge({ t }: { t: DanTicket }) {
+function TypeBadge({ t, atDoor }: { t: DanTicket; atDoor?: boolean }) {
   if (isStaffPass(t)) {
     return <span className="inline-block text-[10px] font-bold px-2 py-1 rounded-md bg-[#22D3EE]/10 text-[#22D3EE] whitespace-nowrap">{staffPassLabel(t.brandName)}</span>;
   }
-  if (!t.ticketType) return <span className="text-gray-700 text-xs">—</span>;
-  return <span className="inline-block text-[10px] font-bold px-2 py-1 rounded-md bg-white/5 text-gray-200 whitespace-nowrap">{t.ticketType}</span>;
+  const door = atDoor && <span className="block mt-1 text-[10px] font-bold text-[#FF9F1C] whitespace-nowrap">Bought at the door</span>;
+  if (!t.ticketType) return <span className="text-gray-700 text-xs">—{door}</span>;
+  return (
+    <span className="inline-block">
+      <span className="inline-block text-[10px] font-bold px-2 py-1 rounded-md bg-white/5 text-gray-200 whitespace-nowrap">{t.ticketType}</span>
+      {door}
+    </span>
+  );
 }
 
 function StatusCell({ t, bought, paidLater, now }: { t: DanTicket; bought?: { seconds: number } | null; paidLater: boolean; now: number }) {
@@ -186,6 +192,8 @@ export default function AdminTicketsPage() {
   const reviewPayments = allTickets.filter(t => t.paymentReview);
   const paidOrders = tickets.filter(t => !t.parentReference).length;
   const buyerOf = (t: DanTicket) => tickets.find(b => b.reference === (t.parentReference ?? t.reference));
+  // Bought through the door QR (a guest's ticket goes by the buyer's)
+  const boughtAtDoor = (t: DanTicket) => (buyerOf(t) ?? t).soldAtGate === true;
 
   // Orders sent to different emails: buyer's reference → { buyer, scanned, total }
   const orders = new Map<string, { buyer: string; scanned: number; total: number }>();
@@ -241,6 +249,7 @@ export default function AdminTicketsPage() {
       "Order Ref": t.parentReference ?? (t.guestReferences?.length ? t.reference : ""),
       Reference: t.reference,
       "Ticket Type": isStaffPass(t) ? staffPassLabel(t.brandName) : t.ticketType ?? "—",
+      Bought: isStaffPass(t) ? "Vendor staff pass" : boughtAtDoor(t) ? "At the door" : "Online",
       "Staff Pass Vendor": isStaffPass(t) ? t.brandName ?? "" : "",
       "Staff Pass Paid By": isStaffPass(t) ? (t.paidByVendor ? "Vendor" : "Staff member") : "",
       Quantity: t.quantity,
@@ -652,7 +661,7 @@ export default function AdminTicketsPage() {
                                     <p className="hidden lg:block text-gray-700 text-[10px] font-mono mt-0.5 truncate">{t.reference}</p>
                                   </td>
                                   <td className="px-3 py-3 hidden md:table-cell">
-                                    <TypeBadge t={t} />
+                                    <TypeBadge t={t} atDoor={boughtAtDoor(t)} />
                                   </td>
                                   <td className="px-3 py-3 text-right text-gray-300 tabular-nums hidden sm:table-cell">{t.quantity}</td>
                                   <td className="px-3 py-3 text-right hidden lg:table-cell whitespace-nowrap">

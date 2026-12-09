@@ -6,7 +6,7 @@ import { QrCode, Search, Camera } from "lucide-react";
 import dynamicImport from "next/dynamic";
 import LordIcon from "@/app/_components/LordIcon";
 import type { GateTicket, ScanResult } from "@/lib/scanners";
-import { formatLagosMoment } from "@/lib/entryWindow";
+import { formatLagosDate, formatLagosMoment } from "@/lib/entryWindow";
 import { staffPassLabel } from "@/lib/staffPassRules";
 
 const CameraScanner = dynamicImport(() => import("@/app/_components/CameraScanner"), { ssr: false });
@@ -28,7 +28,7 @@ function TicketResult({
     idle: "#888", loading: "#888", success: "#00FF41", already: "#FFFF00", early: "#FF9F1C", late: "#FF3333", wrong_event: "#FF3333", error: "#FF3333",
   };
   const labels: Record<ScanState, string> = {
-    idle: "", loading: "", success: "Admitted!", already: "⚠️ Already Scanned", early: "⏳ Too Early", late: "⛔ Entry Closed", wrong_event: "⛔ Wrong Event", error: "❌ Not Valid",
+    idle: "", loading: "", success: "Admitted!", already: "⚠️ Already Scanned", early: "⏳ Too Early", late: "⛔ Entry Closed", wrong_event: "⛔ Not Valid Today", error: "❌ Not Valid",
   };
   const color = colors[state];
 
@@ -77,6 +77,11 @@ function TicketResult({
           <p className="text-xs font-bold mt-1" style={{ color }}>
             Admits {ticket.quantity} {ticket.quantity === 1 ? "person" : "people"}
           </p>
+          {ticket.boughtAtDoor && (
+            <span className="inline-block mt-2 text-[10px] font-black uppercase tracking-[0.2em] px-2.5 py-1 rounded-full bg-[#FF9F1C]/15 text-[#FF9F1C]">
+              Bought at the door
+            </span>
+          )}
         </div>
       )}
 
@@ -84,6 +89,7 @@ function TicketResult({
         {[
           { label: "Name", value: ticket.name },
           ...(ticket.staffPass ? [{ label: "Pass", value: staffPassLabel(ticket.staffPass.brandName) }] : []),
+          ...(!ticket.staffPass ? [{ label: "Bought", value: ticket.boughtAtDoor ? "At the door" : "Online" }] : []),
           { label: "Admits", value: `${ticket.quantity} ${ticket.quantity === 1 ? "person" : "people"}` },
           { label: "Event", value: ticket.eventTitle },
           { label: "Reference", value: ticket.reference },
@@ -168,7 +174,7 @@ export default function TicketScanner({
         setState("success");
         const overrideNote =
           data.overridden === "wrong_event"
-            ? `Admitted although the ticket is for ${data.ticket.eventTitle}. Override recorded.`
+            ? `Admitted although the ticket isn't for today's event (${data.ticket.eventTitle}). Override recorded.`
             : data.overridden
               ? `Admitted outside its entry time (${data.overridden}). Override recorded.`
               : "";
@@ -186,8 +192,13 @@ export default function TicketScanner({
         if (data.canOverride) setOverrideRef(r);
       } else if (data.result === "wrong_event") {
         setState("wrong_event");
+        const on = data.eventDateMs ? ` on ${formatLagosDate(data.eventDateMs)}` : "";
         setNote(
-          `Wrong event. This ticket is for ${data.ticket.eventTitle}, not ${data.gateEvent}. Do not admit.` +
+          (data.issue === "missing"
+            ? `This ticket is for ${data.ticket.eventTitle}, which no longer exists. Do not admit.`
+            : data.issue === "upcoming"
+              ? `This ticket is for ${data.ticket.eventTitle}${on}, not today. Do not admit.`
+              : `This ticket was for ${data.ticket.eventTitle}${on}. That event is over. Do not admit.`) +
             (data.canOverride ? "" : " Only an admin or the gate agent with override can let them in."),
         );
         if (data.canOverride) setOverrideRef(r);
@@ -292,7 +303,7 @@ export default function TicketScanner({
               onClick={() => {
                 const question =
                   state === "wrong_event"
-                    ? "Admit this ticket even though it's for a different event? This is recorded against your name."
+                    ? "Admit this ticket even though it isn't for today's event? This is recorded against your name."
                     : "Admit this ticket outside its entry time? This is recorded against your name.";
                 if (window.confirm(question)) {
                   handleConfirm(overrideRef, true);

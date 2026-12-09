@@ -26,7 +26,9 @@ const {
 beforeEach(() => {
   vi.stubEnv("SESSION_SECRET", "unit-test-secret");
   fake = createFakeFirestore({
-    "tickets/PAID1": { name: "Ada", eventTitle: "DAN 2026", quantity: 3, status: "paid", email: "a@x.com" },
+    // Tickets are only admitted on their event's day: this one started an hour ago
+    "events/ev2": { title: "DAN 2026", date: { seconds: Math.floor(Date.now() / 1000) - 3600 } },
+    "tickets/PAID1": { name: "Ada", eventId: "ev2", eventTitle: "DAN 2026", quantity: 3, status: "paid", email: "a@x.com" },
     "tickets/PEND1": { name: "Bo", eventTitle: "DAN 2026", quantity: 1, status: "pending" },
   });
 });
@@ -179,15 +181,23 @@ describe("confirmTicketScan", () => {
     expect(res).toMatchObject({ result: "already", confirmedBy: "Tunde" });
   });
 
+  it("tags tickets bought at the door, guests of a door order included", async () => {
+    fake.store.set("tickets/DOOR1", { eventId: "ev2", name: "Ada", eventTitle: "DAN", quantity: 1, status: "paid", soldAtGate: true, guestReferences: ["DOOR1-2"] });
+    fake.store.set("tickets/DOOR1-2", { eventId: "ev2", name: "Bo", eventTitle: "DAN", quantity: 1, status: "paid", parentReference: "DOOR1" });
+    expect(await confirmTicketScan("DOOR1", staff)).toMatchObject({ result: "confirmed", ticket: { boughtAtDoor: true } });
+    expect(await confirmTicketScan("DOOR1-2", staff)).toMatchObject({ result: "confirmed", ticket: { boughtAtDoor: true } });
+    expect((await confirmTicketScan("PAID1", staff)) as { ticket: object }).not.toHaveProperty("ticket.boughtAtDoor");
+  });
+
   it("refuses unpaid and unknown tickets", async () => {
     expect(await confirmTicketScan("PEND1", staff)).toMatchObject({ result: "unpaid" });
     expect(await confirmTicketScan("NOPE", staff)).toEqual({ result: "not_found" });
   });
 
   it("shows how much of a split order is in (Ada 1/3, then 2/3)", async () => {
-    fake.store.set("tickets/ORD", { name: "Ada", eventTitle: "DAN", quantity: 1, status: "paid", guestReferences: ["ORD-2", "ORD-3"] });
-    fake.store.set("tickets/ORD-2", { name: "Bo", eventTitle: "DAN", quantity: 1, status: "paid", parentReference: "ORD" });
-    fake.store.set("tickets/ORD-3", { name: "Cy", eventTitle: "DAN", quantity: 1, status: "paid", parentReference: "ORD" });
+    fake.store.set("tickets/ORD", { eventId: "ev2", name: "Ada", eventTitle: "DAN", quantity: 1, status: "paid", guestReferences: ["ORD-2", "ORD-3"] });
+    fake.store.set("tickets/ORD-2", { eventId: "ev2", name: "Bo", eventTitle: "DAN", quantity: 1, status: "paid", parentReference: "ORD" });
+    fake.store.set("tickets/ORD-3", { eventId: "ev2", name: "Cy", eventTitle: "DAN", quantity: 1, status: "paid", parentReference: "ORD" });
 
     expect(await confirmTicketScan("ORD-2", staff)).toMatchObject({
       result: "confirmed",

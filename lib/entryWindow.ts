@@ -9,6 +9,8 @@
  * use the event date of the night they start.
  */
 
+import { eventOverAt } from "./eventDay";
+
 /** Lagos is WAT, UTC+1 all year (no daylight saving). The server runs in UTC. */
 const LAGOS_OFFSET_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -130,8 +132,34 @@ export function formatLagosMoment(ms: number): string {
   });
 }
 
+/**
+ * Why a ticket can't be used today, judged by its own event:
+ * "over" = its event was on an earlier day; "upcoming" = its event is on a
+ * later day; "missing" = its event was deleted (or the ticket has none).
+ */
+export type EventDayIssue = "over" | "upcoming" | "missing";
+
+/**
+ * A ticket is usable on its event's gate day: from midnight (Lagos) on the
+ * event date until 6 AM the next morning (eventOverAt, lib/eventDay.ts — the
+ * same moment the event moves to past), so a night that runs past midnight
+ * still counts. Null = it's that day.
+ */
+export function eventDayIssue(nowMs: number, eventDateMs: number): EventDayIssue | null {
+  const lagosMidnight = Math.floor((eventDateMs + LAGOS_OFFSET_MS) / DAY_MS) * DAY_MS - LAGOS_OFFSET_MS;
+  if (nowMs < lagosMidnight) return "upcoming";
+  if (nowMs >= eventOverAt(eventDateMs)) return "over";
+  return null;
+}
+
+/** "Thu 17 Dec 2026" — an event's date in Lagos time. */
+export function formatLagosDate(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-GB", { timeZone: "Africa/Lagos", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+
 /** The note shown on a ticket an agent let in anyway (DanTicket.entryOverride). */
-export function entryOverrideNote(o: { reason: "early" | "late" | "wrong_event"; by: string; atEvent?: string }): string {
-  if (o.reason === "wrong_event") return `Let in at ${o.atEvent ?? "another event"} by ${o.by}`;
-  return `Let in ${o.reason} by ${o.by}`;
+export function entryOverrideNote(o: { reason: "early" | "late" | "wrong_event"; by: string; issue?: EventDayIssue }): string {
+  if (o.reason !== "wrong_event") return `Let in ${o.reason} by ${o.by}`;
+  const why = o.issue === "upcoming" ? "before its event day" : o.issue === "missing" ? "though its event was deleted" : "after its event was over";
+  return `Let in ${why} by ${o.by}`;
 }

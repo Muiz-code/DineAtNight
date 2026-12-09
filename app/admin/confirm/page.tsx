@@ -762,7 +762,7 @@ function ScanContent() {
           <TicketScanner
             prefillRef={prefill}
             onAdmitted={(t) => {
-              logAdminAction("CONFIRM_TICKET", `Confirmed ticket ${t.reference} for "${t.name}" — ${t.eventTitle}`, {
+              logAdminAction("CONFIRM_TICKET", `Confirmed ticket ${t.reference} for "${t.name}"${t.boughtAtDoor ? " (bought at the door)" : ""} — ${t.eventTitle}`, {
                 type: "ticket",
                 id: t.reference,
                 name: t.name,

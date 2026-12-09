@@ -68,6 +68,7 @@ const LABELS: Record<string, string> = {
   SCANNER_GIVE_OVERRIDE: "Gave gate override",
   SCANNER_REMOVE_OVERRIDE: "Removed gate override",
   GATE_ENTRY_EXTENSION: "Changed entry time at gate",
+  GATE_SHIFT_ENDED: "Event ended, gate agents logged out",
   CREATE_STAFF_PASSES: "Created staff passes",
   EDIT_STAFF_PASSES: "Edited staff passes",
   NEW_STAFF_PASS_LINK: "New staff pass link",

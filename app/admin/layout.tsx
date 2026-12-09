@@ -14,6 +14,7 @@ import {
   LogOut,
   ScrollText,
   Ticket,
+  Mail,
   ScanLine,
   Ellipsis,
   ChevronRight,
@@ -48,9 +49,6 @@ const SECTIONS: Section[] = [
     tabs: [
       { label: "Events", href: "/admin/events" },
       { label: "Vendors", href: "/admin/vendors" },
-      { label: "Emails", href: "/admin/subscribers" },
-      { label: "Email Templates", href: "/admin/email-templates" },
-      { label: "Test Emails", href: "/admin/test-emails" },
     ],
   },
   {
@@ -59,8 +57,19 @@ const SECTIONS: Section[] = [
     icon: Ticket,
     tabs: [
       { label: "Tickets", href: "/admin/tickets" },
+      { label: "Event Report", href: "/admin/event-report" },
       { label: "Scan Ticket", href: "/admin/confirm" },
       { label: "Coupons", href: "/admin/coupons" },
+    ],
+  },
+  {
+    key: "emails",
+    label: "Emails",
+    icon: Mail,
+    tabs: [
+      { label: "Email List", href: "/admin/subscribers" },
+      { label: "Email Templates", href: "/admin/email-templates" },
+      { label: "Test Emails", href: "/admin/test-emails" },
     ],
   },
   {

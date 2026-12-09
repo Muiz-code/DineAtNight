@@ -61,7 +61,24 @@ describe("GET /api/cron/events", () => {
 
   it("does nothing on a quiet day", async () => {
     fake.store.delete("events/old");
+    fake.store.set("scanners/a1", { kind: "staff", name: "Tunde", sessionId: "sess1", codeHash: null, revoked: false });
     expect((await (await call()).json()).markedPast).toEqual([]);
     expect(revalidatePath).not.toHaveBeenCalled();
+    expect(fake.store.get("scanners/a1")?.sessionId).toBe("sess1");
+  });
+
+  it("signs every gate agent out and cancels unused codes once an event ends, keeping their history", async () => {
+    fake.store.set("scanners/a1", { kind: "staff", name: "Tunde", sessionId: "sess1", codeHash: null, revoked: false, scanCount: 40, canOverride: true });
+    fake.store.set("scanners/a2", { kind: "staff", name: "Kemi", sessionId: null, codeHash: "h2", revoked: false });
+    fake.store.set("scanner_codes/h2", { scannerId: "a2" });
+    fake.store.set("scanners/admin_x", { kind: "admin", name: "Tami", sessionId: null, codeHash: null });
+
+    const body = await (await call()).json();
+    expect(body.gate).toEqual({ loggedOut: 1, codesCancelled: 1 });
+    expect(fake.store.get("scanners/a1")).toMatchObject({ sessionId: null, codeHash: null, scanCount: 40, canOverride: true });
+    expect(fake.store.get("scanners/a2")).toMatchObject({ sessionId: null, codeHash: null });
+    expect(fake.store.has("scanner_codes/h2")).toBe(false);
+    const log = [...fake.store.entries()].find(([p]) => p.startsWith("admin_logs/"))?.[1];
+    expect(log).toMatchObject({ action: "GATE_SHIFT_ENDED", details: "Old ended at 6 AM: 1 gate agent logged out, 1 unused code cancelled" });
   });
 });
