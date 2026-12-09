@@ -22,7 +22,8 @@ function send(id: string, body: Record<string, unknown>) {
 }
 
 /**
- * Site pop-ups from Admin → Pop-ups, on the pages each one is set for.
+ * Site pop-ups from Admin → Pop-ups, on the pages each one is set for. One per page view: when several
+ * share a page, a random one the visitor hasn't seen this visit, then another on their next page view.
  * `?popup_preview=<id>` shows one to a signed-in admin whatever its status
  * (not counted).
  */
@@ -51,7 +52,9 @@ export default function SitePopups() {
           return;
         }
         const list: PublicPopup[] = Array.isArray(data.popups) ? data.popups : [];
-        const next = previewId ? list[0] : list.find((p) => !sessionStorage.getItem(SEEN_KEY + p.id));
+        // Several on one page: a random one of those this visitor hasn't seen yet, so each gets a fair share
+        const unseen = list.filter((p) => !sessionStorage.getItem(SEEN_KEY + p.id));
+        const next = previewId ? list[0] : unseen[Math.floor(Math.random() * unseen.length)];
         if (!next || cancelled) return;
         const started = Date.now();
         const aspects = await loadPopupImages(next);

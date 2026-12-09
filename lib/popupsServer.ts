@@ -85,7 +85,7 @@ export async function deletePopup(id: string): Promise<void> {
   await batch.commit();
 }
 
-/** Pop-ups showing on `page` right now, newest first (the site shows one per visit at a time). */
+/** Pop-ups showing on `page` right now, newest first (the site shows one at a time, picked at random). */
 export async function livePopupsFor(page: PopupPage, now = Date.now()): Promise<PublicPopup[]> {
   const snap = await popups().where("status", "==", "live").get();
   return snap.docs

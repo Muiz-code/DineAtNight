@@ -59,7 +59,7 @@ const STATUS_COLORS: Record<ReturnType<typeof popupStatusLabel>, string> = {
 const toDateInput = (ms: number | null) => (ms ? new Date(ms + 60 * 60 * 1000).toISOString().slice(0, 10) : "");
 /** "YYYY-MM-DD" → midnight that day in Lagos. */
 const startOfLagosDay = (d: string) => (d ? Date.parse(`${d}T00:00:00+01:00`) || null : null);
-/** Other live or scheduled pop-ups on any of the same pages. Visitors get one per page view, newest saved first. */
+/** Other live or scheduled pop-ups on any of the same pages. Visitors get one per page view, picked at random. */
 const sharingPages = (rows: Row[], id: string | null, pages: PopupPage[], now: number) =>
   rows.filter((r) => r.id !== id && ["Live", "Scheduled"].includes(popupStatusLabel(r, now)) && r.pages.some((p) => pages.includes(p)));
 const quoteNames = (rs: Row[]) => rs.map((r) => `"${r.name}"`).join(", ");
@@ -219,8 +219,8 @@ export default function PopupsPage() {
           </p>
           {others.length > 0 && (
             <p className="mt-3 text-[#FF9F1C]/90">
-              {quoteNames(others)} {others.length === 1 ? "is" : "are"} also on these pages. Visitors only get one pop-up at a time: this one first (it&apos;s the
-              newest), then the next one when they open another page.
+              {quoteNames(others)} {others.length === 1 ? "is" : "are"} also on these pages. Visitors only get one pop-up at a time, picked at random, then
+              another when they open another page.
             </p>
           )}
         </>
@@ -399,7 +399,7 @@ export default function PopupsPage() {
                       </p>
                       {(status === "Live" || status === "Scheduled") && sharingPages(rows, r.id, r.pages, now).length > 0 && (
                         <p className="text-[11px] mt-1 text-[#FF9F1C]/90 leading-snug">
-                          Shares a page with {quoteNames(sharingPages(rows, r.id, r.pages, now))}. Visitors see one at a time, newest first.
+                          Shares a page with {quoteNames(sharingPages(rows, r.id, r.pages, now))}. Visitors see one at a time, in random order.
                         </p>
                       )}
                     </div>

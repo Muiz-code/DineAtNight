@@ -4,7 +4,7 @@ import { popupPageFor, toPublicPopup } from "@/lib/popups";
 import { getPopup, isPopupId, livePopupsFor } from "@/lib/popupsServer";
 
 /**
- * GET /api/popups?path=/event — the pop-ups showing on that page now (newest first).
+ * GET /api/popups?path=/event — the pop-ups showing on that page now (newest first; the site picks one at random).
  * GET /api/popups?preview=<id> — admins only: one pop-up whatever its status, to
  * preview it on the real page before it goes live ("Preview on site" in admin).
  */
