@@ -42,6 +42,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
       expiresAt: body.expiresAt,
       tiers: body.tiers,
       percentOff: body.percentOff,
+      allowUpgrade: body.allowUpgrade,
     });
     return NextResponse.json({ ok: true });
   } catch (err) {

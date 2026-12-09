@@ -82,6 +82,11 @@ const LABELS: Record<string, string> = {
   CREATE_COUPON_CAMPAIGN: "Created coupon campaign",
   UPDATE_COUPON_CAMPAIGN: "Updated coupon campaign",
   DELETE_COUPON_CAMPAIGN: "Deleted coupon campaign",
+  CREATE_POPUP: "Created pop-up",
+  UPDATE_POPUP: "Edited pop-up",
+  POPUP_LIVE: "Put pop-up live",
+  POPUP_PAUSED: "Paused pop-up",
+  DELETE_POPUP: "Deleted pop-up",
 };
 
 /** First word of the action → past tense, for generated labels. */

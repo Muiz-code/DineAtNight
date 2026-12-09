@@ -19,6 +19,8 @@ import {
   couponDiscountKobo,
   couponKey,
   couponProblem,
+  couponSwitchTiers,
+  couponUpgradeFrom,
   isCouponKey,
   liveHolds,
   ticketOrderAmountKobo,
@@ -79,6 +81,14 @@ function validateQuote(event: DanEvent, quantity: number, ticketType?: string, v
   if (!Number.isFinite(unitPrice) || unitPrice <= 0) throw new Error("This event has no valid ticket price.");
   return { eventTitle: event.title, ticketType: tier?.name, unitPrice, minAge: event.minAge, maxAge: event.maxAge, atGate };
 }
+/** Each ticket type's price at this checkout (door prices with a door code while door sales are on). */
+function tierPrices(event: DanEvent, viaDoor = false): (ticketType: string) => number | undefined {
+  const atGate = viaDoor && event.gateSalesOpen === true;
+  return (name) => {
+    const tier = event.ticketTypes?.find((t) => t.name === name);
+    return tier ? (atGate ? doorPrice(tier, event.ticketPrice) : tier.price) : undefined;
+  };
+}
 function availableFor(event: DanEvent, tickets: DanTicket[], ticketType?: string, excludeReference?: string) {
   const inventory = ticketAvailability(event, tickets, Date.now(), excludeReference);
   return inventory.tiers.find(t => t.name === ticketType)?.available ?? inventory.available ?? Infinity;
@@ -94,6 +104,9 @@ export async function getEventTicketAvailability(eventId: string) {
   return ticketAvailability(event.data() as DanEvent, tickets.docs.map(d => d.data() as DanTicket));
 }
 export async function quoteTicket(eventId: string, quantity: number, ticketType?: string, viaDoor = false): Promise<TicketQuote> {
+  return (await loadQuote(eventId, quantity, ticketType, viaDoor)).quote;
+}
+async function loadQuote(eventId: string, quantity: number, ticketType?: string, viaDoor = false): Promise<{ event: DanEvent; quote: TicketQuote }> {
   const db = adminDb();
   const snap = await db.collection("events").doc(eventId).get();
   if (!snap.exists) throw new Error("Event not found.");
@@ -101,7 +114,7 @@ export async function quoteTicket(eventId: string, quantity: number, ticketType?
   const quote = validateQuote(event, quantity, ticketType, viaDoor);
   const tickets = await db.collection("tickets").where("eventId", "==", eventId).get();
   assertAvailable(availableFor(event, tickets.docs.map(d => d.data() as DanTicket), quote.ticketType), quantity);
-  return quote;
+  return { event, quote };
 }
 /* ── Coupon codes (rules in lib/coupons.ts) ─────────────────────────────── */
 
@@ -127,18 +140,41 @@ async function readCoupon(key: string, tx?: Transaction): Promise<CouponRefs | n
 }
 
 /** Throws the plain-language reason a code can't be used, or returns it read. */
+/** A code refused only for its ticket type; `tiers` are the types it works on. */
+export class CouponTierError extends Error {
+  constructor(message: string, readonly tiers: string[]) {
+    super(message);
+  }
+}
+
+/** A usable code; `upgradeFrom` when it goes towards a pricier ticket than its own (campaign.allowUpgrade). */
+type UsableCoupon = CouponRefs & { upgradeFrom?: { tier: string; price: number } };
+
 async function usableCoupon(
   rawCode: unknown,
   ctx: { eventId: string; ticketType?: string; excludeReference?: string },
   tx?: Transaction,
-): Promise<CouponRefs> {
+  priceOf?: (ticketType: string) => number | undefined,
+): Promise<UsableCoupon> {
   const found = await readCoupon(couponKey(rawCode), tx);
-  const problem = couponProblem(found?.campaign, found?.code, { ...ctx, now: Date.now() });
-  if (problem || !found) throw new Error(problem ?? "That code isn't valid. Check it and try again.");
+  const now = Date.now();
+  const problem = couponProblem(found?.campaign, found?.code, { ...ctx, now });
+  if (problem && found && priceOf) {
+    const upgradeFrom = couponUpgradeFrom(found.campaign, found.code, { ...ctx, now }, priceOf);
+    if (upgradeFrom) return { ...found, upgradeFrom };
+  }
+  if (problem || !found) {
+    const tiers = couponSwitchTiers(found?.campaign, found?.code, { ...ctx, now });
+    if (problem && tiers.length) throw new CouponTierError(problem, tiers);
+    throw new Error(problem ?? "That code isn't valid. Check it and try again.");
+  }
   return found;
 }
 
-function ticketCouponRecord(c: CouponRefs, unitPriceNaira: number, quantity: number): TicketCoupon {
+/** The price a code's percentage is taken from: its own ticket type when upgrading, else the ticket bought. */
+const discountOn = (c: UsableCoupon, unitPriceNaira: number) => c.upgradeFrom?.price ?? unitPriceNaira;
+
+function ticketCouponRecord(c: UsableCoupon, unitPriceNaira: number, quantity: number): TicketCoupon {
   return {
     campaignId: c.campaign.id!,
     campaignName: c.campaign.name,
@@ -146,8 +182,9 @@ function ticketCouponRecord(c: CouponRefs, unitPriceNaira: number, quantity: num
     codeNumber: c.code.number,
     codeCount: c.campaign.codeCount,
     percentOff: c.campaign.percentOff,
-    discountKobo: couponDiscountKobo(unitPriceNaira, c.campaign.percentOff),
+    discountKobo: couponDiscountKobo(discountOn(c, unitPriceNaira), c.campaign.percentOff),
     fullAmountKobo: Math.round(unitPriceNaira * quantity * 100),
+    ...(c.upgradeFrom ? { upgradeFrom: c.upgradeFrom.tier } : {}),
   };
 }
 
@@ -170,14 +207,15 @@ function redeemCoupon(tx: Transaction, c: CouponRefs, ticket: { reference: strin
  * prices the order with it. Throws an Error with a user-safe message.
  */
 export async function quoteTicketCoupon(eventId: string, quantity: number, ticketType: string | undefined, rawCode: unknown, viaDoor = false) {
-  const quote = await quoteTicket(eventId, quantity, ticketType, viaDoor);
-  const c = await usableCoupon(rawCode, { eventId, ticketType: quote.ticketType });
+  const { event, quote } = await loadQuote(eventId, quantity, ticketType, viaDoor);
+  const c = await usableCoupon(rawCode, { eventId, ticketType: quote.ticketType }, undefined, tierPrices(event, quote.atGate));
   return {
     quote,
     code: c.code.code,
     percentOff: c.campaign.percentOff,
-    discountKobo: couponDiscountKobo(quote.unitPrice, c.campaign.percentOff),
-    amountKobo: ticketOrderAmountKobo(quote.unitPrice, quantity, c.campaign.percentOff),
+    discountKobo: couponDiscountKobo(discountOn(c, quote.unitPrice), c.campaign.percentOff),
+    amountKobo: ticketOrderAmountKobo(quote.unitPrice, quantity, c.campaign.percentOff, discountOn(c, quote.unitPrice)),
+    ...(c.upgradeFrom ? { upgradeFrom: c.upgradeFrom } : {}),
   };
 }
 
@@ -201,10 +239,10 @@ export async function createPendingTicket(
     if (data.soldAtGate && !quote.atGate) throw new Error("Ticket price changed. Please try again.");
     const tickets = await tx.get(db.collection("tickets").where("eventId", "==", data.eventId));
     const coupon = couponCode
-      ? await usableCoupon(couponCode, { eventId: data.eventId, ticketType: quote.ticketType, excludeReference: data.reference }, tx)
+      ? await usableCoupon(couponCode, { eventId: data.eventId, ticketType: quote.ticketType, excludeReference: data.reference }, tx, tierPrices(event, quote.atGate))
       : null;
     // ── reads done ──
-    const expected = ticketOrderAmountKobo(quote.unitPrice, data.quantity, coupon?.campaign.percentOff ?? 0);
+    const expected = ticketOrderAmountKobo(quote.unitPrice, data.quantity, coupon?.campaign.percentOff ?? 0, coupon ? discountOn(coupon, quote.unitPrice) : quote.unitPrice);
     if (expected !== data.amount) throw new Error("Ticket price changed. Please try again.");
     if (expected <= 0) throw new Error("This order is free — it doesn't need a payment.");
     assertAvailable(availableFor(event, tickets.docs.map(d => d.data() as DanTicket), data.ticketType), data.quantity);
@@ -243,9 +281,9 @@ export async function issueFreeTicket(
     const quote = validateQuote(event, data.quantity, data.ticketType, data.soldAtGate === true);
     if (data.soldAtGate && !quote.atGate) throw new Error("Ticket price changed. Please try again.");
     const ticketsSnap = await tx.get(db.collection("tickets").where("eventId", "==", data.eventId));
-    const coupon = await usableCoupon(couponCode, { eventId: data.eventId, ticketType: quote.ticketType }, tx);
+    const coupon = await usableCoupon(couponCode, { eventId: data.eventId, ticketType: quote.ticketType }, tx, tierPrices(event, quote.atGate));
     // ── reads done ──
-    if (ticketOrderAmountKobo(quote.unitPrice, data.quantity, coupon.campaign.percentOff) !== 0) {
+    if (ticketOrderAmountKobo(quote.unitPrice, data.quantity, coupon.campaign.percentOff, discountOn(coupon, quote.unitPrice)) !== 0) {
       throw new Error("This code doesn't cover the full price, so this order needs a payment.");
     }
     const inventory = ticketsSnap.docs.map(d => d.data() as DanTicket);

@@ -263,7 +263,7 @@ function untouched(codes: CouponCodeDoc[], now: number): boolean {
  */
 export async function updateCouponCampaign(
   id: string,
-  input: { name?: unknown; active?: unknown; expiresAt?: unknown; tiers?: unknown; percentOff?: unknown },
+  input: { name?: unknown; active?: unknown; expiresAt?: unknown; tiers?: unknown; percentOff?: unknown; allowUpgrade?: unknown },
 ): Promise<void> {
   if (!id || id.includes("/")) fail("That campaign no longer exists.");
   const update: Partial<CouponCampaign> = {};
@@ -275,6 +275,10 @@ export async function updateCouponCampaign(
   if (input.active !== undefined) {
     if (typeof input.active !== "boolean") fail("Invalid request.");
     update.active = input.active as boolean;
+  }
+  if (input.allowUpgrade !== undefined) {
+    if (typeof input.allowUpgrade !== "boolean") fail("Invalid request.");
+    update.allowUpgrade = input.allowUpgrade as boolean;
   }
   if (input.expiresAt !== undefined) {
     const expiresAt = input.expiresAt === null ? null : Number(input.expiresAt);

@@ -42,6 +42,9 @@ export const CHECKOUT_RATE_LIMIT = 30;
  */
 export const COUPON_CHECK_RATE_LIMIT = 30;
 
+/** Pop-up view/click counts per IP per window (each visit sends about 1–3) */
+export const POPUP_TRACK_RATE_LIMIT = 120;
+
 /**
  * Max ticket-scanner code attempts per IP per window. Generous because gate
  * staff often share one venue network; codes have ~850 billion combinations.

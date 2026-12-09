@@ -38,6 +38,13 @@ export interface CouponCampaign {
    */
   tierCounts?: Record<string, number>;
   expiresAt: number | null; // ms; null = never expires
+  /**
+   * Upgrades: a code can go towards a pricier ticket type than the ones it's
+   * for, taking its percentage off ITS type's price (a free Night Market Pass
+   * code on VIP = VIP minus the Night Market Pass price). Never towards a
+   * cheaper type. Off when absent.
+   */
+  allowUpgrade?: boolean;
   active: boolean;
   redeemedCount: number;
   createdAt: number; // ms
@@ -74,6 +81,8 @@ export interface TicketCoupon {
   percentOff: number;
   discountKobo: number;
   fullAmountKobo: number; // order total before the discount
+  /** Used as an upgrade: the ticket type whose price the discount was worked out on */
+  upgradeFrom?: string;
 }
 
 /** Lookup key for a typed code: case, spaces and dashes don't matter. */
@@ -91,10 +100,20 @@ export function couponDiscountKobo(unitPriceNaira: number, percentOff: number): 
   return Math.round((Math.round(unitPriceNaira * 100) * pct) / 100);
 }
 
-/** What the order costs in kobo, with an optional code taking `percentOff` off one ticket. */
-export function ticketOrderAmountKobo(unitPriceNaira: number, quantity: number, percentOff = 0): number {
+/**
+ * What the order costs in kobo, with an optional code taking `percentOff` off one ticket.
+ * `discountOnNaira`: the price the percentage is taken from (an upgrade: the code's own
+ * ticket type); defaults to the ticket being bought.
+ */
+export function ticketOrderAmountKobo(unitPriceNaira: number, quantity: number, percentOff = 0, discountOnNaira = unitPriceNaira): number {
   const full = Math.round(unitPriceNaira * quantity * 100);
-  return full - (percentOff > 0 ? couponDiscountKobo(unitPriceNaira, percentOff) : 0);
+  return full - (percentOff > 0 ? couponDiscountKobo(Math.min(discountOnNaira, unitPriceNaira), percentOff) : 0);
+}
+
+/** "100% off 1 ticket", or for an upgrade "Night Market Pass price off 1 ticket". */
+export function couponDiscountLabel(c: Pick<TicketCoupon, "percentOff" | "upgradeFrom">): string {
+  if (!c.upgradeFrom) return `${c.percentOff}% off 1 ticket`;
+  return c.percentOff >= 100 ? `${c.upgradeFrom} price off 1 ticket` : `${c.percentOff}% of the ${c.upgradeFrom} price off 1 ticket`;
 }
 
 /** Holds still within their reservation, optionally ignoring one ticket's own hold. */
@@ -135,6 +154,45 @@ export function couponProblem(
     return code.maxUses > 1 ? "This code has reached its limit." : "This code has already been used.";
   }
   return null;
+}
+
+/**
+ * When a code is refused only because of the ticket type picked: the types it
+ * would work on (checkout offers "Switch to … and apply"). Empty when the
+ * type isn't the problem, or the code would still fail (used, expired…).
+ */
+export function couponSwitchTiers(
+  campaign: CouponCampaign | null | undefined,
+  code: CouponCodeDoc | null | undefined,
+  ctx: { eventId: string; ticketType?: string; now: number; excludeReference?: string },
+): string[] {
+  if (!campaign || !code || ctx.ticketType === undefined) return [];
+  const tiers = code.tier ? [code.tier] : campaign.tiers;
+  if (!tiers.length || tiers.includes(ctx.ticketType)) return [];
+  return tiers.filter((t) => couponProblem(campaign, code, { ...ctx, ticketType: t }) === null);
+}
+
+/**
+ * An upgrade (campaign.allowUpgrade): the code is for other ticket types, the one
+ * picked costs more, and the code is otherwise fine. Returns the type whose price
+ * the discount is taken from (the dearest one the code works on, below the one
+ * picked) — or null. `priceOf` gives each type's price at this checkout.
+ */
+export function couponUpgradeFrom(
+  campaign: CouponCampaign | null | undefined,
+  code: CouponCodeDoc | null | undefined,
+  ctx: { eventId: string; ticketType?: string; now: number; excludeReference?: string },
+  priceOf: (ticketType: string) => number | undefined,
+): { tier: string; price: number } | null {
+  if (!campaign?.allowUpgrade || ctx.ticketType === undefined) return null;
+  const picked = priceOf(ctx.ticketType);
+  if (picked === undefined) return null;
+  let best: { tier: string; price: number } | null = null;
+  for (const tier of couponSwitchTiers(campaign, code, ctx)) {
+    const price = priceOf(tier);
+    if (price !== undefined && price > 0 && price < picked && (!best || price > best.price)) best = { tier, price };
+  }
+  return best;
 }
 
 /** Key for codes that work on any ticket type in tierCounts. */

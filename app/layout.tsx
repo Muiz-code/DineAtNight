@@ -5,6 +5,7 @@ import "./globals.css";
 import Navbar from "./_components/Navbar";
 import ScrollProgressBar from "./_components/ScrollProgressBar";
 import SmoothScroll from "./_components/SmoothScroll";
+import SitePopups from "./_components/SitePopups";
 import { Analytics } from "@vercel/analytics/next";
 import MetaPixel from "./_components/MetaPixel";
 
@@ -262,6 +263,8 @@ export default function RootLayout({
         <SmoothScroll />
         <ScrollProgressBar />
         <Navbar />
+        {/* Before the page, so it sees a door-QR link before the event page tidies the URL */}
+        <SitePopups />
         {children}
         <Analytics />
         <MetaPixel />

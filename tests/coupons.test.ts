@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeFirestore } from "./fakeFirestore";
-import { couponDiscountKobo, couponKey, couponProblem, ticketOrderAmountKobo, usesLeft, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
+import { couponDiscountKobo, couponDiscountLabel, couponKey, couponProblem, couponUpgradeFrom, ticketOrderAmountKobo, usesLeft, type CouponCampaign, type CouponCodeDoc } from "@/lib/coupons";
 
 let fake: ReturnType<typeof createFakeFirestore>;
 vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
@@ -385,5 +385,34 @@ describe("editing and deleting a campaign", () => {
     fake.store.set(used.path, { ...(fake.store.get(used.path) as object), redeemed: 1 });
     await expect(deleteCouponCampaign(kept.id!)).rejects.toThrow(/can't be deleted. Pause it instead/);
     expect(codesOf(kept.id!)).toHaveLength(2);
+  });
+});
+
+describe("couponUpgradeFrom (campaign.allowUpgrade)", () => {
+  const ctx = { eventId: "ev", now: 1_000 };
+  const prices: Record<string, number> = { "Night Market Pass": 14500, "After Dark Pass": 17000, VIP: 50000 };
+  const priceOf = (t: string) => prices[t];
+  const multi = campaign({ allowUpgrade: true, tiers: ["Night Market Pass", "After Dark Pass"] });
+  it("takes the dearest type the code works on, below the one picked", () => {
+    expect(couponUpgradeFrom(multi, code(), { ...ctx, ticketType: "VIP" }, priceOf)).toEqual({ tier: "After Dark Pass", price: 17000 });
+  });
+  it("a code tied to one type uses that type", () => {
+    expect(couponUpgradeFrom(multi, code({ tier: "Night Market Pass" }), { ...ctx, ticketType: "VIP" }, priceOf)).toEqual({ tier: "Night Market Pass", price: 14500 });
+  });
+  it("nothing when off, when the type already matches, downwards, or when the code is used", () => {
+    expect(couponUpgradeFrom(campaign({ tiers: ["Night Market Pass"] }), code(), { ...ctx, ticketType: "VIP" }, priceOf)).toBeNull();
+    expect(couponUpgradeFrom(multi, code(), { ...ctx, ticketType: "Night Market Pass" }, priceOf)).toBeNull();
+    expect(couponUpgradeFrom(campaign({ allowUpgrade: true, tiers: ["VIP"] }), code(), { ...ctx, ticketType: "Night Market Pass" }, priceOf)).toBeNull();
+    expect(couponUpgradeFrom(multi, code({ redeemed: 1 }), { ...ctx, ticketType: "VIP" }, priceOf)).toBeNull();
+  });
+  it("prices: the % comes off the code's own type, on one ticket", () => {
+    expect(ticketOrderAmountKobo(50000, 1, 100, 14500)).toBe(3_550_000);
+    expect(ticketOrderAmountKobo(50000, 1, 50, 14500)).toBe(4_275_000);
+    expect(ticketOrderAmountKobo(50000, 2, 100, 14500)).toBe(8_550_000);
+  });
+  it("labels", () => {
+    expect(couponDiscountLabel({ percentOff: 100 })).toBe("100% off 1 ticket");
+    expect(couponDiscountLabel({ percentOff: 100, upgradeFrom: "Night Market Pass" })).toBe("Night Market Pass price off 1 ticket");
+    expect(couponDiscountLabel({ percentOff: 50, upgradeFrom: "Night Market Pass" })).toBe("50% of the Night Market Pass price off 1 ticket");
   });
 });

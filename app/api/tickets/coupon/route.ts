@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { quoteTicketCoupon } from "@/lib/payments";
+import { CouponTierError, quoteTicketCoupon } from "@/lib/payments";
 import { isDoorCode } from "@/lib/doorSales";
 import { checkRateLimit, clientIp } from "@/lib/rateLimit";
 import { COUPON_CHECK_RATE_LIMIT, RATE_LIMIT_WINDOW_MS } from "@/lib/constants";
@@ -40,11 +40,17 @@ export async function POST(req: NextRequest) {
       discountNaira: q.discountKobo / 100,
       totalNaira: q.amountKobo / 100,
       free: q.amountKobo === 0,
+      // Upgrade (campaign allows it): the discount is taken from this type's price
+      ...(q.upgradeFrom ? { upgradeFrom: q.upgradeFrom.tier, discountOnNaira: q.upgradeFrom.price } : {}),
     });
   } catch (err) {
     // quoteTicketCoupon only throws user-safe messages; anything else is unexpected
     const message = err instanceof Error ? err.message : "";
     if (!message) console.error("[tickets/coupon]", err);
-    return NextResponse.json({ error: message || "We couldn't check that code. Please try again." }, { status: 400 });
+    return NextResponse.json({
+      error: message || "We couldn't check that code. Please try again.",
+      // Wrong ticket type only: checkout offers "Switch to … and apply"
+      ...(err instanceof CouponTierError ? { switchTo: err.tiers } : {}),
+    }, { status: 400 });
   }
 }

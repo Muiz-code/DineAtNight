@@ -134,6 +134,19 @@ describe("POST /api/tickets/coupon (checkout Apply button)", () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("That code isn't valid. Check it and try again.");
   });
+
+  it("wrong ticket type: says which type, and offers to switch to it", async () => {
+    const res = await check({ eventId: "ev", ticketType: "VIP", quantity: 1, code: "DAN-AAAA22" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "This code only works for Night Market Pass tickets.", switchTo: ["Night Market Pass"] });
+  });
+
+  it("no switch offered when the code would fail on that type too (already used)", async () => {
+    await initialize(order({ couponCode: "DAN-AAAA22" }));
+    const res = await check({ eventId: "ev", ticketType: "VIP", quantity: 1, code: "DAN-AAAA22" });
+    const data = await res.json();
+    expect(data.switchTo).toBeUndefined();
+  });
 });
 
 describe("Pay with Yousend at checkout", () => {
@@ -149,5 +162,50 @@ describe("Pay with Yousend at checkout", () => {
     expect(paystackCalls[0].metadata.payVia).toBeUndefined();
     expect((paystackCalls[0] as Record<string, unknown>).channels).toBeUndefined(); // every payment method, as usual
     expect(fake.store.get("tickets/PSK1")!.payVia).toBeUndefined();
+  });
+});
+
+describe("upgrades: a code's value towards a pricier ticket (campaign setting)", () => {
+  const check = (body: Record<string, unknown>) =>
+    checkCoupon(new NextRequest("http://localhost/api/tickets/coupon", { method: "POST", body: JSON.stringify(body) }));
+  const allowUpgrade = () => fake.store.set("coupon_campaigns/camp", { ...fake.store.get("coupon_campaigns/camp")!, allowUpgrade: true });
+
+  it("free Night Market Pass code on VIP: pays VIP minus the Night Market Pass price", async () => {
+    allowUpgrade();
+    const res = await check({ eventId: "ev", ticketType: "VIP", quantity: 1, code: "DAN-AAAA22" });
+    expect(await res.json()).toEqual({
+      ok: true, code: "DAN-AAAA22", percentOff: 100, discountNaira: 14500, totalNaira: 35500, free: false,
+      upgradeFrom: "Night Market Pass", discountOnNaira: 14500,
+    });
+  });
+
+  it("Paystack charges the difference and the ticket records the upgrade", async () => {
+    allowUpgrade();
+    const res = await initialize(order({ ticketType: "VIP", quantity: 2, couponCode: "DAN-AAAA22" }));
+    expect(res.status).toBe(200);
+    expect(paystackCalls[0].amount).toBe((2 * 50000 - 14500) * 100);
+    expect(fake.store.get("tickets/PSK1")).toMatchObject({
+      status: "pending",
+      amount: 8_550_000,
+      coupon: { code: "DAN-AAAA22", discountKobo: 1_450_000, fullAmountKobo: 10_000_000, upgradeFrom: "Night Market Pass" },
+    });
+  });
+
+  it("off by default: still refused, with the switch offered", async () => {
+    const res = await check({ eventId: "ev", ticketType: "VIP", quantity: 1, code: "DAN-AAAA22" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).switchTo).toEqual(["Night Market Pass"]);
+  });
+
+  it("never towards a cheaper ticket", async () => {
+    fake.store.set("coupon_campaigns/vipcamp", {
+      name: "VIP comp", eventId: "ev", eventTitle: "Dine at Night", percentOff: 100, kind: "unique",
+      codeCount: 1, maxUsesTotal: 1, tiers: ["VIP"], expiresAt: null, active: true, allowUpgrade: true,
+      redeemedCount: 0, createdAt: 0, createdBy: "a",
+    });
+    fake.store.set("coupon_codes/DANVVVV22", { code: "DAN-VVVV22", campaignId: "vipcamp", number: 1, maxUses: 1, redeemed: 0, holds: {}, redemptions: [] });
+    const res = await check({ eventId: "ev", ticketType: "Night Market Pass", quantity: 1, code: "DAN-VVVV22" });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "This code only works for VIP tickets.", switchTo: ["VIP"] });
   });
 });

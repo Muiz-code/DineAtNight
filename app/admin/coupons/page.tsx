@@ -200,7 +200,7 @@ export default function AdminCouponsPage() {
 
   const patch = async (
     c: CouponCampaign,
-    body: { active?: boolean; expiresAt?: number | null; name?: string; tiers?: string[]; percentOff?: number },
+    body: { active?: boolean; expiresAt?: number | null; name?: string; tiers?: string[]; percentOff?: number; allowUpgrade?: boolean },
     logText: string,
     /** The toast once it's saved, e.g. "Codes paused" */
     done: string,
@@ -217,8 +217,8 @@ export default function AdminCouponsPage() {
         return false;
       }
       const changes = diffObjects(c as unknown as Record<string, unknown>, body, {
-        labels: { active: "Codes on", expiresAt: "Valid until", percentOff: "Discount", tiers: "Ticket types" },
-        formats: { active: fmt.yesNo, expiresAt: fmt.date, percentOff: fmt.percent, tiers: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "Any") },
+        labels: { active: "Codes on", expiresAt: "Valid until", percentOff: "Discount", tiers: "Ticket types", allowUpgrade: "Upgrades" },
+        formats: { active: fmt.yesNo, allowUpgrade: fmt.yesNo, expiresAt: fmt.date, percentOff: fmt.percent, tiers: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "Any") },
       });
       await logAdminAction("UPDATE_COUPON_CAMPAIGN", logText, { type: "coupon", id: c.id, name: c.name }, changes);
       toast.success(done);
@@ -440,6 +440,30 @@ export default function AdminCouponsPage() {
             <Trash2 className="w-3.5 h-3.5" /> {deleting ? "Deleting…" : "Delete"}
           </button>
         </div>
+        {/* Upgrades: only matters when codes are tied to ticket types */}
+        {(c.tiers.length > 0 || codes.some((code) => code.tier)) && (
+          <label className="flex items-start gap-3 rounded-xl border border-white/8 p-4 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={c.allowUpgrade === true}
+              onChange={(e) =>
+                patch(
+                  c,
+                  { allowUpgrade: e.target.checked },
+                  `${e.target.checked ? "Allowed" : "Stopped"} upgrades with coupon campaign "${c.name}"`,
+                  e.target.checked ? "Upgrades allowed" : "Upgrades off",
+                )
+              }
+              className="mt-0.5 w-4 h-4 accent-[#FFFF00] cursor-pointer flex-shrink-0"
+            />
+            <span>
+              <span className="block text-sm font-bold text-white">Let buyers put a code&apos;s value towards a pricier ticket</span>
+              <span className="block text-xs text-gray-500 mt-0.5">
+                E.g. a free Night Market Pass code on VIP: the buyer pays VIP minus the Night Market Pass price. Never towards a cheaper ticket.
+              </span>
+            </span>
+          </label>
+        )}
         {!untouchedCampaign && (
           <p className="text-gray-600 text-xs">Codes have been used, so this campaign can&apos;t be deleted or have its percentage changed. Pause it to stop the rest working.</p>
         )}

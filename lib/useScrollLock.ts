@@ -18,6 +18,9 @@ export function setScrollEngine(next: ScrollEngine | null): void {
   if (engine && lockCount > 0) engine.stop();
 }
 
+/** A modal (checkout, vendor details, a pop-up…) is open right now. */
+export const isScrollLocked = (): boolean => lockCount > 0;
+
 export function useScrollLock(active: boolean): void {
   useEffect(() => {
     if (!active) return;

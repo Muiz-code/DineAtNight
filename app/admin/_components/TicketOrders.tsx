@@ -5,6 +5,7 @@ import type { DanTicket } from "@/lib/firestore";
 import { groupTicketOrders, orderKind, TICKET_KINDS, type TicketKind } from "@/lib/ticketInventory";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
 import { entryOverrideNote } from "@/lib/entryWindow";
+import { couponDiscountLabel } from "@/lib/coupons";
 
 const PAGE = 10;
 const money = (n: number) => "₦" + (n / 100).toLocaleString("en-NG");
@@ -89,7 +90,7 @@ export default function TicketOrders({ tickets, onResend }: { tickets: DanTicket
                   <div className="bg-white/[0.015] border-t border-white/5 px-4 pb-3">
                     {order.buyer?.coupon && (
                       <p className="pt-3 text-[11px] text-[#00FF41] break-all">
-                        Code {order.buyer.coupon.code} (#{order.buyer.coupon.codeNumber} of {order.buyer.coupon.codeCount}, {order.buyer.coupon.campaignName}) · {order.buyer.coupon.percentOff}% off 1 ticket · −{money(order.buyer.coupon.discountKobo)}
+                        Code {order.buyer.coupon.code} (#{order.buyer.coupon.codeNumber} of {order.buyer.coupon.codeCount}, {order.buyer.coupon.campaignName}) · {couponDiscountLabel(order.buyer.coupon)} · −{money(order.buyer.coupon.discountKobo)}
                         {order.amount === 0 ? " · Free, no Paystack payment" : ""}
                       </p>
                     )}

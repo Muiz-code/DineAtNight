@@ -15,6 +15,7 @@ import {
   ScrollText,
   Ticket,
   Mail,
+  Megaphone,
   ScanLine,
   Ellipsis,
   ChevronRight,
@@ -72,6 +73,7 @@ const SECTIONS: Section[] = [
       { label: "Test Emails", href: "/admin/test-emails" },
     ],
   },
+  { key: "popups", label: "Pop-ups", icon: Megaphone, tabs: [{ label: "Pop-ups", href: "/admin/popups" }] },
   {
     key: "gallery",
     label: "Gallery",

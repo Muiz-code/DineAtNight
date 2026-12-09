@@ -13,6 +13,7 @@ import {
 import LordIcon from "@/app/_components/LordIcon";
 import { entryLabel } from "@/lib/entryWindow";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
+import { couponDiscountLabel } from "@/lib/coupons";
 
 const fmt = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG");
 
@@ -235,7 +236,7 @@ export default function TicketPage() {
                 : staff && ticket.paidByVendor
                 ? { label: "Paid By", value: ticket.brandName ?? "Vendor" }
                 : { label: "Amount Paid", value: ticket.coupon && ticket.amount === 0 ? "Free" : fmt(ticket.amount) },
-              ...(ticket.coupon && !ticket.parentReference ? [{ label: "Code", value: `${ticket.coupon.code} (${ticket.coupon.percentOff}% off 1 ticket)` }] : []),
+              ...(ticket.coupon && !ticket.parentReference ? [{ label: "Code", value: `${ticket.coupon.code} (${couponDiscountLabel(ticket.coupon)})` }] : []),
               { label: "Reference", value: ticket.reference },
             ].map((row) => (
               <div

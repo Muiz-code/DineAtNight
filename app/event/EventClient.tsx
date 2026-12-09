@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import SectionFadeIn from "../_components/SectionFadeIn";
 import Link from "next/link";
 import TicketModal from "../_components/TicketModal";
-import YousendPopup from "../_components/YousendPopup";
+import { OPEN_CHECKOUT_EVENT } from "@/lib/popups";
 import Toast from "../_components/Toast";
 import Footer from "../_components/Footer";
 import Carousel from "../_components/Carousel";
@@ -213,14 +213,28 @@ export default function EventClient({
     const params = new URLSearchParams(window.location.search);
     const buyId = params.get("buy");
     if (!buyId) return;
-    const ev = activeEvents.find((e) => e.id === buyId);
+    // "next" (from a pop-up on another page): the soonest event on sale
+    const ev = buyId === "next" ? activeEvents[0] : activeEvents.find((e) => e.id === buyId);
     if (!ev) return; // not loaded yet (or not on sale): the page shows the events as usual
     buyLinkHandled.current = true;
     const door = params.get("door") ?? undefined;
     // Off the address bar, so a refresh or shared link doesn't reopen checkout
     window.history.replaceState(null, "", window.location.pathname);
     setDoorCode(door);
+    if (params.get("pay") === "yousend") setPayWithYousend(true);
     setTicketEvent(ev);
+  }, [activeEvents]);
+
+  // A pop-up's "Open ticket checkout" (app/_components/SitePopups.tsx)
+  useEffect(() => {
+    const open = (e: Event) => {
+      const ev = activeEvents[0];
+      if (!ev) return;
+      setPayWithYousend((e as CustomEvent<{ payWithYousend?: boolean }>).detail?.payWithYousend === true);
+      setTicketEvent(ev);
+    };
+    window.addEventListener(OPEN_CHECKOUT_EVENT, open);
+    return () => window.removeEventListener(OPEN_CHECKOUT_EVENT, open);
   }, [activeEvents]);
 
   useEffect(() => {
@@ -593,12 +607,6 @@ export default function EventClient({
       <NeonMarquee />
 
       <Footer />
-
-      {/* Yousend partner ads: once per session, never over checkout */}
-      <YousendPopup
-        suppressed={!!ticketEvent}
-        onBuy={activeEvents[0] ? () => { setPayWithYousend(true); setTicketEvent(activeEvents[0]); } : undefined}
-      />
 
       {/* Modals */}
       <AnimatePresence>

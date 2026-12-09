@@ -9,7 +9,7 @@ import { type DanEvent } from "@/lib/firestore";
 import type { TicketAvailability } from "@/lib/ticketInventory";
 import { track } from "@vercel/analytics";
 import { trackMetaEvent } from "@/lib/metaPixel";
-import { couponDiscountKobo } from "@/lib/coupons";
+import { couponDiscountKobo, couponDiscountLabel } from "@/lib/coupons";
 import { entryLabel } from "@/lib/entryWindow";
 import { ageConfirmText, ageLimitLabel, allowedAgeRanges, hasAgeLimit } from "@/lib/ageLimits";
 import { MAX_TICKET_QUANTITY, PRIVACY_NOTICE_URL, TICKET_TERMS_URL, YOUSEND_SIGNUP_CODE, YOUSEND_URL } from "@/lib/constants";
@@ -142,34 +142,46 @@ export default function TicketModal({
   // Coupon code (checked by /api/tickets/coupon): its % comes off ONE ticket. Kept only
   // for the event + ticket type it was checked against — changing either drops it.
   const [couponInput, setCouponInput] = useState("");
-  const [coupon, setCoupon] = useState<{ code: string; percentOff: number; eventId: string; ticketType: string } | undefined>(undefined);
+  // `upgradeFrom`/`discountOn`: the code is for a cheaper type and its value goes towards this one
+  const [coupon, setCoupon] = useState<{ code: string; percentOff: number; eventId: string; ticketType: string; upgradeFrom?: string; discountOn?: number } | undefined>(undefined);
   const [couponError, setCouponError] = useState("");
+  // Code is for another ticket type: the types it works on (offered as a one-tap switch)
+  const [couponSwitch, setCouponSwitch] = useState<string[]>([]);
   const [couponChecking, setCouponChecking] = useState(false);
   const appliedCoupon = coupon && coupon.eventId === selectedId && coupon.ticketType === ticketType ? coupon : undefined;
-  const discount = appliedCoupon && form.quantity > 0 ? couponDiscountKobo(activePrice, appliedCoupon.percentOff) / 100 : 0;
+  const discount = appliedCoupon && form.quantity > 0 ? couponDiscountKobo(Math.min(appliedCoupon.discountOn ?? activePrice, activePrice), appliedCoupon.percentOff) / 100 : 0;
   const fullTotal = activePrice * form.quantity;
   const total = fullTotal - discount;
   const isFree = !!appliedCoupon && form.quantity > 0 && total === 0;
   const viaYousend = payMethod === "yousend" && !isFree;
 
-  const applyCoupon = async () => {
+  // `tier`/`qty`: apply against a ticket type being switched to in the same tap
+  const applyCoupon = async (tier?: string, qty?: number) => {
     const code = couponInput.trim();
     if (!code || couponChecking) return;
     setCouponChecking(true);
     setCouponError("");
+    setCouponSwitch([]);
     try {
       const res = await fetch("/api/tickets/coupon", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId: event.id, ticketType: hasTiers ? (selectedTier?.name ?? "") : undefined, quantity: form.quantity, code, ...(doorCode ? { doorCode } : {}) }),
+        body: JSON.stringify({ eventId: event.id, ticketType: hasTiers ? (tier ?? selectedTier?.name ?? "") : undefined, quantity: qty ?? form.quantity, code, ...(doorCode ? { doorCode } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
-        setCoupon({ code: data.code, percentOff: data.percentOff, eventId: selectedId, ticketType });
+        setCoupon({
+          code: data.code,
+          percentOff: data.percentOff,
+          eventId: selectedId,
+          ticketType: tier ?? ticketType,
+          ...(typeof data.upgradeFrom === "string" && typeof data.discountOnNaira === "number" ? { upgradeFrom: data.upgradeFrom, discountOn: data.discountOnNaira } : {}),
+        });
         setCouponInput(data.code);
       } else {
         setCoupon(undefined);
         setCouponError(data.error ?? "We couldn't check that code. Please try again.");
+        setCouponSwitch(Array.isArray(data.switchTo) ? data.switchTo.filter((t: unknown) => typeof t === "string") : []);
       }
     } catch {
       setCouponError("Network error. Please check your connection and try again.");
@@ -177,6 +189,20 @@ export default function TicketModal({
       setCouponChecking(false);
     }
   };
+  // "Switch to VIP and apply": change the ticket type and apply the code in one tap.
+  // Keeps the quantity unless that type has fewer left.
+  const tierLeft = (name: string) => (tierInfo(name)?.entryClosed ? 0 : (tierInfo(name)?.available ?? remaining));
+  const switchTierAndApply = (name: string) => {
+    const qty = Math.max(1, Math.min(form.quantity, tierLeft(name), MAX_TICKET_QUANTITY));
+    setTicketType(name);
+    setForm((p) => ({ ...p, quantity: qty }));
+    void applyCoupon(name, qty);
+  };
+  const switchOptions = couponSwitch.flatMap((name) => {
+    const tier = event.ticketTypes?.find((t) => t.name === name);
+    return tier && name !== ticketType ? [tier] : [];
+  });
+
   const guestList = splitTickets && form.quantity > 1
     ? Array.from({ length: form.quantity - 1 }, (_, i) => guests[i] ?? { name: "", email: "" })
     : [];
@@ -704,7 +730,7 @@ export default function TicketModal({
                       {appliedCoupon && (
                         <div className="flex justify-between text-sm">
                           <span className="text-[#00FF41]">
-                            Code {appliedCoupon.code} · {appliedCoupon.percentOff}% off 1 ticket
+                            Code {appliedCoupon.code} · {couponDiscountLabel(appliedCoupon)}
                           </span>
                           <span className="text-[#00FF41]">−₦{discount.toLocaleString()}</span>
                         </div>
@@ -724,7 +750,7 @@ export default function TicketModal({
                         <input
                           id="coupon-code"
                           value={couponInput}
-                          onChange={(e) => { setCouponInput(e.target.value); setCouponError(""); }}
+                          onChange={(e) => { setCouponInput(e.target.value); setCouponError(""); setCouponSwitch([]); }}
                           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyCoupon(); } }}
                           readOnly={!!appliedCoupon}
                           placeholder="e.g. DAN-7KQ2X9"
@@ -734,7 +760,7 @@ export default function TicketModal({
                         {appliedCoupon ? (
                           <button
                             type="button"
-                            onClick={() => { setCoupon(undefined); setCouponInput(""); setCouponError(""); }}
+                            onClick={() => { setCoupon(undefined); setCouponInput(""); setCouponError(""); setCouponSwitch([]); }}
                             className="px-4 rounded-lg border border-white/15 text-gray-300 text-xs font-bold uppercase tracking-widest hover:border-white/30"
                           >
                             Remove
@@ -742,7 +768,7 @@ export default function TicketModal({
                         ) : (
                           <button
                             type="button"
-                            onClick={applyCoupon}
+                            onClick={() => applyCoupon()}
                             disabled={!couponInput.trim() || couponChecking}
                             className="px-4 rounded-lg border border-[#FFFF00]/40 text-[#FFFF00] text-xs font-bold uppercase tracking-widest hover:border-[#FFFF00] disabled:opacity-40"
                           >
@@ -751,6 +777,40 @@ export default function TicketModal({
                         )}
                       </div>
                       {couponError && <p className="text-[#FF3333] text-xs">{couponError}</p>}
+                      {appliedCoupon?.upgradeFrom && (
+                        <div className="space-y-2">
+                          <p className="text-[#00FF41] text-xs">
+                            This code is for {appliedCoupon.upgradeFrom} tickets. Its ₦{discount.toLocaleString()} value goes towards your {ticketType} ticket.
+                          </p>
+                          {tierLeft(appliedCoupon.upgradeFrom) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => switchTierAndApply(appliedCoupon.upgradeFrom!)}
+                              disabled={couponChecking}
+                              className="w-full rounded-lg border border-white/15 px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-gray-300 hover:border-white/30 disabled:opacity-40"
+                            >
+                              Switch to {appliedCoupon.upgradeFrom} instead
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {!appliedCoupon && switchOptions.map((tier) =>
+                        tierLeft(tier.name) > 0 ? (
+                          <button
+                            key={tier.name}
+                            type="button"
+                            onClick={() => switchTierAndApply(tier.name)}
+                            disabled={couponChecking}
+                            className="w-full rounded-lg border border-[#FFFF00]/40 bg-[#FFFF00]/[0.06] px-4 py-2.5 text-xs font-bold uppercase tracking-widest text-[#FFFF00] hover:border-[#FFFF00] disabled:opacity-40"
+                          >
+                            Switch to {tier.name} (₦{priceOf(tier).toLocaleString()}) and apply
+                          </button>
+                        ) : (
+                          <p key={tier.name} className="text-gray-400 text-xs">
+                            {tier.name} tickets are sold out, so this code can&apos;t be used right now.
+                          </p>
+                        ),
+                      )}
                       {appliedCoupon && form.quantity > 1 && (
                         <p className="text-gray-500 text-xs">
                           A code takes its discount off one ticket. You pay for the other {form.quantity - 1}.
