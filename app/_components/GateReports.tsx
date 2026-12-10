@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ArrowLeft, Bell, BellOff, BellRing, Check, CheckCheck, ChevronRight, Send, Share, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Bell, BellOff, BellRing, Check, CheckCheck, ChevronRight, Plus, Send, Share, Ticket, X } from "lucide-react";
 import {
   REPORT_TYPES,
   reportTypeInfo,
@@ -20,7 +20,12 @@ const BANNER_MS = 10000;
 
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", hour12: false });
 
-type View = { kind: "closed" } | { kind: "home" } | { kind: "form"; type: ReportType } | { kind: "thread"; id: string };
+/** home: the agent's reports (or, with none yet, what can be reported); picker: start a new one; form: write it, chat-style */
+/** Unread admin messages in a report, like a chat's count (at least 1 while it's marked unread, e.g. just resolved). */
+const unreadCount = (r: GateReport) =>
+  r.agentUnread ? Math.max(1, r.messages.filter((m) => m.from === "admin" && m.at > (r.agentSeenAt ?? 0)).length) : 0;
+
+type View = { kind: "closed" } | { kind: "home" } | { kind: "picker" } | { kind: "form"; type: ReportType } | { kind: "thread"; id: string };
 
 /**
  * The ticket agent's Report button on /scan: pick what happened, send it, and
@@ -128,7 +133,7 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
   useScrollLock(sheetOpen);
   const visible = useVisibleViewport();
 
-  const unread = reports.filter((r) => r.agentUnread).length;
+  const unread = reports.reduce((n, r) => n + unreadCount(r), 0);
   const openThread = (id: string) => {
     setBanner(null);
     setView({ kind: "thread", id });
@@ -210,13 +215,27 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
               transition={{ duration: 0.18, ease: "easeOut" }}
             >
             {view.kind === "home" && (
-              <Home reports={reports} onClose={() => setView({ kind: "closed" })} onPick={(type) => setView({ kind: "form", type })} onOpen={openThread} />
+              <Home
+                reports={reports}
+                onClose={() => setView({ kind: "closed" })}
+                onPick={(type) => setView({ kind: "form", type })}
+                onNew={() => setView({ kind: "picker" })}
+                onOpen={openThread}
+              />
+            )}
+            {view.kind === "picker" && (
+              <>
+                <SheetHeader title="New report" onBack={() => setView({ kind: "home" })} />
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] max-w-lg w-full mx-auto" data-lenis-prevent>
+                  <TypePicker onPick={(type) => setView({ kind: "form", type })} />
+                </div>
+              </>
             )}
             {view.kind === "form" && (
               <Form
                 type={view.type}
                 lastReference={lastReference}
-                onBack={() => setView({ kind: "home" })}
+                onBack={() => setView({ kind: reports.length ? "picker" : "home" })}
                 onSent={(r) => {
                   upsert(r);
                   setView({ kind: "thread", id: r.id });
@@ -259,61 +278,135 @@ function SheetHeader({ title, onBack, onClose }: { title: string; onBack?: () =>
   );
 }
 
-function Home({ reports, onClose, onPick, onOpen }: { reports: GateReport[]; onClose: () => void; onPick: (t: ReportType) => void; onOpen: (id: string) => void }) {
+/** What can be reported: urgent ones first, in red. */
+function TypePicker({ onPick }: { onPick: (t: ReportType) => void }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-1">What&apos;s happening?</p>
+      {REPORT_TYPES.map((t, i) => (
+        <motion.button
+          key={t.key}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.035 * i, duration: 0.22 }}
+          whileTap={{ scale: 0.98 }}
+          onClick={() => onPick(t.key)}
+          className={`w-full flex items-center gap-3 rounded-xl border px-4 py-3 text-left ${t.urgent ? "border-[#FF3333]/40 bg-[#FF3333]/[0.06]" : "border-white/10 bg-white/[0.03]"}`}
+        >
+          <div className="flex-1 min-w-0">
+            <p className={`text-sm font-bold ${t.urgent ? "text-[#FF6666]" : "text-white"}`}>{t.label}</p>
+            <p className="text-gray-500 text-xs mt-0.5">{t.hint}</p>
+          </div>
+          <ChevronRight className="w-4 h-4 text-gray-600 flex-shrink-0" />
+        </motion.button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The Report button's first screen. No reports yet: straight to what can be
+ * reported. Otherwise their reports like a chat list, open ones first, with
+ * "New report" at the bottom.
+ */
+function Home({
+  reports,
+  onClose,
+  onPick,
+  onNew,
+  onOpen,
+}: {
+  reports: GateReport[];
+  onClose: () => void;
+  onPick: (t: ReportType) => void;
+  onNew: () => void;
+  onOpen: (id: string) => void;
+}) {
+  if (reports.length === 0) {
+    return (
+      <>
+        <SheetHeader title="Report a problem" onClose={onClose} />
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-5 max-w-lg w-full mx-auto" data-lenis-prevent>
+          <PhoneAlerts />
+          <TypePicker onPick={onPick} />
+        </div>
+      </>
+    );
+  }
+  const sorted = [...reports].sort((a, b) => Number(b.status === "open") - Number(a.status === "open") || b.updatedAt - a.updatedAt);
   return (
     <>
-      <SheetHeader title="Report a problem" onClose={onClose} />
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-6 max-w-lg w-full mx-auto" data-lenis-prevent>
+      <SheetHeader title="Your reports" onClose={onClose} />
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-5 max-w-lg w-full mx-auto" data-lenis-prevent>
         <PhoneAlerts />
-        <div className="grid grid-cols-1 gap-2">
-          {REPORT_TYPES.map((t, i) => (
-            <motion.button
-              key={t.key}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.04 * i, duration: 0.22 }}
-              whileTap={{ scale: 0.98 }}
-              onClick={() => onPick(t.key)}
-              className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left ${t.urgent ? "border-[#FF3333]/40 bg-[#FF3333]/[0.06]" : "border-white/10 bg-white/[0.03]"}`}
-            >
-              <div className="flex-1 min-w-0">
-                <p className={`text-sm font-bold ${t.urgent ? "text-[#FF6666]" : "text-white"}`}>{t.label}</p>
-                <p className="text-gray-500 text-xs mt-0.5">{t.hint}</p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-gray-600 flex-shrink-0" />
-            </motion.button>
-          ))}
-        </div>
-
-        {reports.length > 0 && (
-          <div className="space-y-2">
-            <h3 className="text-[10px] font-bold uppercase tracking-widest text-gray-500">Your reports</h3>
-            {reports.map((r) => {
-              const last = r.messages.at(-1);
-              return (
-                <button key={r.id} onClick={() => onOpen(r.id)} className="w-full flex items-center gap-3 rounded-xl border border-white/10 px-4 py-3 text-left">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-white text-sm font-bold truncate">{reportTypeInfo(r.type).label}</p>
-                    <p className="text-gray-500 text-xs truncate">{last ? `${last.from === "admin" ? `${last.name}: ` : "You: "}${last.text}` : ""}</p>
+        <div className="rounded-xl border border-white/10 overflow-hidden divide-y divide-white/[0.06]">
+          {sorted.map((r, i) => {
+            const info = reportTypeInfo(r.type);
+            const last = r.messages.at(-1);
+            const urgent = info.urgent && r.status === "open";
+            return (
+              <motion.button
+                key={r.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.03 * i, duration: 0.2 }}
+                onClick={() => onOpen(r.id)}
+                className="w-full flex items-center gap-3 px-4 py-3.5 text-left bg-white/[0.02] active:bg-white/[0.06]"
+              >
+                <span
+                  className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0"
+                  style={{ background: r.status === "resolved" ? "rgba(0,255,65,0.1)" : urgent ? "rgba(255,51,51,0.15)" : "rgba(255,255,0,0.1)" }}
+                >
+                  {r.status === "resolved" ? (
+                    <CheckCheck className="w-4 h-4 text-[#00FF41]" />
+                  ) : (
+                    <AlertTriangle className={`w-4 h-4 ${urgent ? "text-[#FF3333]" : "text-[#FFFF00]"}`} />
+                  )}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <p className={`truncate text-sm ${r.agentUnread ? "font-black text-white" : "font-bold text-gray-100"}`}>{info.label}</p>
+                    <span className={`ml-auto flex-shrink-0 text-[10px] ${r.agentUnread ? "text-[#FFFF00]" : "text-gray-600"}`}>{timeOf(r.updatedAt)}</span>
                   </div>
-                  <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                    <span className="text-gray-600 text-[10px]">{timeOf(r.updatedAt)}</span>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <p className={`truncate text-xs ${r.agentUnread ? "text-gray-200" : "text-gray-500"}`}>
+                      {last ? `${last.from === "admin" ? `${last.name}: ` : "You: "}${last.text}` : ""}
+                    </p>
                     {r.agentUnread ? (
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#FFFF00]" aria-label="New answer" />
+                      <span
+                        className="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-[#FFFF00] text-black text-[11px] font-black flex items-center justify-center flex-shrink-0"
+                        aria-label={`${unreadCount(r)} new`}
+                      >
+                        {unreadCount(r)}
+                      </span>
                     ) : (
-                      <span className={`text-[9px] font-bold uppercase tracking-widest ${r.status === "resolved" ? "text-[#00FF41]" : "text-gray-500"}`}>{r.status === "resolved" ? "Resolved" : "Open"}</span>
+                      r.status === "resolved" && <span className="ml-auto flex-shrink-0 text-[9px] font-bold uppercase tracking-widest text-[#00FF41]">Resolved</span>
                     )}
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+                </div>
+              </motion.button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="border-t border-white/10 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] flex-shrink-0">
+        <motion.button
+          whileTap={{ scale: 0.98 }}
+          onClick={onNew}
+          className="max-w-lg mx-auto w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#FFFF00] text-black text-sm font-black uppercase tracking-widest"
+        >
+          <Plus className="w-4 h-4" /> New report
+        </motion.button>
       </div>
     </>
   );
 }
 
+/**
+ * Writing a new report, laid out like the chat it turns into: what it's about
+ * at the top, any details as a card, and "What happened?" as the message box.
+ * Sending opens the report's chat.
+ */
 function Form({
   type,
   lastReference,
@@ -334,6 +427,7 @@ function Form({
   const [phoneOfId, setPhoneOfId] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const accent = info.urgent ? "#FF3333" : "#FFFF00";
 
   useEffect(() => {
     if (type !== "lost_phone") return;
@@ -344,6 +438,7 @@ function Form({
   }, [type]);
 
   const send = async () => {
+    if (sending) return;
     setSending(true);
     setError("");
     try {
@@ -366,68 +461,96 @@ function Form({
     }
   };
 
+  // "Something else" needs words; everything else can go as it is (urgent ones especially)
   const needsWords = type === "other" && !text.trim();
   return (
     <>
       <SheetHeader title={info.label} onBack={onBack} />
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-4 max-w-lg w-full mx-auto" data-lenis-prevent>
-        <p className="text-gray-400 text-sm">{info.hint}</p>
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 max-w-lg w-full mx-auto flex flex-col gap-3" data-lenis-prevent>
+        <div className="mt-auto" />
+        <p className="mx-auto w-fit max-w-full rounded-lg border px-3 py-1.5 text-center text-[11px]" style={{ color: accent, borderColor: `${accent}40`, background: `${accent}10` }}>
+          {/* Lost phone asks "whose?" in its own card below */}
+          {type === "lost_phone" ? "Urgent · the admins are alerted straight away" : `${info.urgent ? "Urgent · " : ""}${info.hint}`}
+        </p>
 
         {type === "lost_phone" && (
-          <label className="block space-y-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-gray-500">Whose phone?</span>
-            <select
-              value={phoneOfId}
-              onChange={(e) => setPhoneOfId(e.target.value)}
-              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base focus:outline-none focus:border-[#FFFF00]"
-            >
-              <option value="">{agents === null ? "Loading…" : "Not sure / not on the list"}</option>
-              {(agents ?? []).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="rounded-2xl rounded-bl-md border border-white/10 bg-white/[0.05] px-4 py-3 max-w-[90%] space-y-2.5">
+            <p className="text-sm text-white font-bold">Whose phone is missing?</p>
+            <div className="flex flex-wrap gap-1.5">
+              {agents === null ? (
+                <span className="text-xs text-gray-500">Loading the gate team…</span>
+              ) : (
+                [...agents, { id: "", name: "Not sure" }].map((a) => {
+                  const on = phoneOfId === a.id;
+                  return (
+                    <button
+                      key={a.id || "unsure"}
+                      onClick={() => setPhoneOfId(a.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${on ? "bg-[#FF3333] border-[#FF3333] text-black" : "border-white/15 text-gray-300"}`}
+                    >
+                      {a.name}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <p className="text-[11px] text-gray-500">An admin can cut off its login straight away. If you can, tell an admin in person too.</p>
+          </div>
         )}
 
         {type === "ticket_problem" && (
-          <label className="block space-y-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-gray-500">Ticket reference (if you have it)</span>
+          <label className="flex items-center gap-2 rounded-2xl rounded-bl-md border border-white/10 bg-white/[0.05] px-4 py-3 max-w-[90%]">
+            <Ticket className="w-4 h-4 text-[#FFFF00] flex-shrink-0" />
+            <span className="sr-only">Ticket reference</span>
             <input
               value={ticketReference}
               onChange={(e) => setTicketReference(e.target.value)}
-              placeholder="e.g. t8k2qm4xz1"
-              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base font-mono focus:outline-none focus:border-[#FFFF00]"
+              placeholder="Ticket reference, if you have it"
+              autoCapitalize="characters"
+              className="flex-1 min-w-0 bg-transparent text-white text-base font-mono placeholder:font-sans placeholder:text-gray-500 focus:outline-none"
             />
+            {ticketReference && (
+              <button onClick={() => setTicketReference("")} className="text-gray-500 hover:text-white flex-shrink-0" aria-label="Clear ticket reference">
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </label>
         )}
 
-        <label className="block space-y-1.5">
-          <span className="text-[10px] font-bold uppercase tracking-widest text-gray-500">What happened? {type === "other" ? "" : "(optional)"}</span>
+        <p className="text-center text-gray-600 text-[11px]">
+          {needsWords ? "Say what happened, then send." : "Send it as it is, or add a few words: they help the admin act fast."}
+        </p>
+      </div>
+
+      <div className="border-t border-white/10 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] flex-shrink-0">
+        <div className="max-w-lg mx-auto flex items-end gap-2">
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            rows={4}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !needsWords) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            rows={1}
             maxLength={1000}
-            placeholder="A few words help the admin act fast"
-            className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base focus:outline-none focus:border-[#FFFF00] resize-none"
+            placeholder={type === "other" ? "What happened?" : "What happened? (optional)"}
+            className="flex-1 min-w-0 px-4 py-3 bg-white/5 border border-white/10 rounded-2xl text-white text-base leading-snug focus:outline-none focus:border-[#FFFF00] resize-none max-h-32"
           />
-        </label>
-
-        <motion.button
-          whileTap={{ scale: 0.98 }}
-          onClick={send}
-          // A lost phone goes out even if nobody knows whose it is: it is urgent
-          disabled={sending || needsWords}
-          className="w-full flex items-center justify-center gap-2 py-3 rounded-full font-bold text-sm uppercase tracking-widest text-black disabled:opacity-40"
-          style={{ background: info.urgent ? "#FF3333" : "#FFFF00" }}
-        >
-          {sending ? <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" /> : <Send className="w-4 h-4" />}
-          Send to admins
-        </motion.button>
-        {error && <p className="text-[#FF3333] text-xs text-center">{error}</p>}
-        {type === "lost_phone" && <p className="text-gray-600 text-xs text-center">If you can, also tell an admin in person.</p>}
+          <motion.button
+            whileTap={{ scale: 0.92 }}
+            onClick={send}
+            disabled={sending || needsWords}
+            className="h-11 px-4 rounded-full text-black flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-widest disabled:opacity-40 flex-shrink-0"
+            style={{ background: accent }}
+            aria-label="Send to admins"
+          >
+            {sending ? <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" /> : <Send className="w-4 h-4" />}
+            Send
+          </motion.button>
+        </div>
+        {error && <p className="text-[#FF3333] text-xs text-center mt-2">{error}</p>}
       </div>
     </>
   );
