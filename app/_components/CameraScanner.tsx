@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Camera } from "lucide-react";
+import { useScrollLock } from "@/lib/useScrollLock";
 
 interface CameraScannerProps {
   onScan: (value: string) => void;
@@ -10,6 +11,8 @@ interface CameraScannerProps {
 }
 
 export default function CameraScanner({ onScan, onClose }: CameraScannerProps) {
+  // Full screen while open: the page behind stays put
+  useScrollLock(true);
   const scannerRef = useRef<InstanceType<typeof import("html5-qrcode")["Html5Qrcode"]> | null>(null);
   const isRunningRef = useRef(false);
   const [error, setError] = useState("");

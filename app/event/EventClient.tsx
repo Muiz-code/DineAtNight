@@ -273,7 +273,7 @@ export default function EventClient({
   }, []);
 
   return (
-    <div className="relative w-full min-h-screen bg-black overflow-x-hidden">
+    <div className="relative w-full min-h-dvh bg-black overflow-x-hidden">
       {/* ── HERO ── */}
       <section className="relative flex flex-col items-center justify-center h-[50vh] px-6 text-center pt-24 pb-16 overflow-hidden">
         <HeroCarousel accent="#00FF41" />

@@ -14,7 +14,7 @@ export default function Error({
   }, [error]);
 
   return (
-    <div className="min-h-screen bg-black flex flex-col items-center justify-center px-6 text-center">
+    <div className="min-h-dvh bg-black flex flex-col items-center justify-center px-6 text-center">
       <p
         className="text-xs tracking-[0.4em] uppercase mb-3"
         style={{ color: "#FF3333", textShadow: "0 0 12px rgba(255,51,51,0.7)" }}

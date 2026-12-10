@@ -14,7 +14,7 @@ export default async function UnsubscribePage({
   const isPlain = !status;
 
   return (
-    <main className="min-h-screen bg-black flex items-center justify-center px-4">
+    <main className="min-h-dvh bg-black flex items-center justify-center px-4">
       <div className="w-full max-w-md text-center space-y-6">
 
         {/* Corner accents */}

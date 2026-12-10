@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useScrollLock } from "@/lib/useScrollLock";
 
 type ConfirmOptions = {
   title: string;
@@ -41,6 +42,7 @@ export function useConfirm() {
 
 function ConfirmDialog({ options, onClose }: { options: ConfirmOptions | null; onClose: (ok: boolean) => void }) {
   const confirmRef = useRef<HTMLButtonElement>(null);
+  useScrollLock(options !== null);
 
   // Esc cancels, Enter confirms; focus the confirm button when it opens
   useEffect(() => {

@@ -140,7 +140,7 @@ const headingStyle = { color: "#FFFF00", textShadow: "0 0 12px rgba(255,255,0,0.
 
 export default function TermsPage() {
   return (
-    <div className="relative w-full min-h-screen bg-black overflow-x-hidden">
+    <div className="relative w-full min-h-dvh bg-black overflow-x-hidden">
       {/* ── HEADER ── */}
       <section className="relative px-6 md:px-16 pt-32 pb-12 text-center">
         <div

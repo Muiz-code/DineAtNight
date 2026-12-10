@@ -54,7 +54,7 @@ function VerifyContent() {
 
   if (state === "loading") {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-6">
+      <div className="flex flex-col items-center justify-center min-h-dvh bg-black gap-6">
         <motion.div
           className="w-16 h-16 border-4 border-[#00FF41] border-t-transparent rounded-full"
           animate={{ rotate: 360 }}
@@ -67,7 +67,7 @@ function VerifyContent() {
 
   if (state === "error" || state === "review") {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-4 px-6 text-center">
+      <div className="flex flex-col items-center justify-center min-h-dvh bg-black gap-4 px-6 text-center">
         <div className="text-5xl">❌</div>
         <h2 className="text-2xl font-bold uppercase tracking-wide text-white">{state === "review" ? "Payment awaiting review" : "Verification Failed"}</h2>
         <p className="text-gray-400 text-sm max-w-sm leading-relaxed">{error}</p>
@@ -89,7 +89,7 @@ function VerifyContent() {
 
   // Success — redirect happens automatically, show brief success screen
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-6">
+    <div className="flex flex-col items-center justify-center min-h-dvh bg-black gap-6">
       <LordIcon size={150} colors="primary:#00FF41,secondary:#00FF41" trigger="in" />
       <p className="text-[#00FF41] text-sm tracking-widest uppercase" style={{ textShadow: "0 0 15px rgba(0,255,65,0.6)" }}>
         Payment confirmed! Loading your ticket…
@@ -101,7 +101,7 @@ function VerifyContent() {
 export default function VerifyPage() {
   return (
     <Suspense fallback={
-      <div className="flex items-center justify-center min-h-screen bg-black">
+      <div className="flex items-center justify-center min-h-dvh bg-black">
         <div className="w-12 h-12 border-4 border-[#00FF41] border-t-transparent rounded-full animate-spin" />
       </div>
     }>

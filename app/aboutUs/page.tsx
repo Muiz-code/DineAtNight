@@ -179,7 +179,7 @@ export default function AboutPage() {
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
 
   return (
-    <div className="relative w-full min-h-screen bg-black overflow-x-hidden">
+    <div className="relative w-full min-h-dvh bg-black overflow-x-hidden">
       {/* ── HERO ── */}
       <section className="relative flex flex-col items-center justify-center h-[50vh] pt-28 pb-20 px-6 text-center overflow-hidden">
         <HeroCarousel accent="#FFFF00" />

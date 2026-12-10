@@ -53,7 +53,7 @@ const initials = (name: string) =>
 
 function Shell({ children, bottomSpace = false }: { children: React.ReactNode; bottomSpace?: boolean }) {
   return (
-    <div className={`relative min-h-screen bg-black px-4 pt-24 sm:pt-28 flex justify-center ${bottomSpace ? "pb-36 sm:pb-16" : "pb-16"}`}>
+    <div className={`relative min-h-dvh bg-black px-4 pt-24 sm:pt-28 flex justify-center ${bottomSpace ? "pb-36 sm:pb-16" : "pb-16"}`}>
       <div
         className="absolute inset-0 pointer-events-none"
         style={{ background: "radial-gradient(ellipse 70% 45% at 50% 20%, rgba(255,255,0,0.05) 0%, transparent 70%)" }}
@@ -67,7 +67,7 @@ function Shell({ children, bottomSpace = false }: { children: React.ReactNode; b
 
 function Spinner({ label }: { label: string }) {
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-6">
+    <div className="flex flex-col items-center justify-center min-h-dvh bg-black gap-6">
       <div className="w-10 h-10 border-4 border-[#FFFF00] border-t-transparent rounded-full animate-spin" />
       <p className="text-gray-400 text-xs tracking-widest uppercase">{label}</p>
     </div>

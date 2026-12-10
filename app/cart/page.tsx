@@ -19,7 +19,7 @@ import Carousel from "../_components/Carousel";
 export default function CartPage() {
   return (
     <>
-      <div className="relative w-full min-h-screen bg-black overflow-x-hidden flex flex-col items-center justify-center px-6 text-center">
+      <div className="relative w-full min-h-dvh bg-black overflow-x-hidden flex flex-col items-center justify-center px-6 text-center">
         {/* Background glow */}
         <div
           className="absolute inset-0 pointer-events-none"

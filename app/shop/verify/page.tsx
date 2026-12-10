@@ -101,7 +101,7 @@ export default function ShopVerifyPage() {
   const accentColor = STATUS_COLOR[deliveryStatus];
 
   return (
-    <div className="relative min-h-screen bg-black flex items-center justify-center px-6 py-12">
+    <div className="relative min-h-dvh bg-black flex items-center justify-center px-6 py-12">
       <div
         className="absolute inset-0 pointer-events-none"
         style={{

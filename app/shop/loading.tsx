@@ -1,6 +1,6 @@
 export default function ShopLoading() {
   return (
-    <div className="min-h-screen bg-black">
+    <div className="min-h-dvh bg-black">
       <div className="max-w-7xl mx-auto px-4 py-20">
         {/* Heading skeleton */}
         <div className="h-8 w-40 bg-white/5 rounded-lg animate-pulse mb-3" />

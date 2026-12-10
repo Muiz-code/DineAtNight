@@ -97,7 +97,7 @@ export default function TicketPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-black">
+      <div className="flex items-center justify-center min-h-dvh bg-black">
         <motion.div
           className="w-12 h-12 border-4 border-[#00FF41] border-t-transparent rounded-full"
           animate={{ rotate: 360 }}
@@ -109,7 +109,7 @@ export default function TicketPage() {
 
   if (error || !ticket) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-black gap-6 px-6 text-center">
+      <div className="flex flex-col items-center justify-center min-h-dvh bg-black gap-6 px-6 text-center">
         <div className="text-5xl">🎟️</div>
         <h2 className="text-2xl font-bold uppercase text-white">
           {error || "Ticket Not Found"}
@@ -132,7 +132,7 @@ export default function TicketPage() {
       : "rgba(255,255,0,0.6)";
 
   return (
-    <div className="min-h-screen bg-black flex flex-col items-center justify-center px-4 pt-10">
+    <div className="min-h-dvh bg-black flex flex-col items-center justify-center px-4 pt-10">
       {/* Glow background */}
       <div
         className="absolute inset-0 pointer-events-none"

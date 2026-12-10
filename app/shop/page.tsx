@@ -340,7 +340,7 @@ export default function ShopPage() {
   };
 
   return (
-    <div className="relative w-full min-h-screen bg-black overflow-x-hidden">
+    <div className="relative w-full min-h-dvh bg-black overflow-x-hidden">
       {/* ── HERO ── */}
       <section className="relative flex flex-col items-center justify-center h-[50vh] pt-28 pb-16 px-6 text-center overflow-hidden">
         <HeroCarousel accent="#00FF41" />
@@ -1119,7 +1119,7 @@ export default function ShopPage() {
                     background: "linear-gradient(145deg, #0d0d0d, #060606)",
                     borderColor: `${p.accent}40`,
                     boxShadow: `0 0 60px ${glow}, 0 0 120px ${glow}30`,
-                    maxHeight: "90vh",
+                    maxHeight: "90dvh",
                   }}
                   initial={{ scale: 0.92, y: 30 }}
                   animate={{ scale: 1, y: 0 }}
