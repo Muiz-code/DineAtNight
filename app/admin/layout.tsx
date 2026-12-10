@@ -116,6 +116,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const router = useRouter();
   const pathname = usePathname();
 
+  // Only <main> scrolls in the admin. Without this the browser window could
+  // scroll too (scrolling past the end of a long table): the whole admin slid
+  // up under the screen, hiding the tab bar and leaving black at the bottom.
+  const isLogin = pathname === "/admin/login";
+  useEffect(() => {
+    if (isLogin) return;
+    const root = document.documentElement;
+    root.classList.add("admin-locked");
+    window.scrollTo(0, 0);
+    return () => root.classList.remove("admin-locked");
+  }, [isLogin]);
+
   useEffect(() => {
     const auth = getAuthClient();
     if (!auth) {
@@ -214,8 +226,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }
 
   return (
-    <div className="h-screen overflow-hidden bg-[#030303]">
+    <div className="fixed inset-0 overflow-hidden bg-[#030303]">
       <style>{`
+        /* Only <main> scrolls; the window never does (see the effect above) */
+        html.admin-locked, html.admin-locked body { overflow: hidden; height: 100%; overscroll-behavior: none; }
+
         /* ── Admin scrollbars ─────────────────── */
         .admin-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
         .admin-scroll::-webkit-scrollbar-track { background: transparent; }
@@ -263,7 +278,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </header>
 
       {/* ── Sidebar + main ── */}
-      <div className="flex h-screen overflow-hidden">
+      <div className="flex h-full overflow-hidden">
 
         {/* Desktop sidebar — icons only, opens over the page on hover */}
         <motion.aside
@@ -347,7 +362,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </motion.aside>
 
         {/* Main content */}
-        <main className="admin-scroll flex-1 overflow-auto pt-14 md:pt-0 pb-20 md:pb-0 flex flex-col md:ml-16">
+        <main className="admin-scroll relative flex-1 overflow-auto overscroll-contain pt-14 md:pt-0 pb-20 md:pb-0 flex flex-col md:ml-16">
           {/* ── Tab bar — lives here so it never animates on tab switch ── */}
           {current && current.tabs.length > 1 && (
             <div

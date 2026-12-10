@@ -6,9 +6,9 @@ import Lenis from "lenis";
 import { setScrollEngine } from "@/lib/useScrollLock";
 
 /**
- * Smooth wheel scrolling on the public site (Lenis). Touch scrolling stays
- * native on phones. Off in admin and on the gate scanner (/scan), where
- * scrolling should be instant. Honors reduced motion (Lenis's default).
+ * Smooth wheel scrolling on the public site and the gate scanner (Lenis).
+ * Touch scrolling stays native on phones. Off in admin. Honors reduced motion
+ * (Lenis's default). Full-screen sheets pause it (lib/useScrollLock.ts).
  *
  * - Scroll areas inside the page (modals, sideways rows…) scroll on their own
  *   (`allowNestedScroll`); add `data-lenis-prevent` to opt one out entirely.
@@ -16,7 +16,7 @@ import { setScrollEngine } from "@/lib/useScrollLock";
  */
 export default function SmoothScroll() {
   const pathname = usePathname();
-  const off = pathname.startsWith("/admin") || pathname.startsWith("/scan");
+  const off = pathname.startsWith("/admin");
   const lenisRef = useRef<Lenis | null>(null);
 
   useEffect(() => {

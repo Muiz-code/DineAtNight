@@ -8,6 +8,8 @@ import LordIcon from "@/app/_components/LordIcon";
 import type { GateTicket, ScanResult } from "@/lib/scanners";
 import { formatLagosDate, formatLagosMoment } from "@/lib/entryWindow";
 import { staffPassLabel } from "@/lib/staffPassRules";
+import { useScrollLock } from "@/lib/useScrollLock";
+import { useVisibleViewport } from "@/lib/useVisibleViewport";
 
 const CameraScanner = dynamicImport(() => import("@/app/_components/CameraScanner"), { ssr: false });
 
@@ -81,10 +83,12 @@ function ResultSheet({
   const refused = !ok && !loading;
   const people = ticket?.quantity ?? 1;
 
-  // Esc / Enter = Done (USB scanners and laptops at the gate); lock the page behind
+  // The page behind stays put; the sheet fits the visible screen
+  useScrollLock(true);
+  const visible = useVisibleViewport();
+
+  // Esc = Done; a USB scanner's next ticket takes over (laptops at the gate)
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !loading) onDone();
       // The next ticket from a USB scanner: hand the keys back to the reference box
@@ -94,10 +98,7 @@ function ResultSheet({
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prev;
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [loading, onDone, onTyping]);
 
   useEffect(() => {
@@ -119,7 +120,8 @@ function ResultSheet({
 
   return (
     <motion.div
-      className="fixed inset-0 z-[100] flex flex-col bg-black/95 backdrop-blur-sm"
+      className="fixed inset-x-0 z-[100] flex flex-col overflow-hidden bg-black/95 backdrop-blur-sm"
+      style={visible}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -128,7 +130,7 @@ function ResultSheet({
       aria-modal="true"
       aria-label={loading ? "Checking ticket" : verdict}
     >
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain" data-lenis-prevent>
         <div className="mx-auto w-full max-w-md px-5 pt-[max(env(safe-area-inset-top),1.25rem)] pb-6">
           {!loading && (
             <div className="flex justify-end">
@@ -145,8 +147,12 @@ function ResultSheet({
             </div>
           ) : (
             <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="space-y-4">
-              {/* The verdict */}
-              <div
+              {/* The verdict: pops in, so a change of answer is noticed */}
+              <motion.div
+                key={state}
+                initial={{ scale: 0.9, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: "spring", damping: 18, stiffness: 320 }}
                 className="rounded-2xl border-2 px-5 py-6 text-center"
                 style={{ borderColor: `${color}80`, background: `${color}14`, boxShadow: `0 0 40px ${color}22` }}
               >
@@ -163,15 +169,20 @@ function ResultSheet({
                 <p className="mt-2 text-sm font-bold uppercase tracking-[0.2em]" style={{ color: refused ? color : "#d1fae5" }}>
                   {subline}
                 </p>
-              </div>
+              </motion.div>
 
               {/* Group ticket: the number to count, as big as the verdict */}
               {ok && people > 1 && (
-                <div className="flex items-center justify-center gap-3 rounded-2xl border border-[#00FF41]/30 bg-[#00FF41]/[0.06] py-4">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.12 }}
+                  className="flex items-center justify-center gap-3 rounded-2xl border border-[#00FF41]/30 bg-[#00FF41]/[0.06] py-4"
+                >
                   <Users className="w-8 h-8 text-[#00FF41]" />
                   <span className="text-5xl font-black text-white tabular-nums leading-none">{people}</span>
                   <span className="text-sm font-bold uppercase tracking-widest text-[#00FF41]">people</span>
-                </div>
+                </motion.div>
               )}
 
               {(note || errorMsg) && (
@@ -231,7 +242,12 @@ function ResultSheet({
 
       {/* Actions, always in reach of the thumb */}
       {!loading && (
-        <div className="border-t border-white/10 bg-black px-5 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]">
+        <motion.div
+          initial={{ y: 30, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          transition={{ type: "spring", damping: 28, stiffness: 340, delay: 0.05 }}
+          className="flex-shrink-0 border-t border-white/10 bg-black px-5 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]"
+        >
           <div className="mx-auto w-full max-w-md space-y-2.5">
             {canOverride &&
               (asking ? (
@@ -274,7 +290,7 @@ function ResultSheet({
               </button>
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
     </motion.div>
   );
@@ -508,7 +524,7 @@ export default function TicketScanner({
             spellCheck={false}
             enterKeyHint="search"
             autoFocus
-            className="flex-1 min-w-0 px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700 font-mono"
+            className="flex-1 min-w-0 px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base focus:outline-none focus:border-[#FFFF00] transition-all placeholder:text-gray-700 font-mono"
           />
           <motion.button
             type="submit"

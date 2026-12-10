@@ -249,7 +249,7 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState<"" | "status" | "cutoff">("");
-  const bottom = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const marking = useRef(false);
 
   // Opening it (or a new message arriving while it's open) marks it seen
@@ -264,7 +264,9 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
   }, [r.id, r.adminUnread, r.messages.length, visible]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
+    // Scroll only the message list (scrollIntoView also moves the page around it)
+    const el = list.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [r.messages.length, r.status]);
 
   const send = async (body: string) => {
@@ -396,7 +398,7 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
       </header>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto admin-scroll px-3 sm:px-6 py-4 space-y-2">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto overscroll-contain admin-scroll px-3 sm:px-6 py-4 space-y-2">
         <SystemNote>
           {info.label} reported at the gate · {dayLabel(r.createdAt)} {timeOf(r.createdAt)}
           {info.urgent ? " · Urgent" : ""}
@@ -441,7 +443,6 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
             {r.resolvedAt ? ` · ${dayLabel(r.resolvedAt)} ${timeOf(r.resolvedAt)}` : ""}. If {r.scannerName} writes again, it reopens.
           </SystemNote>
         )}
-        <div ref={bottom} />
       </div>
 
       {/* Quick replies + composer */}

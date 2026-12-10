@@ -25,12 +25,18 @@ export function useScrollLock(active: boolean): void {
   useEffect(() => {
     if (!active) return;
     lockCount++;
+    // iPhones also scroll <html> and bounce the page, so lock both
+    const root = document.documentElement;
     document.body.style.overflow = "hidden";
+    root.style.overflow = "hidden";
+    root.style.overscrollBehavior = "none";
     engine?.stop();
     return () => {
       lockCount = Math.max(0, lockCount - 1);
       if (lockCount === 0) {
         document.body.style.overflow = "";
+        root.style.overflow = "";
+        root.style.overscrollBehavior = "";
         engine?.start();
       }
     };

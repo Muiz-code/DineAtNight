@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { motion, MotionConfig } from "framer-motion";
 import { KeyRound, LogOut, QrCode, ShieldAlert, ShieldCheck, Ticket } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
 import GateControls from "@/app/_components/GateControls";
@@ -95,7 +96,7 @@ function LoginScreen({ onLoggedIn, notice, fromTicket = false }: { onLoggedIn: (
   };
 
   return (
-    <div className="max-w-sm mx-auto space-y-6 pt-10">
+    <motion.div className="max-w-sm mx-auto space-y-6 pt-10" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: "easeOut", delay: 0 }}>
       {fromTicket && (
         <div className="rounded-xl border-2 border-[#00FF41]/40 bg-[#00FF41]/[0.06] px-5 py-6 text-center space-y-2">
           <Ticket className="w-9 h-9 text-[#00FF41] mx-auto" />
@@ -172,7 +173,7 @@ function LoginScreen({ onLoggedIn, notice, fromTicket = false }: { onLoggedIn: (
           </button>
         )}
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -201,7 +202,7 @@ function GateRulesScreen({ name, onAccepted, onSessionEnded }: { name: string; o
   };
 
   return (
-    <div className="max-w-md mx-auto space-y-6 pt-6">
+    <motion.div className="max-w-md mx-auto space-y-6 pt-6" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: "easeOut", delay: 0 }}>
       <div className="text-center space-y-2">
         <ShieldAlert className="w-9 h-9 text-[#FFFF00] mx-auto" />
         <h1 className="text-2xl font-bold text-white uppercase tracking-widest">Gate rules</h1>
@@ -212,12 +213,18 @@ function GateRulesScreen({ name, onAccepted, onSessionEnded }: { name: string; o
 
       <ol className="space-y-3">
         {GATE_RULES.map((rule, i) => (
-          <li key={i} className="flex gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
+          <motion.li
+            key={i}
+            className="flex gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5"
+            initial={{ opacity: 0, x: -16 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.15 + i * 0.08, duration: 0.3, ease: "easeOut" }}
+          >
             <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#FFFF00] text-black text-xs font-black flex items-center justify-center">
               {i + 1}
             </span>
             <span className="text-gray-200 text-sm leading-relaxed">{rule}</span>
-          </li>
+          </motion.li>
         ))}
       </ol>
 
@@ -241,7 +248,7 @@ function GateRulesScreen({ name, onAccepted, onSessionEnded }: { name: string; o
         Continue to scanner
       </button>
       {error && <p className="text-[#FF3333] text-xs text-center">{error}</p>}
-    </div>
+    </motion.div>
   );
 }
 
@@ -324,7 +331,7 @@ function ScanContent() {
   return (
     <div className="max-w-lg mx-auto space-y-6">
       {dialog}
-      <div className="flex items-start justify-between gap-3">
+      <motion.div className="flex items-start justify-between gap-3" initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: "easeOut" }}>
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-white uppercase tracking-widest">Scan Tickets</h1>
           <p className="text-gray-500 text-sm mt-0.5 truncate">
@@ -355,8 +362,9 @@ function ScanContent() {
           </button>
         )}
         </div>
-      </div>
+      </motion.div>
 
+      <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: "easeOut", delay: 0.08 }}>
       <TicketScanner
         prefillRef={prefill}
         onAdmitted={() => {
@@ -367,15 +375,22 @@ function ScanContent() {
         onNeedsRules={() => setMe((m) => (m ? { ...m, rulesAccepted: false } : m))}
         onChecked={setLastRef}
       />
+      </motion.div>
 
-      {me.canOverride && <GateControls />}
+      {me.canOverride && (
+        <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, ease: "easeOut", delay: 0.16 }}>
+          <GateControls />
+        </motion.div>
+      )}
     </div>
   );
 }
 
 export default function ScanPage() {
   return (
-    <main className="min-h-screen bg-black px-4 py-8">
+    // Animations follow the phone's "reduce motion" setting
+    <MotionConfig reducedMotion="user">
+    <main className="min-h-screen min-h-dvh bg-black px-4 py-8">
       <Suspense
         fallback={
           <div className="flex items-center justify-center h-64">
@@ -386,5 +401,6 @@ export default function ScanPage() {
         <ScanContent />
       </Suspense>
     </main>
+    </MotionConfig>
   );
 }

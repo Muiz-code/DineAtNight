@@ -9,9 +9,13 @@ import {
   type GateReport,
   type ReportType,
 } from "@/lib/gateReportShared";
+import { useScrollLock } from "@/lib/useScrollLock";
+import { useVisibleViewport } from "@/lib/useVisibleViewport";
 
 /** How often the scanner checks for answers while a report is open (one cheap request). */
 const POLL_MS = 5000;
+/** The "Admin replied" banner hides itself after this; the badge on Report stays until it's read. */
+const BANNER_MS = 10000;
 
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -78,6 +82,17 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
     };
   }, [anyOpen, view.kind, load]);
 
+  // The banner covers the header (Report, Log out), so it doesn't stay forever
+  useEffect(() => {
+    if (!banner) return;
+    const t = setTimeout(() => setBanner(null), BANNER_MS);
+    return () => clearTimeout(t);
+  }, [banner]);
+
+  const sheetOpen = view.kind !== "closed";
+  useScrollLock(sheetOpen);
+  const visible = useVisibleViewport();
+
   const unread = reports.filter((r) => r.agentUnread).length;
   const openThread = (id: string) => {
     setBanner(null);
@@ -93,46 +108,66 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
       >
         <AlertTriangle className="w-3.5 h-3.5" /> Report
         {unread > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFFF00] text-black text-[10px] font-black flex items-center justify-center">
+          <motion.span
+            key={unread}
+            className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFFF00] text-black text-[10px] font-black flex items-center justify-center"
+            initial={{ scale: 0 }}
+            animate={{ scale: [0, 1.3, 1] }}
+            transition={{ duration: 0.4 }}
+          >
             {unread}
-          </span>
+          </motion.span>
         )}
       </button>
 
       {/* An admin answered */}
       <AnimatePresence>
         {banner && view.kind !== "thread" && (
-          <motion.button
+          <motion.div
             key={banner.id + banner.messages.length}
-            onClick={() => openThread(banner.id)}
-            className="fixed left-3 right-3 top-3 z-[90] mx-auto max-w-md rounded-xl border border-[#FFFF00]/40 bg-[#111] px-4 py-3 text-left shadow-[0_10px_40px_rgba(0,0,0,0.7)]"
+            className="fixed left-3 right-3 top-[max(env(safe-area-inset-top),0.75rem)] z-[90] mx-auto max-w-md flex items-start rounded-xl border border-[#FFFF00]/40 bg-[#111] shadow-[0_10px_40px_rgba(0,0,0,0.7)]"
             initial={{ y: -80, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: -80, opacity: 0 }}
           >
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[#FFFF00]">
-              {banner.status === "resolved" ? `Marked resolved by ${banner.resolvedBy ?? "an admin"}` : "Admin replied"}
-            </p>
-            <p className="text-white text-sm mt-0.5 line-clamp-2">
-              {banner.messages.filter((m) => m.from === "admin").at(-1)?.text ?? reportTypeInfo(banner.type).label}
-            </p>
-            <p className="text-gray-500 text-[11px] mt-1">Tap to open</p>
-          </motion.button>
+            <button onClick={() => openThread(banner.id)} className="flex-1 min-w-0 px-4 py-3 text-left">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[#FFFF00]">
+                {banner.status === "resolved" ? `Marked resolved by ${banner.resolvedBy ?? "an admin"}` : "Admin replied"}
+              </p>
+              <p className="text-white text-sm mt-0.5 line-clamp-2">
+                {banner.messages.filter((m) => m.from === "admin").at(-1)?.text ?? reportTypeInfo(banner.type).label}
+              </p>
+              <p className="text-gray-500 text-[11px] mt-1">Tap to open</p>
+            </button>
+            <button onClick={() => setBanner(null)} className="p-3 text-gray-500 hover:text-white" aria-label="Dismiss">
+              <X className="w-4 h-4" />
+            </button>
+          </motion.div>
         )}
       </AnimatePresence>
 
       <AnimatePresence>
-        {view.kind !== "closed" && (
+        {sheetOpen && (
           <motion.div
-            className="fixed inset-0 z-[80] bg-black flex flex-col"
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 30 }}
-            transition={{ duration: 0.2 }}
+            className="fixed inset-x-0 z-[80] bg-black flex flex-col overflow-hidden"
+            style={visible}
+            initial={{ y: "100%" }}
+            animate={{ y: 0 }}
+            exit={{ y: "100%" }}
+            transition={{ type: "spring", damping: 32, stiffness: 320 }}
             role="dialog"
             aria-modal="true"
             aria-label="Gate reports"
           >
+           <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={view.kind === "thread" ? `thread-${view.id}` : view.kind === "form" ? `form-${view.type}` : view.kind}
+              className="flex-1 min-h-0 flex flex-col"
+              initial={{ opacity: 0, x: 28 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -28 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+            >
             {view.kind === "home" && (
               <Home reports={reports} onClose={() => setView({ kind: "closed" })} onPick={(type) => setView({ kind: "form", type })} onOpen={openThread} />
             )}
@@ -156,6 +191,8 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
                 onSessionEnded={onSessionEnded}
               />
             )}
+            </motion.div>
+           </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
@@ -165,7 +202,7 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
 
 function SheetHeader({ title, onBack, onClose }: { title: string; onBack?: () => void; onClose?: () => void }) {
   return (
-    <div className="flex items-center gap-3 px-4 h-14 border-b border-white/10 flex-shrink-0">
+    <div className="flex items-center gap-3 px-4 h-14 border-b border-white/10 flex-shrink-0 box-content pt-[env(safe-area-inset-top)]">
       {onBack && (
         <button onClick={onBack} className="text-gray-400 hover:text-white" aria-label="Back">
           <ArrowLeft className="w-5 h-5" />
@@ -185,11 +222,15 @@ function Home({ reports, onClose, onPick, onOpen }: { reports: GateReport[]; onC
   return (
     <>
       <SheetHeader title="Report a problem" onClose={onClose} />
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-6 max-w-lg w-full mx-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-6 max-w-lg w-full mx-auto" data-lenis-prevent>
         <div className="grid grid-cols-1 gap-2">
-          {REPORT_TYPES.map((t) => (
-            <button
+          {REPORT_TYPES.map((t, i) => (
+            <motion.button
               key={t.key}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.04 * i, duration: 0.22 }}
+              whileTap={{ scale: 0.98 }}
               onClick={() => onPick(t.key)}
               className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-left ${t.urgent ? "border-[#FF3333]/40 bg-[#FF3333]/[0.06]" : "border-white/10 bg-white/[0.03]"}`}
             >
@@ -198,7 +239,7 @@ function Home({ reports, onClose, onPick, onOpen }: { reports: GateReport[]; onC
                 <p className="text-gray-500 text-xs mt-0.5">{t.hint}</p>
               </div>
               <ChevronRight className="w-4 h-4 text-gray-600 flex-shrink-0" />
-            </button>
+            </motion.button>
           ))}
         </div>
 
@@ -287,7 +328,7 @@ function Form({
   return (
     <>
       <SheetHeader title={info.label} onBack={onBack} />
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 max-w-lg w-full mx-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-4 max-w-lg w-full mx-auto" data-lenis-prevent>
         <p className="text-gray-400 text-sm">{info.hint}</p>
 
         {type === "lost_phone" && (
@@ -296,9 +337,9 @@ function Form({
             <select
               value={phoneOfId}
               onChange={(e) => setPhoneOfId(e.target.value)}
-              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00]"
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base focus:outline-none focus:border-[#FFFF00]"
             >
-              <option value="">{agents === null ? "Loading…" : "Choose the agent"}</option>
+              <option value="">{agents === null ? "Loading…" : "Not sure / not on the list"}</option>
               {(agents ?? []).map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -315,7 +356,7 @@ function Form({
               value={ticketReference}
               onChange={(e) => setTicketReference(e.target.value)}
               placeholder="e.g. t8k2qm4xz1"
-              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm font-mono focus:outline-none focus:border-[#FFFF00]"
+              className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base font-mono focus:outline-none focus:border-[#FFFF00]"
             />
           </label>
         )}
@@ -328,19 +369,21 @@ function Form({
             rows={4}
             maxLength={1000}
             placeholder="A few words help the admin act fast"
-            className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-sm focus:outline-none focus:border-[#FFFF00] resize-none"
+            className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white text-base focus:outline-none focus:border-[#FFFF00] resize-none"
           />
         </label>
 
-        <button
+        <motion.button
+          whileTap={{ scale: 0.98 }}
           onClick={send}
-          disabled={sending || needsWords || (type === "lost_phone" && !phoneOfId)}
+          // A lost phone goes out even if nobody knows whose it is: it is urgent
+          disabled={sending || needsWords}
           className="w-full flex items-center justify-center gap-2 py-3 rounded-full font-bold text-sm uppercase tracking-widest text-black disabled:opacity-40"
           style={{ background: info.urgent ? "#FF3333" : "#FFFF00" }}
         >
           {sending ? <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" /> : <Send className="w-4 h-4" />}
           Send to admins
-        </button>
+        </motion.button>
         {error && <p className="text-[#FF3333] text-xs text-center">{error}</p>}
         {type === "lost_phone" && <p className="text-gray-600 text-xs text-center">If you can, also tell an admin in person.</p>}
       </div>
@@ -362,7 +405,7 @@ function Thread({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const end = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const count = report?.messages.length ?? 0;
 
   const post = useCallback(
@@ -391,7 +434,8 @@ function Thread({
   }, [unread, count, post]);
 
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    const el = list.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: count > 1 ? "smooth" : "auto" });
   }, [count]);
 
   const send = async () => {
@@ -422,16 +466,23 @@ function Thread({
   return (
     <>
       <SheetHeader title={info.label} onBack={onBack} />
-      <div className="flex-1 overflow-y-auto px-4 py-4 max-w-lg w-full mx-auto space-y-2">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 max-w-lg w-full mx-auto space-y-2" data-lenis-prevent>
         <p className="mx-auto w-fit max-w-full rounded-lg bg-[#FFFF00]/[0.07] border border-[#FFFF00]/20 px-3 py-1.5 text-center text-[11px] text-[#FFFF00]/90">
           {report.phoneOf ? `${report.phoneOf.name}'s phone · ` : ""}
           {report.ticketReference ? `Ticket ${report.ticketReference} · ` : ""}
           Sent to the admins{report.eventTitle ? ` · ${report.eventTitle}` : ""}
         </p>
+        <AnimatePresence initial={false}>
         {report.messages.map((m) => {
           const mine = m.from === "agent";
           return (
-            <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+            <motion.div
+              key={m.id}
+              className={`flex ${mine ? "justify-end" : "justify-start"}`}
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: "spring", damping: 24, stiffness: 380 }}
+            >
               <div className={`max-w-[80%] rounded-2xl px-3.5 py-2 ${mine ? "bg-[#FFFF00]/[0.12] border border-[#FFFF00]/20 rounded-br-md" : "bg-white/[0.06] border border-white/10 rounded-bl-md"}`}>
                 {!mine && <p className="text-[10px] font-bold text-[#FFFF00] mb-0.5">{m.name}</p>}
                 <p className="text-white text-sm whitespace-pre-wrap break-words">{m.text}</p>
@@ -445,9 +496,10 @@ function Thread({
                     ))}
                 </p>
               </div>
-            </div>
+            </motion.div>
           );
         })}
+        </AnimatePresence>
         {report.status === "resolved" && (
           <p className="mx-auto w-fit rounded-lg bg-[#00FF41]/10 border border-[#00FF41]/25 px-3 py-1.5 text-[11px] text-[#00FF41]">
             Marked resolved by {report.resolvedBy ?? "an admin"}
@@ -459,9 +511,8 @@ function Thread({
             {seenAt ? "An admin has seen it." : "Waiting for an admin to see it."} If it&apos;s urgent, find an admin in person too.
           </p>
         )}
-        <div ref={end} />
       </div>
-      <div className="border-t border-white/10 px-4 py-3 flex-shrink-0">
+      <div className="border-t border-white/10 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] flex-shrink-0">
         <div className="max-w-lg mx-auto flex items-end gap-2">
           <textarea
             value={text}
@@ -475,16 +526,17 @@ function Thread({
             rows={1}
             maxLength={1000}
             placeholder="Message the admins"
-            className="flex-1 px-4 py-3 bg-white/5 border border-white/10 rounded-2xl text-white text-sm focus:outline-none focus:border-[#FFFF00] resize-none"
+            className="flex-1 min-w-0 px-4 py-3 bg-white/5 border border-white/10 rounded-2xl text-white text-base leading-snug focus:outline-none focus:border-[#FFFF00] resize-none max-h-32"
           />
-          <button
+          <motion.button
+            whileTap={{ scale: 0.9 }}
             onClick={send}
             disabled={sending || !text.trim()}
             className="w-11 h-11 rounded-full bg-[#FFFF00] text-black flex items-center justify-center disabled:opacity-40 flex-shrink-0"
             aria-label="Send"
           >
             {sending ? <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" /> : <Send className="w-4 h-4" />}
-          </button>
+          </motion.button>
         </div>
         {error && <p className="text-[#FF3333] text-xs text-center mt-2">{error}</p>}
       </div>
