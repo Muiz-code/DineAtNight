@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
-import { AtSign, ChartLine, Facebook, Globe, Instagram, Link2, Linkedin, MessageCircle, Music2, RefreshCw, TrendingDown, TrendingUp, Youtube } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { AtSign, ChartLine, Facebook, Globe, Instagram, Link2, Linkedin, Maximize2, MessageCircle, Music2, RefreshCw, Search, TrendingDown, TrendingUp, Youtube } from "lucide-react";
 import { adminFetch } from "@/lib/adminSessionClient";
 import {
   ANALYTICS_RANGES,
@@ -15,6 +15,8 @@ import {
   type AnalyticsBucket,
   type AnalyticsRange,
   type AnalyticsReport,
+  type FullList,
+  type FullListKind,
   type ListKind,
   type SeriesPoint,
   type TopRow,
@@ -52,6 +54,8 @@ export default function AnalyticsPage() {
   const [notConfigured, setNotConfigured] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const latest = useRef(0);
+  const [viewAll, setViewAll] = useState<ViewAll | null>(null);
+  const closeViewAll = useCallback(() => setViewAll(null), []);
 
   const load = useCallback(async (r: AnalyticsRange, refresh = false) => {
     const id = ++latest.current;
@@ -174,22 +178,23 @@ export default function AnalyticsPage() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <TabbedList report={report} tabs={[{ key: "pages", label: "Pages" }, { key: "routes", label: "Routes" }]} />
-            <TabbedList report={report} tabs={[{ key: "referrers", label: "Referrers" }, { key: "utm", label: "UTM Parameters" }]} />
+            <TabbedList report={report} onViewAll={setViewAll} tabs={[{ key: "pages", label: "Pages" }, { key: "routes", label: "Routes" }]} />
+            <TabbedList report={report} onViewAll={setViewAll} tabs={[{ key: "referrers", label: "Referrers" }, { key: "utm", label: "UTM Parameters" }]} />
           </div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <TabbedList report={report} share tabs={[{ key: "countries", label: "Countries" }]} />
-            <TabbedList report={report} share tabs={[{ key: "devices", label: "Devices" }, { key: "browsers", label: "Browsers" }]} />
-            <TabbedList report={report} share tabs={[{ key: "os", label: "Operating Systems" }]} />
+            <TabbedList report={report} onViewAll={setViewAll} share tabs={[{ key: "countries", label: "Countries" }]} />
+            <TabbedList report={report} onViewAll={setViewAll} share tabs={[{ key: "devices", label: "Devices" }, { key: "browsers", label: "Browsers" }]} />
+            <TabbedList report={report} onViewAll={setViewAll} share tabs={[{ key: "os", label: "Operating Systems" }]} />
           </div>
 
-          <EventsCard report={report} />
+          <EventsCard report={report} onViewAll={setViewAll} />
 
           <p className="text-xs text-gray-600">
             Updated {ago(now - report.fetchedAt)}. Numbers are kept for 5 minutes{report.bucket === "week" ? "; 90 days is shown week by week" : ""}.
           </p>
         </motion.div>
       )}
+      <AnimatePresence>{report && viewAll && <FullListModal key={viewAll.kind} report={report} view={viewAll} onClose={closeViewAll} />}</AnimatePresence>
     </div>
   );
 }
@@ -372,37 +377,113 @@ function TrendChart({ points, metric, bucket }: { points: SeriesPoint[]; metric:
 /** 9.4K like Vercel from 1,000 up; the exact number is in the row's tooltip. */
 const countFmt = (n: number) => (n >= 1000 ? compact.format(n) : fmt(n));
 
-type Tab = { key: ListKind; label: string };
+/** Cards show about six rows; the rest fade out and "View all" opens the full list. */
+const CARD_LIST_H = "h-[272px]";
+const CARD_ROWS = 6;
 
-/** A card with one or more lists; `share` shows % of all visitors instead of counts. */
-function TabbedList({ report, tabs, share = false }: { report: AnalyticsReport; tabs: Tab[]; share?: boolean }) {
-  const [tab, setTab] = useState<ListKind>(tabs[0].key);
+type Tab = { key: ListKind; label: string };
+/** What the "View all" window shows */
+type ViewAll = { kind: FullListKind; title: string; share: boolean };
+
+function Bar({ pct }: { pct: number }) {
+  return <span className="absolute inset-y-0 left-0 bg-white/[0.06]" style={{ width: `${Math.max(2, pct)}%` }} />;
+}
+
+/** The name side of a row: flag or site logo, then the name (a link for pages and sites). */
+function RowLabel({ kind, r, flags }: { kind: ListKind; r: TopRow; flags: FlagMap | null }) {
+  const label = topLabel(kind, r);
+  const link = r.others
+    ? null
+    : kind === "pages" && r.value?.startsWith("/")
+      ? r.value
+      : kind === "referrers" && r.value && !r.value.includes(" ") && r.value.includes(".") && !r.value.startsWith("com.")
+        ? `https://${r.value}`
+        : null;
+  const icon = r.others ? null : kind === "countries" ? <CountryFlag code={r.value} flags={flags} /> : kind === "referrers" ? <ReferrerIcon host={r.value} /> : null;
+  const text = kind === "routes" ? <RouteLabel route={label} /> : label;
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] min-w-0">
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-3 border-b border-white/[0.06]">
-        <div className="flex gap-4 overflow-x-auto">
-          {tabs.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              aria-pressed={tab === t.key}
-              className={`relative pb-3 text-xs font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${tab === t.key ? "text-white" : "text-gray-500 hover:text-gray-300"}`}
-            >
-              {t.label}
-              {tab === t.key && <span className="absolute bottom-0 left-0 right-0 h-0.5" style={{ background: ACCENT }} />}
-            </button>
-          ))}
-        </div>
-        <span className="pb-3 text-[10px] text-gray-500 uppercase tracking-widest">Visitors</span>
-      </div>
-      <TopList kind={tab} rows={report.lists[tab]} share={share} total={report.totals.visitors} utmLocked={report.utmLocked} />
+    <span className={`flex items-center gap-2.5 min-w-0 ${r.others ? "text-gray-500" : "text-gray-200"}`}>
+      {icon}
+      <span className="truncate">
+        {link ? (
+          <a href={link} target="_blank" rel="noopener noreferrer" className="hover:underline underline-offset-2">
+            {text}
+          </a>
+        ) : (
+          text
+        )}
+      </span>
+    </span>
+  );
+}
+
+function CardHeader({ children, columns }: { children: React.ReactNode; columns: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-3 border-b border-white/[0.06]">
+      <div className="flex gap-4 overflow-x-auto">{children}</div>
+      <span className="pb-3 flex gap-4 text-[10px] text-gray-500 uppercase tracking-widest flex-shrink-0">{columns}</span>
     </div>
   );
 }
 
-function TopList({ kind, rows, share, total, utmLocked }: { kind: ListKind; rows: TopRow[] | null; share: boolean; total: number; utmLocked: boolean }) {
+function TabButton({ on, label, onClick }: { on: boolean; label: string; onClick?: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={`relative pb-3 text-xs font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${on ? "text-white" : "text-gray-500 hover:text-gray-300"}`}
+    >
+      {label}
+      {on && <span className="absolute bottom-0 left-0 right-0 h-0.5" style={{ background: ACCENT }} />}
+    </button>
+  );
+}
+
+/** The card's list area: fixed height, the rows past the sixth fade out. */
+function CardBody({ children, more }: { children: React.ReactNode; more: boolean }) {
+  return (
+    <div className={`relative ${CARD_LIST_H} overflow-hidden`}>
+      {children}
+      {more && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0a0a0a] to-transparent" />}
+    </div>
+  );
+}
+
+/** Shows on hover on a computer, always on a phone (no hover there). */
+function ViewAllButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-white/15 bg-[#151515]/95 px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-widest text-gray-200 shadow-lg backdrop-blur transition-opacity hover:border-white/30 hover:text-white lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100"
+    >
+      <Maximize2 className="w-3 h-3" /> View all
+    </button>
+  );
+}
+
+/** A card with one or more lists; `share` shows % of all visitors instead of counts. */
+function TabbedList({ report, tabs, share = false, onViewAll }: { report: AnalyticsReport; tabs: Tab[]; share?: boolean; onViewAll: (v: ViewAll) => void }) {
+  const [tab, setTab] = useState<ListKind>(tabs[0].key);
+  const rows = report.lists[tab];
+  const locked = tab === "utm" && report.utmLocked;
+  return (
+    <div className="group relative rounded-xl border border-white/[0.06] bg-[#0a0a0a] min-w-0">
+      <CardHeader columns={<span>Visitors</span>}>
+        {tabs.map((t) => (
+          <TabButton key={t.key} on={tab === t.key} label={t.label} onClick={() => setTab(t.key)} />
+        ))}
+      </CardHeader>
+      <CardBody more={!locked && (rows?.length ?? 0) > CARD_ROWS}>
+        <TopList kind={tab} rows={rows} share={share} total={report.totals.visitors} locked={locked} />
+      </CardBody>
+      {!locked && !!rows?.length && <ViewAllButton onClick={() => onViewAll({ kind: tab, title: tabs.find((t) => t.key === tab)?.label ?? "", share })} />}
+    </div>
+  );
+}
+
+function TopList({ kind, rows, share, total, locked }: { kind: ListKind; rows: TopRow[] | null; share: boolean; total: number; locked: boolean }) {
   const flags = useFlags(kind === "countries");
-  if (kind === "utm" && utmLocked) {
+  if (locked) {
     return (
       <p className="px-5 py-8 text-sm text-gray-500 text-center">
         UTM tracking (utm_source, utm_campaign…) needs Vercel&apos;s Web Analytics Plus add-on, $10 a month. Once it&apos;s on in Vercel, this list fills in by itself.
@@ -414,34 +495,179 @@ function TopList({ kind, rows, share, total, utmLocked }: { kind: ListKind; rows
   const max = Math.max(...rows.map((r) => r.visitors), 1);
   return (
     <ul className="p-2 sm:p-3 space-y-1">
-      {rows.map((r, i) => {
-        const label = topLabel(kind, r);
-        const link = r.others ? null : kind === "pages" && r.value?.startsWith("/") ? r.value : kind === "referrers" && r.value && !r.value.includes(" ") && r.value.includes(".") && !r.value.startsWith("com.") ? `https://${r.value}` : null;
-        const icon =
-          r.others ? null : kind === "countries" ? <CountryFlag code={r.value} flags={flags} /> : kind === "referrers" ? <ReferrerIcon host={r.value} /> : null;
-        const text = kind === "routes" ? <RouteLabel route={label} /> : label;
-        return (
-          <li key={`${r.value}-${i}`} className="relative rounded-md overflow-hidden" title={`${label}: ${fmt(r.visitors)} visitors · ${fmt(r.pageviews)} page views`}>
-            <span className="absolute inset-y-0 left-0 bg-white/[0.06]" style={{ width: `${Math.max(2, (r.visitors / max) * 100)}%` }} />
-            <div className="relative flex items-center justify-between gap-3 px-3 py-2 text-sm">
-              <span className={`flex items-center gap-2.5 min-w-0 ${r.others ? "text-gray-500" : "text-gray-200"}`}>
-                {icon}
-                <span className="truncate">
-                  {link ? (
-                    <a href={link} target="_blank" rel="noopener noreferrer" className="hover:underline underline-offset-2">
-                      {text}
-                    </a>
-                  ) : (
-                    text
-                  )}
-                </span>
-              </span>
-              <span className="text-white font-bold tabular-nums flex-shrink-0">{share ? sharePct(r.visitors, total) : countFmt(r.visitors)}</span>
-            </div>
-          </li>
-        );
-      })}
+      {rows.map((r, i) => (
+        <li key={`${r.value}-${i}`} className="relative rounded-md overflow-hidden" title={`${topLabel(kind, r)}: ${fmt(r.visitors)} visitors · ${fmt(r.pageviews)} page views`}>
+          <Bar pct={(r.visitors / max) * 100} />
+          <div className="relative flex items-center justify-between gap-3 px-3 py-2 text-sm">
+            <RowLabel kind={kind} r={r} flags={flags} />
+            <span className="text-white font-bold tabular-nums flex-shrink-0">{share ? sharePct(r.visitors, total) : countFmt(r.visitors)}</span>
+          </div>
+        </li>
+      ))}
     </ul>
+  );
+}
+
+function EventsCard({ report, onViewAll }: { report: AnalyticsReport; onViewAll: (v: ViewAll) => void }) {
+  const rows = report.events;
+  const max = Math.max(...(rows ?? []).map((r) => r.visitors), 1);
+  return (
+    <div className="group relative rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
+      <CardHeader
+        columns={
+          <>
+            <span className="w-16 text-right">Visitors</span>
+            <span className="w-12 text-right">Total</span>
+          </>
+        }
+      >
+        <TabButton on label="Events" />
+      </CardHeader>
+      <CardBody more={(rows?.length ?? 0) > CARD_ROWS}>
+        {rows === null ? (
+          <p className="px-5 py-8 text-sm text-gray-500 text-center">Couldn&apos;t load the events. Try Refresh.</p>
+        ) : !rows.length ? (
+          <div className="px-5 py-8 text-center">
+            <ChartLine className="w-6 h-6 text-gray-700 mx-auto mb-2" />
+            <p className="text-sm text-gray-500">No events recorded in this period.</p>
+          </div>
+        ) : (
+          <ul className="p-2 sm:p-3 space-y-1">
+            {rows.map((r) => (
+              <li key={r.name} className="relative rounded-md overflow-hidden" title={`${r.name}: ${fmt(r.visitors)} visitors · ${fmt(r.count)} times`}>
+                <Bar pct={(r.visitors / max) * 100} />
+                <div className="relative flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                  <span className="text-gray-200 truncate">{eventLabel(r.name)}</span>
+                  <span className="flex gap-4 flex-shrink-0 tabular-nums font-bold">
+                    <span className="w-16 text-right text-white">{countFmt(r.visitors)}</span>
+                    <span className="w-12 text-right text-gray-300">{countFmt(r.count)}</span>
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardBody>
+      {!!rows?.length && <ViewAllButton onClick={() => onViewAll({ kind: "events", title: "Events", share: false })} />}
+    </div>
+  );
+}
+
+/** "View all": the whole list (up to 100) with search, visitors and page views. */
+function FullListModal({ report, view, onClose }: { report: AnalyticsReport; view: ViewAll; onClose: () => void }) {
+  const [list, setList] = useState<FullList | null>(null);
+  const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+  const isEvents = view.kind === "events";
+  const kind = (isEvents ? "pages" : view.kind) as ListKind;
+  const flags = useFlags(view.kind === "countries");
+
+  useEffect(() => {
+    let live = true;
+    adminFetch(`/api/admin/analytics?range=${report.range}&list=${view.kind}`, { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+        if (live) setList(data.list);
+      })
+      .catch((err) => {
+        console.error("[admin/analytics] full list failed:", err);
+        if (live) setError("Couldn't load the full list, so this shows the top ones. Try again in a minute.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [report.range, view.kind]);
+
+  // Esc closes; the page behind doesn't scroll
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+
+  const needle = q.trim().toLowerCase();
+  const rows = isEvents ? [] : (list?.rows ?? report.lists[kind] ?? []);
+  const events = isEvents ? (list?.events ?? report.events ?? []) : [];
+  const shownRows = needle ? rows.filter((r) => `${topLabel(kind, r)} ${r.value ?? ""}`.toLowerCase().includes(needle)) : rows;
+  const shownEvents = needle ? events.filter((e) => `${eventLabel(e.name)} ${e.name}`.toLowerCase().includes(needle)) : events;
+  const max = Math.max(...(isEvents ? events : rows).map((r) => r.visitors), 1);
+  const total = report.totals.visitors;
+  const count = isEvents ? shownEvents.length : shownRows.length;
+
+  return (
+    <motion.div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label={view.title}
+        initial={{ y: 12, scale: 0.98 }}
+        animate={{ y: 0, scale: 1 }}
+        exit={{ y: 12, scale: 0.98 }}
+        className="relative w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border border-white/10 bg-[#0a0a0a] shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-4 border-b border-white/[0.06]">
+          <p className="text-white font-bold uppercase tracking-widest text-sm">{view.title}</p>
+          <span className="flex gap-4 text-[10px] text-gray-500 uppercase tracking-widest">
+            <span className="w-16 text-right">Visitors</span>
+            <span className="w-20 text-right">{isEvents ? "Total" : "Page views"}</span>
+          </span>
+        </div>
+        <div className="px-3 sm:px-4 pt-3">
+          <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 focus-within:border-white/30">
+            <Search className="w-4 h-4 text-gray-500" />
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="w-full bg-transparent text-sm text-white placeholder:text-gray-600 focus:outline-none" />
+          </label>
+          {error && <p className="mt-2 text-xs text-[#FF6B6B]">{error}</p>}
+          {!list && !error && <p className="mt-2 text-xs text-gray-500">Loading the full list…</p>}
+        </div>
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+          {count === 0 ? (
+            <p className="py-10 text-center text-sm text-gray-500">{needle ? "Nothing matches that search." : "Nothing in this period."}</p>
+          ) : (
+            <ul className="space-y-1">
+              {isEvents
+                ? shownEvents.map((e) => (
+                    <li key={e.name} className="relative rounded-md overflow-hidden" title={`${e.name}: ${fmt(e.visitors)} visitors · ${fmt(e.count)} times`}>
+                      <Bar pct={(e.visitors / max) * 100} />
+                      <div className="relative flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+                        <span className="text-gray-200 truncate">{eventLabel(e.name)}</span>
+                        <span className="flex gap-4 flex-shrink-0 tabular-nums">
+                          <span className="w-16 text-right text-white font-bold">{countFmt(e.visitors)}</span>
+                          <span className="w-20 text-right text-gray-300 font-bold">{countFmt(e.count)}</span>
+                        </span>
+                      </div>
+                    </li>
+                  ))
+                : shownRows.map((r, i) => (
+                    <li key={`${r.value}-${i}`} className="relative rounded-md overflow-hidden" title={`${topLabel(kind, r)}: ${fmt(r.visitors)} visitors · ${fmt(r.pageviews)} page views`}>
+                      <Bar pct={(r.visitors / max) * 100} />
+                      <div className="relative flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+                        <RowLabel kind={kind} r={r} flags={flags} />
+                        <span className="flex items-center gap-4 flex-shrink-0 tabular-nums">
+                          {view.share && <span className="hidden sm:inline text-gray-500 border-r border-white/10 pr-3">{sharePct(r.visitors, total)}</span>}
+                          <span className="w-16 text-right text-white font-bold">{countFmt(r.visitors)}</span>
+                          <span className="w-20 text-right text-gray-300 font-bold">{countFmt(r.pageviews)}</span>
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+            </ul>
+          )}
+        </div>
+        <div className="p-3 sm:p-4 border-t border-white/[0.06]">
+          <button onClick={onClose} className="w-full rounded-lg border border-white/10 py-2.5 text-sm font-bold text-gray-200 hover:border-white/30 hover:text-white transition-colors">
+            Close
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -525,48 +751,6 @@ function ReferrerIcon({ host }: { host: string | null }) {
     default:
       return <span className={box}><Globe className="w-4 h-4 text-gray-500" /></span>;
   }
-}
-
-function EventsCard({ report }: { report: AnalyticsReport }) {
-  const rows = report.events;
-  const max = Math.max(...(rows ?? []).map((r) => r.visitors), 1);
-  return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-3 border-b border-white/[0.06]">
-        <span className="relative pb-3 text-xs font-bold uppercase tracking-widest text-white">
-          Events
-          <span className="absolute bottom-0 left-0 right-0 h-0.5" style={{ background: ACCENT }} />
-        </span>
-        <span className="pb-3 flex gap-4 text-[10px] text-gray-500 uppercase tracking-widest">
-          <span className="w-16 text-right">Visitors</span>
-          <span className="w-12 text-right">Total</span>
-        </span>
-      </div>
-      {rows === null ? (
-        <p className="px-5 py-8 text-sm text-gray-500 text-center">Couldn&apos;t load the events. Try Refresh.</p>
-      ) : !rows.length ? (
-        <div className="px-5 py-8 text-center">
-          <ChartLine className="w-6 h-6 text-gray-700 mx-auto mb-2" />
-          <p className="text-sm text-gray-500">No events recorded in this period.</p>
-        </div>
-      ) : (
-        <ul className="p-2 sm:p-3 space-y-1">
-          {rows.map((r) => (
-            <li key={r.name} className="relative rounded-md overflow-hidden" title={`${r.name}: ${fmt(r.visitors)} visitors · ${fmt(r.count)} times`}>
-              <span className="absolute inset-y-0 left-0 bg-white/[0.06]" style={{ width: `${Math.max(2, (r.visitors / max) * 100)}%` }} />
-              <div className="relative flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                <span className="text-gray-200 truncate">{eventLabel(r.name)}</span>
-                <span className="flex gap-4 flex-shrink-0 tabular-nums font-bold">
-                  <span className="w-16 text-right text-white">{countFmt(r.visitors)}</span>
-                  <span className="w-12 text-right text-gray-300">{countFmt(r.count)}</span>
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
 }
 
 function SetupCard() {

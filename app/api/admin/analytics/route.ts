@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminEmail } from "@/lib/session";
-import { parseRange } from "@/lib/webAnalytics";
-import { AnalyticsError, analyticsConfigured, getReport } from "@/lib/webAnalyticsServer";
+import { parseFullListKind, parseRange } from "@/lib/webAnalytics";
+import { AnalyticsError, analyticsConfigured, getFullList, getReport } from "@/lib/webAnalyticsServer";
 
 /**
  * GET /api/admin/analytics?range=7d[&refresh=1] — visitors, page views, top
  * pages/referrers/countries/devices and custom events from Vercel Web Analytics.
+ * &list=<kind> ("countries", "events"…) — one list in full, for "View all".
  * Admin-only. See lib/webAnalyticsServer.ts.
  */
 export async function GET(req: NextRequest) {
@@ -14,7 +15,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ notConfigured: true, error: "Analytics isn't connected to Vercel yet." }, { status: 503 });
   }
   const range = parseRange(req.nextUrl.searchParams.get("range"));
+  const listParam = req.nextUrl.searchParams.get("list");
   try {
+    // "View all" on a card: that one list, up to 100 rows
+    if (listParam !== null) {
+      const kind = parseFullListKind(listParam);
+      if (!kind) return NextResponse.json({ error: "Unknown list." }, { status: 400 });
+      return NextResponse.json({ list: await getFullList(range, kind) }, { headers: { "Cache-Control": "no-store" } });
+    }
     const report = await getReport(range, { refresh: req.nextUrl.searchParams.get("refresh") === "1" });
     return NextResponse.json({ report }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {

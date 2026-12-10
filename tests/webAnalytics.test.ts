@@ -298,3 +298,38 @@ describe("GET /api/admin/analytics", () => {
     expect((await res.json()).error).toMatch(/WEB_ANALYTICS_TEAM/);
   });
 });
+
+describe("View all (one list in full)", () => {
+  const get = (q: string) => new NextRequest(`http://localhost/api/admin/analytics${q}`);
+
+  it("returns up to 100 rows of one list, over the same hours as the report on screen", async () => {
+    vi.stubEnv("WEB_ANALYTICS_TEAM", "muizs-projects");
+    await server.getReport("7d", {}, NOW);
+    const list = await server.getFullList("7d", "pages", NOW + 60_000);
+    expect(list.rows).toEqual([{ value: "/event", others: false, pageviews: 11000, visitors: 9300 }]);
+    const q = calls.filter((c) => c.params.get("by") === "requestPath").at(-1)!;
+    expect(q.params.get("limit")).toBe("100");
+    expect(q.params.get("since")).toBe(String(NOW - 7 * DAY)); // the report's window, not a minute later
+    // kept for 5 minutes
+    const n = calls.length;
+    await server.getFullList("7d", "pages", NOW + 2 * 60_000);
+    expect(calls.length).toBe(n);
+  });
+
+  it("events in full, and UTM locked without the add-on", async () => {
+    vi.stubEnv("WEB_ANALYTICS_TEAM", "muizs-projects");
+    expect((await server.getFullList("7d", "events", NOW)).events).toEqual([{ name: "yousend_click", count: 13, visitors: 12 }]);
+    fail = (_path, params) => (params.get("by") === "utmSource" ? 402 : null);
+    expect(await server.getFullList("7d", "utm", NOW)).toMatchObject({ locked: true, rows: null });
+  });
+
+  it("the route takes &list=, refuses unknown lists, and is admin-only", async () => {
+    vi.stubEnv("WEB_ANALYTICS_TEAM", "muizs-projects");
+    const res = await route.GET(get("?range=7d&list=countries"));
+    expect(res.status).toBe(200);
+    expect((await res.json()).list.kind).toBe("countries");
+    expect((await route.GET(get("?range=7d&list=passwords"))).status).toBe(400);
+    session.getAdminEmail.mockResolvedValue(null);
+    expect((await route.GET(get("?range=7d&list=countries"))).status).toBe(401);
+  });
+});

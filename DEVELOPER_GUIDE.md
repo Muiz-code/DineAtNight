@@ -500,7 +500,7 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | `/api/paystack/merch/verify` | GET | Paystack reference | Confirm merch payment |
 | `/api/paystack/webhook` | POST | HMAC-SHA512 signature | Paystack events |
 | `/api/checkin/tickets` | GET | Bearer `CHECKIN_API_KEY` | Check-in pull API |
-| `/api/admin/analytics` | GET | Admin cookie | Admin → Analytics: Vercel Web Analytics for `?range=24h\|7d\|30d\|90d` (kept 5 min; `&refresh=1` reloads if over a minute old) |
+| `/api/admin/analytics` | GET | Admin cookie | Admin → Analytics: Vercel Web Analytics for `?range=24h\|7d\|30d\|90d` (kept 5 min; `&refresh=1` reloads if over a minute old). `&list=countries` (any list, or `events`) returns that list in full (up to 100) for "View all" |
 | `/api/admin/staff-passes` (+ `/:id`, `/:id/email`) | GET / POST / PATCH | Admin cookie | Vendor staff-pass offers: create, edit, pause, new link, email link, passes bought |
 | `/api/staff-pass/:token` | GET / POST | Link token, rate-limited | Staff-pass link page data / start staff-pass checkout |
 | `/api/staff-pass/verify` | GET | Paystack reference | Confirm a staff-pass payment and list the passes |

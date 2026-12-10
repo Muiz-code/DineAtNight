@@ -23,6 +23,8 @@ import {
   rangeWindow,
   type AnalyticsRange,
   type AnalyticsReport,
+  type FullList,
+  type FullListKind,
   type ListKind,
 } from "./webAnalytics";
 
@@ -152,8 +154,40 @@ export async function getReport(range: AnalyticsRange, opts: { refresh?: boolean
   return report;
 }
 
+export const FULL_LIST_LIMIT = 100; // Vercel's maximum
+const fullCache = new Map<string, { at: number; list: FullList }>();
+
+/**
+ * "View all" for one list (up to 100 rows), over the same hours as the report on
+ * screen so the numbers match. Kept 5 minutes like the report.
+ */
+export async function getFullList(range: AnalyticsRange, kind: FullListKind, now = Date.now()): Promise<FullList> {
+  const shown = cache.get(range);
+  const w = shown && now - shown.fetchedAt < REPORT_TTL_MS ? { since: shown.since, until: shown.until } : rangeWindow(range, now);
+  const key = `${range}:${kind}:${w.since}`;
+  const hit = fullCache.get(key);
+  if (hit && now - hit.at < REPORT_TTL_MS) return hit.list;
+
+  const span = { since: w.since, until: w.until };
+  let list: FullList;
+  if (kind === "events") {
+    list = { kind, events: parseEvents(await query("events/aggregate", { ...span, by: "eventName", limit: FULL_LIST_LIMIT })), rows: null, locked: false };
+  } else {
+    const { by } = LIST_DIMENSIONS[kind];
+    try {
+      list = { kind, rows: parseTop(await query("visits/aggregate", { ...span, by, limit: FULL_LIST_LIMIT }), by), events: null, locked: false };
+    } catch (err) {
+      if (kind === "utm" && err instanceof AnalyticsError && err.status === 402) list = { kind, rows: null, events: null, locked: true };
+      else throw err;
+    }
+  }
+  fullCache.set(key, { at: now, list });
+  return list;
+}
+
 /** Tests only. */
 export function clearAnalyticsCache() {
   cache.clear();
+  fullCache.clear();
   teamParam = null;
 }

@@ -186,6 +186,21 @@ export const LIST_DIMENSIONS = {
 } as const;
 export type ListKind = keyof typeof LIST_DIMENSIONS;
 
+/** What "View all" can open: any list, or the events. */
+export type FullListKind = ListKind | "events";
+export function parseFullListKind(v: unknown): FullListKind | null {
+  return v === "events" || (typeof v === "string" && Object.hasOwn(LIST_DIMENSIONS, v)) ? (v as FullListKind) : null;
+}
+export interface FullList {
+  kind: FullListKind;
+  /** The list's rows (null for events, or UTM when locked) */
+  rows: TopRow[] | null;
+  /** Only for kind "events" */
+  events: EventRow[] | null;
+  /** UTM without Vercel's Web Analytics Plus add-on */
+  locked: boolean;
+}
+
 /** Share of all visitors, like Vercel: "95%", "<0.5%". */
 export function sharePct(visitors: number, total: number): string {
   if (total <= 0) return "—";
