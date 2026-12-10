@@ -126,34 +126,48 @@ export function reportPushPayload(report: GateReport, kind: "reply" | "resolve")
  * throws: a failed alert mustn't break the admin's reply.
  */
 export async function notifyAgent(report: GateReport, kind: "reply" | "resolve"): Promise<number> {
-  if (!configured()) return 0;
+  const ref = scanners().doc(report.scannerId);
+  // The last attempt, kept on the agent's doc (pushLast) so a missing alert can be traced
+  const record = (outcome: { sent: number; failed?: { host: string; status: number | null; reason: string }[]; note?: string }) =>
+    ref.update({ pushLast: { at: Date.now(), report: report.id, kind, ...outcome } }).catch(() => {});
+  if (!configured()) {
+    await record({ sent: 0, note: process.env.VAPID_PUBLIC_KEY?.trim() ? "VAPID_PRIVATE_KEY missing" : "VAPID keys missing" });
+    return 0;
+  }
   try {
-    const ref = scanners().doc(report.scannerId);
     const s = (await ref.get()).data();
     // Logged out or cut off: no alerts (logout and cut off also clear them)
     if (!s || s.kind !== "staff" || s.revoked || !s.sessionId) return 0;
     const subs = Object.entries((s.pushSubs ?? {}) as Record<string, StoredSub>);
-    if (!subs.length) return 0;
+    if (!subs.length) {
+      await record({ sent: 0, note: "alerts not switched on" });
+      return 0;
+    }
     ensureVapid();
     const body = JSON.stringify(reportPushPayload(report, kind));
     const gone: string[] = [];
+    const failed: { host: string; status: number | null; reason: string }[] = [];
     let sent = 0;
     await Promise.all(
       subs.map(async ([key, sub]) => {
         try {
-          await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, body, { TTL: 60 * 60, urgency: "high", topic: `r${report.id}`.slice(0, 32) });
+          await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, body, { TTL: 60 * 60, urgency: "high" });
           sent++;
         } catch (err) {
-          const status = (err as { statusCode?: number }).statusCode;
+          const status = (err as { statusCode?: number }).statusCode ?? null;
+          const reason = String((err as { body?: string }).body || (err as Error).message || "").slice(0, 200);
+          failed.push({ host: new URL(sub.endpoint).hostname, status, reason });
           if (status === 404 || status === 410) gone.push(key);
-          else console.error(`[scanPush] alert to ${report.scannerName} failed (${status ?? "no status"})`, err);
+          else console.error(`[scanPush] alert to ${report.scannerName} failed (${status ?? "no status"}): ${reason}`);
         }
       }),
     );
     if (gone.length) await ref.update(Object.fromEntries(gone.map((k) => [`pushSubs.${k}`, FieldValue.delete()]))).catch(() => {});
+    await record({ sent, ...(failed.length ? { failed } : {}) });
     return sent;
   } catch (err) {
     console.error("[scanPush] notifyAgent failed", err);
+    await record({ sent: 0, note: `error: ${String((err as Error)?.message ?? err).slice(0, 200)}` });
     return 0;
   }
 }

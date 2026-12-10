@@ -136,6 +136,20 @@ describe("notifyAgent", () => {
     expect(await notifyAgent(report({ scannerId: "missing" }), "reply")).toBe(0);
   });
 
+  it("records the last attempt on the agent, so a missing alert can be traced", async () => {
+    const last = async () => (await fake.db.collection("scanners").doc(AGENT).get()).get("pushLast");
+    await notifyAgent(report(), "reply");
+    expect(await last()).toMatchObject({ sent: 0, note: "alerts not switched on", report: "rep1", kind: "reply" });
+    await savePushSubscription(AGENT, apple, 1);
+    push.sendNotification.mockRejectedValueOnce(Object.assign(new Error("Forbidden"), { statusCode: 403, body: "{\"reason\":\"BadJwtToken\"}" }));
+    await notifyAgent(report(), "reply");
+    expect(await last()).toMatchObject({ sent: 0, failed: [{ host: "web.push.apple.com", status: 403, reason: "{\"reason\":\"BadJwtToken\"}" }] });
+    vi.stubEnv("VAPID_PRIVATE_KEY", "");
+    await notifyAgent(report(), "reply");
+    expect(await last()).toMatchObject({ sent: 0, note: "VAPID_PRIVATE_KEY missing" });
+    vi.stubEnv("VAPID_PRIVATE_KEY", "privateKeyForTests");
+  });
+
   it("does nothing until the keys are set", async () => {
     await savePushSubscription(AGENT, fcm(1), 1);
     vi.stubEnv("VAPID_PRIVATE_KEY", "");
