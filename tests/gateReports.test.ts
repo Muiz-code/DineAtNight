@@ -180,6 +180,19 @@ describe("the admin's side", () => {
     expect((await listAdminReports()).map((r) => r.id)).toEqual([a.id, b.id]);
   });
 
+  it("adds the ticket holder's name so admins can tell customers apart", async () => {
+    await fake.db.collection("tickets").doc("DAN-ADA1").set({ name: "Ada Obi", eventId: "e1", status: "paid" });
+    const withName = await newReport({ type: "ticket_problem", ticketReference: "DAN-ADA1" }, tunde, T0);
+    const unknown = await newReport({ type: "ticket_problem", ticketReference: "DAN-NOPE" }, tunde, T0 + 1);
+    const none = await newReport({ type: "need_admin" }, tunde, T0 + 2);
+    const list = await listAdminReports();
+    expect(list.find((r) => r.id === withName.id)?.ticketHolder).toBe("Ada Obi");
+    expect(list.find((r) => r.id === unknown.id)?.ticketHolder).toBeUndefined();
+    expect(list.find((r) => r.id === none.id)?.ticketHolder).toBeUndefined();
+    // Never stored on the report itself
+    expect((await fake.db.collection("gate_reports").doc(withName.id).get()).get("ticketHolder")).toBeUndefined();
+  });
+
   it("refuses unknown actions", async () => {
     const r = await newReport();
     expect(await adminAction("Muiz", r.id, "delete", undefined)).toEqual({ error: "Invalid request.", status: 400 });

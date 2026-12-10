@@ -1,18 +1,21 @@
 "use client";
 
 /* Admin → Tickets → Reports. Agents send these from the scanner's Report
-   button; admins answer here. Two panes like a chat inbox: reports on the
-   left, the open conversation on the right (one pane at a time on phones).
-   Data comes from the shared store the bell keeps fresh (gateReportsStore). */
+   button; admins answer here. Like a chat inbox: one conversation per agent
+   on the left, the open conversation on the right (one pane at a time on
+   phones). Each report the agent sent shows in their chat as a card with its
+   own ticket link and Resolve, and every reply goes to one chosen report, so
+   "Let them in" is never ambiguous. Data comes from the shared store the bell
+   keeps fresh (gateReportsStore). */
 
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Archive, ArrowLeft, CheckCheck, Check, Inbox, RotateCcw, Search, SendHorizontal, ShieldOff, Ticket, TriangleAlert } from "lucide-react";
+import { Archive, ArrowLeft, CheckCheck, Check, ChevronDown, CornerDownRight, Inbox, RotateCcw, Search, SendHorizontal, ShieldOff, Ticket, TriangleAlert, X } from "lucide-react";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
 import { logAdminAction } from "@/lib/adminLog";
 import { toast } from "@/app/admin/_components/toastStore";
 import { getReports, getServerReports, reportAction, startReportsPolling, subscribeReports } from "@/app/admin/_components/gateReportsStore";
-import { QUICK_REPLIES, initials, reportTypeInfo, type GateReport, MAX_MESSAGE_LENGTH } from "@/lib/gateReportShared";
+import { QUICK_REPLIES, initials, reportTypeInfo, type GateReport, type ReportMessage, MAX_MESSAGE_LENGTH } from "@/lib/gateReportShared";
 
 type Filter = "all" | "unread" | "open" | "resolved";
 const FILTERS: { key: Filter; label: string }[] = [
@@ -51,6 +54,56 @@ const useTabVisible = () =>
     () => true,
   );
 
+/* ── One conversation per agent ── */
+
+type Convo = {
+  scannerId: string;
+  scannerName: string;
+  /** Oldest first, as they appear in the chat */
+  reports: GateReport[];
+  updatedAt: number;
+  unread: number;
+  open: number;
+  urgentOpen: boolean;
+  /** The newest message across all their reports, with the report it belongs to */
+  last: { m: ReportMessage; r: GateReport } | null;
+};
+
+function groupByAgent(reports: GateReport[]): Convo[] {
+  const map = new Map<string, GateReport[]>();
+  for (const r of reports) map.set(r.scannerId, [...(map.get(r.scannerId) ?? []), r]);
+  return [...map.values()]
+    .map((list) => {
+      const sorted = [...list].sort((a, b) => a.createdAt - b.createdAt);
+      const newest = [...list].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      let last: Convo["last"] = null;
+      for (const r of list) for (const m of r.messages) if (!last || m.at > last.m.at) last = { m, r };
+      return {
+        scannerId: newest.scannerId,
+        scannerName: newest.scannerName,
+        reports: sorted,
+        updatedAt: newest.updatedAt,
+        unread: list.filter((r) => r.adminUnread).length,
+        open: list.filter((r) => r.status === "open").length,
+        urgentOpen: list.some((r) => r.status === "open" && reportTypeInfo(r.type).urgent),
+        last,
+      };
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** "Problem with a ticket · Ada Obi" — what tells two reports apart. */
+function reportName(r: GateReport) {
+  const who = r.ticketHolder ?? r.ticketReference ?? r.phoneOf?.name;
+  return `${reportTypeInfo(r.type).label}${who ? ` · ${who}` : ""}`;
+}
+
+/** Which report a reply goes to by default: the open one with the latest activity, else the latest. */
+function defaultTarget(c: Convo): GateReport {
+  const byActivity = [...c.reports].sort((a, b) => b.updatedAt - a.updatedAt);
+  return byActivity.find((r) => r.status === "open") ?? byActivity[0];
+}
+
 function Avatar({ name, urgent, size = 40 }: { name: string; urgent?: boolean; size?: number }) {
   return (
     <div
@@ -76,50 +129,59 @@ export default function GateReportsPage() {
 function GateReportsInbox() {
   const router = useRouter();
   const params = useSearchParams();
-  const selectedId = params.get("id");
   const { reports, loaded, error } = useSyncExternalStore(subscribeReports, getReports, getServerReports);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
 
   useEffect(() => startReportsPolling(), []);
 
+  const convos = useMemo(() => groupByAgent(reports), [reports]);
+
+  // ?agent=<scannerId>, or ?id=<reportId> from the bell and notifications (opens that agent's chat on that report)
+  const linkedReport = reports.find((r) => r.id === params.get("id")) ?? null;
+  const agentId = params.get("agent") ?? linkedReport?.scannerId ?? null;
+  const selected = convos.find((c) => c.scannerId === agentId) ?? null;
+
   const counts = useMemo(
     () => ({
-      all: reports.length,
-      unread: reports.filter((r) => r.adminUnread).length,
-      open: reports.filter((r) => r.status === "open").length,
-      resolved: reports.filter((r) => r.status === "resolved").length,
+      all: convos.length,
+      unread: convos.filter((c) => c.unread > 0).length,
+      open: convos.filter((c) => c.open > 0).length,
+      resolved: convos.filter((c) => c.open === 0).length,
     }),
-    [reports],
+    [convos],
   );
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return reports.filter((r) => {
-      if (filter === "unread" && !r.adminUnread) return false;
-      if (filter === "open" && r.status !== "open") return false;
-      if (filter === "resolved" && r.status !== "resolved") return false;
+    return convos.filter((c) => {
+      if (filter === "unread" && c.unread === 0) return false;
+      if (filter === "open" && c.open === 0) return false;
+      if (filter === "resolved" && c.open > 0) return false;
       if (!q) return true;
-      const hay = [r.scannerName, reportTypeInfo(r.type).label, r.eventTitle, r.ticketReference, r.phoneOf?.name, ...r.messages.map((m) => m.text)]
+      const hay = [
+        c.scannerName,
+        ...c.reports.flatMap((r) => [reportTypeInfo(r.type).label, r.eventTitle, r.ticketReference, r.ticketHolder, r.phoneOf?.name, ...r.messages.map((m) => m.text)]),
+      ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [reports, filter, query]);
+  }, [convos, filter, query]);
 
-  const selected = reports.find((r) => r.id === selectedId) ?? null;
-  const open = (id: string | null) => router.replace(id ? `/admin/reports?id=${id}` : "/admin/reports", { scroll: false });
+  const open = (scannerId: string | null) =>
+    router.replace(scannerId ? `/admin/reports?agent=${encodeURIComponent(scannerId)}` : "/admin/reports", { scroll: false });
 
   return (
     <div className="w-full flex flex-col gap-4">
       <div className={selected ? "hidden md:block" : ""}>
         <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Reports</h1>
-        <p className="text-gray-600 text-sm mt-0.5">Problems sent in by gate agents. Answers go straight to their scanner.</p>
+        <p className="text-gray-600 text-sm mt-0.5">Problems sent in by gate agents, one chat per agent. Answers go straight to their scanner.</p>
       </div>
 
       <div className="flex rounded-xl border border-white/8 bg-[#0a0a0a] overflow-hidden h-[calc(100dvh-12.5rem)] md:h-[calc(100dvh-12rem)] min-h-[440px]">
-        {/* ── Left: the list ── */}
+        {/* ── Left: one row per agent ── */}
         <aside className={`${selected ? "hidden md:flex" : "flex"} w-full md:w-[340px] lg:w-[380px] flex-shrink-0 flex-col border-r border-white/8 min-w-0`}>
           <div className="p-3 space-y-3 border-b border-white/8">
             <label className="flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/8 px-3 py-2 focus-within:border-white/20">
@@ -127,7 +189,7 @@ function GateReportsInbox() {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search name, ticket or words"
+                placeholder="Search agent, customer, ticket or words"
                 className="bg-transparent outline-none text-sm text-white placeholder:text-gray-600 w-full"
               />
             </label>
@@ -151,7 +213,7 @@ function GateReportsInbox() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto admin-scroll">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain admin-scroll">
             {error && <p className="px-4 py-2 text-xs text-[#FF3333]">{error}</p>}
             {!loaded ? (
               <ListSkeleton />
@@ -164,21 +226,21 @@ function GateReportsInbox() {
                 </p>
               </div>
             ) : (
-              shown.map((r) => <ReportRow key={r.id} r={r} active={r.id === selectedId} onClick={() => open(r.id)} />)
+              shown.map((c) => <ConvoRow key={c.scannerId} c={c} active={c.scannerId === selected?.scannerId} onClick={() => open(c.scannerId)} />)
             )}
           </div>
         </aside>
 
-        {/* ── Right: the conversation ── */}
+        {/* ── Right: the agent's chat ── */}
         <section className={`${selected ? "flex" : "hidden md:flex"} flex-1 flex-col min-w-0`}>
           {selected ? (
-            <Thread key={selected.id} r={selected} onBack={() => open(null)} />
+            <Thread key={`${selected.scannerId}:${linkedReport?.id ?? ""}`} c={selected} linkedId={linkedReport?.scannerId === selected.scannerId ? linkedReport.id : null} onBack={() => open(null)} />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
               <div className="w-14 h-14 rounded-full bg-white/[0.04] flex items-center justify-center">
                 <TriangleAlert size={22} className="text-gray-600" />
               </div>
-              <p className="text-sm text-gray-400 mt-4">{selectedId && loaded ? "That report isn't in the list any more." : "Pick a report to read and answer it."}</p>
+              <p className="text-sm text-gray-400 mt-4">{agentId && loaded ? "That chat isn't in the list any more." : "Pick an agent to read and answer their reports."}</p>
               <p className="text-xs text-gray-600 mt-1">Urgent ones (lost phone, admin needed, safety) are marked red.</p>
             </div>
           )}
@@ -188,35 +250,43 @@ function GateReportsInbox() {
   );
 }
 
-function ReportRow({ r, active, onClick }: { r: GateReport; active: boolean; onClick: () => void }) {
-  const info = reportTypeInfo(r.type);
-  const last = r.messages.at(-1);
-  const urgent = info.urgent && r.status === "open";
-  const seenByAgent = last?.from === "admin" && (r.agentSeenAt ?? 0) >= last.at;
+function ConvoRow({ c, active, onClick }: { c: Convo; active: boolean; onClick: () => void }) {
+  const last = c.last;
+  const seenByAgent = last?.m.from === "admin" && (last.r.agentSeenAt ?? 0) >= last.m.at;
+  const statusLine =
+    c.open > 0
+      ? `${c.open} open${c.reports.length > c.open ? ` · ${c.reports.length - c.open} resolved` : ""}`
+      : `${c.reports.length} resolved`;
   return (
     <button
       onClick={onClick}
       className={`w-full text-left flex gap-3 px-3 py-3 border-b border-white/[0.04] transition-colors ${active ? "bg-white/[0.07]" : "hover:bg-white/[0.03]"}`}
     >
-      <Avatar name={r.scannerName} urgent={urgent} />
+      <Avatar name={c.scannerName} urgent={c.urgentOpen} />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-2">
-          <span className={`truncate text-sm ${r.adminUnread ? "font-bold text-white" : "font-semibold text-gray-200"}`}>{r.scannerName}</span>
-          <span className={`ml-auto flex-shrink-0 text-[11px] ${r.adminUnread ? "text-[#FFFF00]" : "text-gray-600"}`}>{listTime(r.updatedAt)}</span>
+          <span className={`truncate text-sm ${c.unread ? "font-bold text-white" : "font-semibold text-gray-200"}`}>{c.scannerName}</span>
+          <span className={`ml-auto flex-shrink-0 text-[11px] ${c.unread ? "text-[#FFFF00]" : "text-gray-600"}`}>{listTime(c.updatedAt)}</span>
         </div>
-        <div className="flex items-center gap-1.5 mt-0.5">
-          <span className="truncate text-[11px] font-bold uppercase tracking-wider" style={{ color: urgent ? RED : r.status === "resolved" ? "#6b7280" : "#9ca3af" }}>
-            {info.label}
-          </span>
-          {r.status === "resolved" && <span className="flex-shrink-0 text-[10px] font-bold text-green-500/80">· Resolved</span>}
-        </div>
+        <p className="truncate text-[11px] font-bold uppercase tracking-wider mt-0.5" style={{ color: c.urgentOpen ? RED : c.open ? "#9ca3af" : "#6b7280" }}>
+          {statusLine}
+          {c.urgentOpen && " · Urgent"}
+        </p>
         <div className="flex items-center gap-1 mt-0.5">
-          {last?.from === "admin" &&
+          {last?.m.from === "admin" &&
             (seenByAgent ? <CheckCheck size={14} className="flex-shrink-0" style={{ color: CYAN }} /> : <Check size={14} className="flex-shrink-0 text-gray-500" />)}
-          <span className={`truncate text-xs ${r.adminUnread ? "text-gray-200" : "text-gray-500"}`}>
-            {last ? (last.from === "admin" ? `${last.name}: ${last.text}` : last.text) : ""}
+          <span className={`truncate text-xs ${c.unread ? "text-gray-200" : "text-gray-500"}`}>
+            {last ? (last.m.from === "admin" ? `${last.m.name}: ${last.m.text}` : last.m.text) : ""}
           </span>
-          {r.adminUnread && <span className="ml-auto flex-shrink-0 w-2.5 h-2.5 rounded-full" style={{ background: urgent ? RED : YELLOW }} aria-label="Unread" />}
+          {c.unread > 0 && (
+            <span
+              className="ml-auto flex-shrink-0 min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold text-black flex items-center justify-center"
+              style={{ background: c.urgentOpen ? RED : YELLOW }}
+              aria-label={`${c.unread} unread`}
+            >
+              {c.unread}
+            </span>
+          )}
         </div>
       </div>
     </button>
@@ -241,40 +311,64 @@ function ListSkeleton() {
 
 /* ── Conversation ── */
 
-function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
-  const info = reportTypeInfo(r.type);
-  const urgent = info.urgent && r.status === "open";
+type Item =
+  | { kind: "report"; at: number; r: GateReport }
+  | { kind: "msg"; at: number; r: GateReport; m: ReportMessage }
+  | { kind: "resolved"; at: number; r: GateReport };
+
+/** Every report card, message and "resolved" note from this agent, in time order. */
+function timeline(c: Convo): Item[] {
+  const items: Item[] = [];
+  for (const r of c.reports) {
+    items.push({ kind: "report", at: r.createdAt, r });
+    for (const m of r.messages) items.push({ kind: "msg", at: m.at, r, m });
+    if (r.status === "resolved" && r.resolvedAt) items.push({ kind: "resolved", at: r.resolvedAt, r });
+  }
+  const rank = { report: 0, msg: 1, resolved: 2 } as const;
+  return items.sort((a, b) => a.at - b.at || rank[a.kind] - rank[b.kind]);
+}
+
+function Thread({ c, linkedId, onBack }: { c: Convo; linkedId: string | null; onBack: () => void }) {
   const visible = useTabVisible();
   const { confirm, dialog } = useConfirm();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  const [busy, setBusy] = useState<"" | "status" | "cutoff">("");
+  const [busy, setBusy] = useState<string>(""); // the report id being changed
+  const [picking, setPicking] = useState(false);
+  // The report replies go to: the linked one, else the one picked, else the latest open one
+  const [pickedId, setPickedId] = useState<string | null>(linkedId);
+  const target = c.reports.find((r) => r.id === pickedId) ?? defaultTarget(c);
+  const many = c.reports.length > 1;
   const list = useRef<HTMLDivElement>(null);
   const marking = useRef(false);
+  const items = useMemo(() => timeline(c), [c]);
+  const messageCount = c.reports.reduce((n, r) => n + r.messages.length, 0);
+  const events = [...new Set(c.reports.map((r) => r.eventTitle).filter(Boolean))];
 
-  // Opening it (or a new message arriving while it's open) marks it seen
+  // Opening the chat (or a new message arriving while it's open) marks all of it seen
+  const unreadIds = c.reports.filter((r) => r.adminUnread).map((r) => r.id).join(",");
   useEffect(() => {
-    if (!r.adminUnread || !visible || marking.current) return;
+    if (!unreadIds || !visible || marking.current) return;
     marking.current = true;
-    reportAction(r.id, "seen")
+    Promise.all(unreadIds.split(",").map((id) => reportAction(id, "seen")))
       .catch((err) => console.error("[admin/reports] mark seen failed", err))
       .finally(() => {
         marking.current = false;
       });
-  }, [r.id, r.adminUnread, r.messages.length, visible]);
+  }, [unreadIds, visible]);
 
   useEffect(() => {
     // Scroll only the message list (scrollIntoView also moves the page around it)
     const el = list.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [r.messages.length, r.status]);
+  }, [messageCount, items.length]);
 
   const send = async (body: string) => {
     const clean = body.trim();
     if (!clean || sending) return;
     setSending(true);
     try {
-      await reportAction(r.id, "reply", clean);
+      await reportAction(target.id, "reply", clean);
       setText("");
     } catch (err) {
       console.error("[admin/reports] reply failed", err);
@@ -284,17 +378,18 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
     }
   };
 
-  const toggleStatus = async () => {
+  const toggleStatus = async (r: GateReport) => {
     const resolving = r.status === "open";
-    setBusy("status");
+    const label = reportTypeInfo(r.type).label;
+    setBusy(r.id);
     try {
       await reportAction(r.id, resolving ? "resolve" : "reopen");
       await logAdminAction(
         resolving ? "RESOLVE_GATE_REPORT" : "REOPEN_GATE_REPORT",
-        `${resolving ? "Resolved" : "Reopened"} gate report "${info.label}" from ${r.scannerName}`,
+        `${resolving ? "Resolved" : "Reopened"} gate report "${label}" from ${r.scannerName}`,
         { type: "gate_report", id: r.id, name: r.scannerName },
       );
-      toast.success(resolving ? `Resolved. ${r.scannerName} has been told.` : "Reopened.");
+      toast.success(resolving ? `Resolved. ${r.scannerName} has been told.` : "Reopened.", { description: reportName(r) });
     } catch (err) {
       console.error("[admin/reports] status change failed", err);
       toast.error(err instanceof Error ? err.message : "Couldn't save that. Try again.");
@@ -303,7 +398,7 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
     }
   };
 
-  const cutOff = async () => {
+  const cutOff = async (r: GateReport) => {
     const who = r.phoneOf;
     if (!who) return;
     const ok = await confirm({
@@ -313,7 +408,7 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
       danger: true,
     });
     if (!ok) return;
-    setBusy("cutoff");
+    setBusy(r.id);
     try {
       const res = await fetch("/api/admin/scanners", {
         method: "POST",
@@ -337,7 +432,8 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
     }
   };
 
-  const subtitle = [r.eventTitle, r.ticketReference ? `Ticket ${r.ticketReference}` : null, r.phoneOf ? `Phone: ${r.phoneOf.name}` : null].filter(Boolean).join(" · ");
+  const subtitle = [`${c.reports.length} report${c.reports.length === 1 ? "" : "s"}`, c.open ? `${c.open} open` : "all resolved", ...events].join(" · ");
+  const pickOrder = [...c.reports].sort((a, b) => Number(b.status === "open") - Number(a.status === "open") || b.updatedAt - a.updatedAt);
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -346,107 +442,100 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
         <button onClick={onBack} className="md:hidden p-1.5 -ml-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/5" aria-label="Back to reports">
           <ArrowLeft size={18} />
         </button>
-        <Avatar name={r.scannerName} urgent={urgent} size={38} />
+        <Avatar name={c.scannerName} urgent={c.urgentOpen} size={38} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="truncate font-bold text-white text-sm">{r.scannerName}</span>
-            <span
-              className="hidden sm:inline flex-shrink-0 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded"
-              style={urgent ? { color: RED, background: "rgba(255,51,51,0.12)" } : { color: "#9ca3af", background: "rgba(255,255,255,0.06)" }}
-            >
-              {info.label}
-            </span>
-          </div>
-          {/* Phones: the type goes on its own line so the name isn't squeezed out */}
-          <p className="sm:hidden truncate text-[11px] font-bold uppercase tracking-wider mt-0.5" style={{ color: urgent ? RED : "#9ca3af" }}>
-            {info.label}
-          </p>
-          <p className="truncate text-xs text-gray-500 mt-0.5">{subtitle || "Gate agent"}</p>
-        </div>
-        <div className="flex items-center gap-1 flex-shrink-0">
-          {r.ticketReference && (
-            <a
-              href={`/admin/tickets?search=${encodeURIComponent(r.ticketReference)}${r.eventId ? `&event=${encodeURIComponent(r.eventId)}` : ""}`}
-              title="Find this ticket"
-              className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/5"
-            >
-              <Ticket size={17} />
-            </a>
-          )}
-          {r.type === "lost_phone" && r.phoneOf && (
-            <button
-              onClick={cutOff}
-              disabled={busy !== ""}
-              title={`Cut off ${r.phoneOf.name}'s login`}
-              aria-label={`Cut off ${r.phoneOf.name}'s login`}
-              className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-bold text-[#FF3333] border border-[#FF3333]/40 hover:bg-[#FF3333]/10 disabled:opacity-50"
-            >
-              <ShieldOff size={15} />
-              <span className="hidden sm:inline">Cut off login</span>
-            </button>
-          )}
-          <button
-            onClick={toggleStatus}
-            disabled={busy !== ""}
-            title={r.status === "open" ? "Mark resolved" : "Reopen"}
-            className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-bold text-gray-300 border border-white/10 hover:text-white hover:bg-white/5 disabled:opacity-50"
-          >
-            {r.status === "open" ? <Archive size={15} /> : <RotateCcw size={15} />}
-            <span className="hidden sm:inline">{r.status === "open" ? "Resolve" : "Reopen"}</span>
-          </button>
+          <span className="block truncate font-bold text-white text-sm">{c.scannerName}</span>
+          <p className="truncate text-xs text-gray-500 mt-0.5">{subtitle}</p>
         </div>
       </header>
 
-      {/* Messages */}
+      {/* Report cards and messages, oldest first */}
       <div ref={list} className="flex-1 min-h-0 overflow-y-auto overscroll-contain admin-scroll px-3 sm:px-6 py-4 space-y-2">
-        <SystemNote>
-          {info.label} reported at the gate · {dayLabel(r.createdAt)} {timeOf(r.createdAt)}
-          {info.urgent ? " · Urgent" : ""}
-        </SystemNote>
-        {r.messages.map((m, i) => {
-          const prev = r.messages[i - 1];
-          const newDay = !prev || !sameDay(prev.at, m.at);
-          const mine = m.from === "admin";
-          const seen = mine && (r.agentSeenAt ?? 0) >= m.at;
-          const showName = mine && (!prev || prev.from !== "admin" || prev.name !== m.name);
+        {items.map((it, i) => {
+          const prev = items[i - 1];
+          const newDay = !prev || !sameDay(prev.at, it.at);
           return (
-            <div key={m.id}>
+            <div key={`${it.kind}-${it.r.id}-${it.kind === "msg" ? it.m.id : ""}`}>
               {newDay && (
                 <div className="flex justify-center my-3">
-                  <span className="text-[11px] font-semibold text-gray-400 bg-white/[0.06] px-3 py-1 rounded-full">{dayLabel(m.at)}</span>
+                  <span className="text-[11px] font-semibold text-gray-400 bg-white/[0.06] px-3 py-1 rounded-full">{dayLabel(it.at)}</span>
                 </div>
               )}
-              <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                <div
-                  className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 ${mine ? "rounded-br-md" : "rounded-bl-md"}`}
-                  style={mine ? { background: "rgba(255,255,0,0.12)", border: "1px solid rgba(255,255,0,0.18)" } : { background: "#1a1a1a", border: "1px solid rgba(255,255,255,0.06)" }}
-                >
-                  {showName && <p className="text-[11px] font-bold text-[#FFFF00]/80 mb-0.5">{m.name}</p>}
-                  <p className="text-sm text-gray-100 whitespace-pre-wrap break-words">{m.text}</p>
-                  <div className="flex items-center justify-end gap-1 mt-1">
-                    <span className="text-[10px] text-gray-500">{timeOf(m.at)}</span>
-                    {mine &&
-                      (seen ? (
-                        <CheckCheck size={13} style={{ color: CYAN }} aria-label="Seen" />
-                      ) : (
-                        <Check size={13} className="text-gray-500" aria-label="Sent" />
-                      ))}
-                  </div>
-                </div>
-              </div>
+              {it.kind === "report" ? (
+                <ReportCard
+                  r={it.r}
+                  targeted={many && it.r.id === target.id}
+                  busy={busy === it.r.id}
+                  disabled={busy !== ""}
+                  onReply={many ? () => setPickedId(it.r.id) : undefined}
+                  onToggle={() => toggleStatus(it.r)}
+                  onCutOff={() => cutOff(it.r)}
+                />
+              ) : it.kind === "resolved" ? (
+                <SystemNote>
+                  {reportName(it.r)}: resolved{it.r.resolvedBy ? ` by ${it.r.resolvedBy}` : ""} · {timeOf(it.at)}
+                </SystemNote>
+              ) : (
+                <Bubble
+                  m={it.m}
+                  r={it.r}
+                  // Which report it's about, when the agent has more than one and it changed
+                  tag={many && !(prev && prev.r.id === it.r.id) ? reportName(it.r) : null}
+                  showName={it.m.from === "admin" && !(prev?.kind === "msg" && prev.m.from === "admin" && prev.m.name === it.m.name && prev.r.id === it.r.id)}
+                  onPick={many ? () => setPickedId(it.r.id) : undefined}
+                />
+              )}
             </div>
           );
         })}
-        {r.status === "resolved" && (
-          <SystemNote>
-            Resolved{r.resolvedBy ? ` by ${r.resolvedBy}` : ""}
-            {r.resolvedAt ? ` · ${dayLabel(r.resolvedAt)} ${timeOf(r.resolvedAt)}` : ""}. If {r.scannerName} writes again, it reopens.
-          </SystemNote>
-        )}
       </div>
 
-      {/* Quick replies + composer */}
+      {/* Reply target + quick replies + composer */}
       <div className="border-t border-white/8 px-3 sm:px-4 pt-3 pb-3">
+        {many && (
+          <div className="relative mb-2">
+            <button
+              onClick={() => setPicking((p) => !p)}
+              aria-expanded={picking}
+              className="w-full flex items-center gap-2 rounded-lg bg-white/[0.04] border border-white/10 hover:border-white/20 px-3 py-2 text-left"
+            >
+              <CornerDownRight size={14} className="flex-shrink-0 text-[#FFFF00]" />
+              <span className="text-[11px] uppercase tracking-widest text-gray-500 flex-shrink-0">Replying to</span>
+              <span className="truncate text-xs font-semibold text-white">{reportName(target)}</span>
+              {target.status === "resolved" && <span className="flex-shrink-0 text-[10px] font-bold text-green-500/80">Resolved</span>}
+              <ChevronDown size={14} className={`ml-auto flex-shrink-0 text-gray-500 transition-transform ${picking ? "rotate-180" : ""}`} />
+            </button>
+            {picking && (
+              <div className="absolute bottom-full mb-1 left-0 right-0 z-10 rounded-lg border border-white/10 bg-[#141414] shadow-2xl max-h-64 overflow-y-auto overscroll-contain">
+                <div className="flex items-center justify-between px-3 py-2 border-b border-white/8">
+                  <span className="text-[11px] uppercase tracking-widest text-gray-500">Which report?</span>
+                  <button onClick={() => setPicking(false)} aria-label="Close" className="text-gray-500 hover:text-white">
+                    <X size={14} />
+                  </button>
+                </div>
+                {pickOrder.map((r) => {
+                  const urgent = reportTypeInfo(r.type).urgent && r.status === "open";
+                  return (
+                    <button
+                      key={r.id}
+                      onClick={() => {
+                        setPickedId(r.id);
+                        setPicking(false);
+                      }}
+                      className={`w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.05] ${r.id === target.id ? "bg-white/[0.06]" : ""}`}
+                    >
+                      <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: r.status === "open" ? (urgent ? RED : YELLOW) : "#4b5563" }} />
+                      <span className="truncate text-xs text-gray-200">{reportName(r)}</span>
+                      <span className="ml-auto flex-shrink-0 text-[10px] text-gray-500">
+                        {r.status === "open" ? "Open" : "Resolved"} · {timeOf(r.createdAt)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex gap-1.5 overflow-x-auto scrollbar-hide pb-2">
           {QUICK_REPLIES.map((q) => (
             <button
@@ -477,7 +566,7 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
             }}
             rows={1}
             maxLength={MAX_MESSAGE_LENGTH}
-            placeholder={`Answer ${r.scannerName}`}
+            placeholder={`Answer ${c.scannerName}`}
             className="flex-1 resize-none max-h-32 rounded-2xl bg-white/[0.04] border border-white/10 focus:border-white/25 outline-none px-4 py-2.5 text-sm text-white placeholder:text-gray-600"
           />
           <button
@@ -490,10 +579,125 @@ function Thread({ r, onBack }: { r: GateReport; onBack: () => void }) {
           </button>
         </form>
         <p className="text-[11px] text-gray-600 mt-2 px-1">
-          Goes to {r.scannerName}&apos;s scanner straight away. Enter to send, Shift+Enter for a new line.
+          Goes to {c.scannerName}&apos;s scanner straight away{many ? ", on the report above" : ""}. Enter to send, Shift+Enter for a new line.
         </p>
       </div>
       {dialog}
+    </div>
+  );
+}
+
+/** One report the agent sent: what it's about, and its own ticket link, Resolve and (lost phone) Cut off. */
+function ReportCard({
+  r,
+  targeted,
+  busy,
+  disabled,
+  onReply,
+  onToggle,
+  onCutOff,
+}: {
+  r: GateReport;
+  targeted: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onReply?: () => void;
+  onToggle: () => void;
+  onCutOff: () => void;
+}) {
+  const info = reportTypeInfo(r.type);
+  const urgent = info.urgent && r.status === "open";
+  const accent = urgent ? RED : r.status === "open" ? YELLOW : "#4b5563";
+  const details = [
+    r.ticketHolder,
+    r.ticketReference ? `Ticket ${r.ticketReference}` : null,
+    r.phoneOf ? `Phone: ${r.phoneOf.name}` : null,
+    r.eventTitle,
+  ].filter(Boolean);
+  return (
+    <div className="flex justify-center my-3">
+      <div
+        className="w-full max-w-md rounded-xl border bg-white/[0.02] px-3.5 py-3 transition-colors"
+        style={{ borderColor: targeted ? `${YELLOW}80` : `${accent}55`, boxShadow: targeted ? `0 0 0 1px ${YELLOW}40` : undefined }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: accent }} />
+          <span className="truncate text-[11px] font-bold uppercase tracking-wider" style={{ color: urgent ? RED : "#d1d5db" }}>
+            {info.label}
+          </span>
+          <span className={`ml-auto flex-shrink-0 text-[10px] font-bold uppercase tracking-widest ${r.status === "open" ? (urgent ? "text-[#FF3333]" : "text-[#FFFF00]") : "text-green-500/80"}`}>
+            {r.status === "open" ? (urgent ? "Urgent" : "Open") : "Resolved"}
+          </span>
+        </div>
+        {details.length > 0 && <p className="text-xs text-gray-400 mt-1.5 break-words">{details.join(" · ")}</p>}
+        <p className="text-[10px] text-gray-600 mt-1">Reported {timeOf(r.createdAt)}</p>
+        <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+          {onReply && (
+            <button
+              onClick={onReply}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${targeted ? "text-black bg-[#FFFF00] border-[#FFFF00]" : "text-gray-300 border-white/10 hover:text-white hover:bg-white/5"}`}
+            >
+              <CornerDownRight size={13} /> {targeted ? "Replying here" : "Reply to this"}
+            </button>
+          )}
+          {r.ticketReference && (
+            <a
+              href={`/admin/tickets?search=${encodeURIComponent(r.ticketReference)}${r.eventId ? `&event=${encodeURIComponent(r.eventId)}` : ""}`}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-gray-300 border border-white/10 hover:text-white hover:bg-white/5"
+            >
+              <Ticket size={13} /> Ticket
+            </a>
+          )}
+          {r.type === "lost_phone" && r.phoneOf && (
+            <button
+              onClick={onCutOff}
+              disabled={disabled}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-[#FF3333] border border-[#FF3333]/40 hover:bg-[#FF3333]/10 disabled:opacity-50"
+            >
+              <ShieldOff size={13} /> Cut off login
+            </button>
+          )}
+          <button
+            onClick={onToggle}
+            disabled={disabled}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-gray-300 border border-white/10 hover:text-white hover:bg-white/5 disabled:opacity-50"
+          >
+            {r.status === "open" ? <Archive size={13} /> : <RotateCcw size={13} />}
+            {busy ? "Saving…" : r.status === "open" ? "Resolve" : "Reopen"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Bubble({ m, r, tag, showName, onPick }: { m: ReportMessage; r: GateReport; tag: string | null; showName: boolean; onPick?: () => void }) {
+  const mine = m.from === "admin";
+  const seen = mine && (r.agentSeenAt ?? 0) >= m.at;
+  return (
+    <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+      <div
+        onClick={onPick}
+        className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 ${mine ? "rounded-br-md" : "rounded-bl-md"} ${onPick ? "cursor-pointer" : ""}`}
+        style={mine ? { background: "rgba(255,255,0,0.12)", border: "1px solid rgba(255,255,0,0.18)" } : { background: "#1a1a1a", border: "1px solid rgba(255,255,255,0.06)" }}
+      >
+        {tag && (
+          <p className="flex items-center gap-1 text-[10px] font-semibold text-gray-500 mb-1 truncate">
+            <CornerDownRight size={11} className="flex-shrink-0" /> {tag}
+          </p>
+        )}
+        {showName && <p className="text-[11px] font-bold text-[#FFFF00]/80 mb-0.5">{m.name}</p>}
+        <p className="text-sm text-gray-100 whitespace-pre-wrap break-words">{m.text}</p>
+        <div className="flex items-center justify-end gap-1 mt-1">
+          <span className="text-[10px] text-gray-500">{timeOf(m.at)}</span>
+          {mine &&
+            (seen ? (
+              <CheckCheck size={13} style={{ color: CYAN }} aria-label="Seen" />
+            ) : (
+              <Check size={13} className="text-gray-500" aria-label="Sent" />
+            ))}
+        </div>
+      </div>
     </div>
   );
 }

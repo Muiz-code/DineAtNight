@@ -46,6 +46,8 @@ export type GateReport = {
   eventId?: string;
   eventTitle?: string;
   ticketReference?: string;
+  /** Admin list only: the name on that ticket, looked up when the list loads */
+  ticketHolder?: string;
   /** Lost phone: whose */
   phoneOf?: { id: string; name: string };
   messages: ReportMessage[];

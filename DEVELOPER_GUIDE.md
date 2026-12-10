@@ -536,9 +536,17 @@ The scanner's **Report** button (`app/_components/GateReports.tsx`) sends a
 report: a lost or stolen phone, an admin needed, a safety problem, a ticket
 problem, a difficult guest, the scanner down, or something else. Lost phone,
 admin needed and safety are urgent. Admins answer in a chat at Admin → Tickets →
-Reports (`app/admin/reports`), with one-tap quick replies. A lost-phone
-report has a "Cut off login" button that revokes that agent's scanner login and
-tells the reporter.
+Reports (`app/admin/reports`), with one-tap quick replies.
+
+Each report is still its own record, with its own ticket, status and Resolve, but
+the admin page shows **one chat per agent**. Every report the agent sent appears
+in their chat as a card, with the customer's name (looked up from the ticket by
+`listAdminReports`, never stored), a Ticket link, Resolve or Reopen, and, for a
+lost phone, a "Cut off login" button that revokes that agent's scanner login and
+tells the reporter. Replies go to one chosen report ("Replying to", defaulting to
+the latest open one), so an answer like "Let them in" is never ambiguous. Links
+use `?agent=<scannerId>`; the bell's `?id=<reportId>` opens that agent's chat
+with that report chosen. The agent's scanner still lists their reports one by one.
 
 The bell in the admin sidebar and mobile header (`ReportBell.tsx`) keeps one store
 up to date (`gateReportsStore.ts`). It polls `/api/admin/gate-reports?v=` every 4 s

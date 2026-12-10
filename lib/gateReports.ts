@@ -173,7 +173,34 @@ export async function adminReportsVersion(): Promise<string> {
 
 export async function listAdminReports(): Promise<GateReport[]> {
   const snap = await reports().orderBy("updatedAt", "desc").limit(ADMIN_REPORT_LIMIT).get();
-  return snap.docs.map((d) => toReport(d.id, d.data() as Omit<GateReport, "id">));
+  const list = snap.docs.map((d) => toReport(d.id, d.data() as Omit<GateReport, "id">));
+  const names = await ticketHolders(list.map((r) => r.ticketReference));
+  return list.map((r) => {
+    const holder = r.ticketReference ? names.get(r.ticketReference) : undefined;
+    return holder ? { ...r, ticketHolder: holder } : r;
+  });
+}
+
+/**
+ * The name on each ticket a report mentions, so admins can tell one customer's
+ * report from another's. One batched read; a failure just leaves names out.
+ */
+async function ticketHolders(refs: (string | undefined)[]): Promise<Map<string, string>> {
+  const unique = [...new Set(refs.filter((r): r is string => !!r && isValidReference(r)))];
+  const names = new Map<string, string>();
+  if (!unique.length) return names;
+  try {
+    const db = adminDb();
+    const docs = unique.map((r) => db.collection("tickets").doc(r));
+    const snaps = typeof db.getAll === "function" ? await db.getAll(...docs) : await Promise.all(docs.map((d) => d.get()));
+    for (const s of snaps) {
+      const name = s.exists ? s.get("name") : null;
+      if (typeof name === "string" && name.trim()) names.set(s.id, name.trim());
+    }
+  } catch (err) {
+    console.error("[gateReports] ticket names lookup failed", err);
+  }
+  return names;
 }
 
 export function adminAction(
