@@ -62,8 +62,6 @@ export interface AnalyticsReport {
   series: SeriesPoint[];
   /** Breakdown lists; null = that list couldn't be read (the rest of the page still shows) */
   lists: Record<ListKind, TopRow[] | null>;
-  /** UTM needs Vercel's Web Analytics Plus add-on; true = Vercel said so (402) */
-  utmLocked: boolean;
   events: EventRow[] | null;
   fetchedAt: number;
 }
@@ -178,7 +176,6 @@ export const LIST_DIMENSIONS = {
   pages: { by: "requestPath", limit: 10 },
   routes: { by: "route", limit: 10 },
   referrers: { by: "referrerHostname", limit: 10 },
-  utm: { by: "utmSource", limit: 10 }, // needs Vercel's Web Analytics Plus add-on (402 without)
   countries: { by: "country", limit: 10 },
   devices: { by: "deviceType", limit: 5 },
   browsers: { by: "browserName", limit: 10 },
@@ -193,12 +190,10 @@ export function parseFullListKind(v: unknown): FullListKind | null {
 }
 export interface FullList {
   kind: FullListKind;
-  /** The list's rows (null for events, or UTM when locked) */
+  /** The list's rows (null for events) */
   rows: TopRow[] | null;
   /** Only for kind "events" */
   events: EventRow[] | null;
-  /** UTM without Vercel's Web Analytics Plus add-on */
-  locked: boolean;
 }
 
 /** Share of all visitors, like Vercel: "95%", "<0.5%". */
@@ -217,7 +212,6 @@ export function topLabel(kind: ListKind, row: TopRow): string {
   if (row.others) return "Others";
   const v = row.value;
   if (kind === "referrers") return v ?? "Direct (no referrer)";
-  if (kind === "utm") return v ?? "(no utm_source)";
   if (v == null) return "Unknown";
   if (kind === "devices") return DEVICE_LABELS[v.toLowerCase()] ?? v[0].toUpperCase() + v.slice(1);
   if (kind === "countries" && /^[A-Z]{2}$/i.test(v)) {

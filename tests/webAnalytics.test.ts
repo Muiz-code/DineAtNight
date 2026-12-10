@@ -112,7 +112,6 @@ describe("showing it", () => {
     expect(wa.eventLabel("some_new_event")).toBe("Some new event");
     expect(wa.topLabel("countries", { value: "NG", others: false, pageviews: 1, visitors: 1 })).toBe("Nigeria");
     expect(wa.topLabel("devices", { value: "mobile", others: false, pageviews: 1, visitors: 1 })).toBe("Mobile");
-    expect(wa.topLabel("utm", { value: null, others: false, pageviews: 1, visitors: 1 })).toBe("(no utm_source)");
   });
 
   it("% of all visitors, like Vercel", () => {
@@ -195,14 +194,13 @@ describe("buildReport", () => {
     expect(r.series.find((p) => p.t === Date.UTC(2026, 11, 9))?.visitors).toBe(1900);
     expect(r.lists.pages).toEqual([{ value: "/event", others: false, pageviews: 11000, visitors: 9300 }]);
     expect(r.lists.routes).toEqual([]);
-    expect(r.utmLocked).toBe(false);
     expect(r.events).toEqual([{ name: "yousend_click", count: 13, visitors: 12 }]);
 
     const queries = calls.filter((c) => c.path.startsWith("/v1/query/web-analytics/"));
-    // totals ×2, chart, events, 8 lists
-    expect(queries).toHaveLength(12);
+    // totals ×2, chart, events, 7 lists
+    expect(queries).toHaveLength(11);
     expect(new Set(queries.map((q) => q.params.get("by")))).toEqual(
-      new Set(["environment", "day", "eventName", "requestPath", "route", "referrerHostname", "utmSource", "country", "deviceType", "browserName", "osName"]),
+      new Set(["environment", "day", "eventName", "requestPath", "route", "referrerHostname", "country", "deviceType", "browserName", "osName"]),
     );
     for (const q of queries) {
       expect(q.params.get("projectId")).toBe("dine-at-night");
@@ -229,15 +227,6 @@ describe("buildReport", () => {
     const r = await server.buildReport("7d", NOW);
     expect(r.events).toBeNull();
     expect(r.totals.visitors).toBe(10073);
-  });
-
-  it("UTM without Vercel's Web Analytics Plus add-on (402) is shown as locked, not logged as an error", async () => {
-    fail = (_path, params) => (params.get("by") === "utmSource" ? 402 : null);
-    const r = await server.buildReport("7d", NOW);
-    expect(r.utmLocked).toBe(true);
-    expect(r.lists.utm).toBeNull();
-    expect(r.lists.pages).not.toBeNull();
-    expect(console.error).not.toHaveBeenCalled();
   });
 
   it("the totals failing fails the report", async () => {
@@ -316,11 +305,9 @@ describe("View all (one list in full)", () => {
     expect(calls.length).toBe(n);
   });
 
-  it("events in full, and UTM locked without the add-on", async () => {
+  it("events in full", async () => {
     vi.stubEnv("WEB_ANALYTICS_TEAM", "muizs-projects");
     expect((await server.getFullList("7d", "events", NOW)).events).toEqual([{ name: "yousend_click", count: 13, visitors: 12 }]);
-    fail = (_path, params) => (params.get("by") === "utmSource" ? 402 : null);
-    expect(await server.getFullList("7d", "utm", NOW)).toMatchObject({ locked: true, rows: null });
   });
 
   it("the route takes &list=, refuses unknown lists, and is admin-only", async () => {

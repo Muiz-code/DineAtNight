@@ -112,20 +112,9 @@ export async function buildReport(range: AnalyticsRange, now = Date.now()): Prom
   const span = { since: w.since, until: w.until };
   // Totals by environment (production only by default), to the hour: see parseTotals
   const totalsFor = (since: number, until: number) => query("visits/aggregate", { since, until, by: "environment", limit: 5 }).then(parseTotals);
-  let utmLocked = false;
-  const list = async (kind: ListKind) => {
+  const list = (kind: ListKind) => {
     const { by, limit } = LIST_DIMENSIONS[kind];
-    try {
-      return parseTop(await query("visits/aggregate", { ...span, by, limit }), by);
-    } catch (err) {
-      // UTM without the Web Analytics Plus add-on: expected, not an error
-      if (kind === "utm" && err instanceof AnalyticsError && err.status === 402) {
-        utmLocked = true;
-        return null;
-      }
-      console.error(`[analytics] ${kind} not loaded:`, err);
-      return null;
-    }
+    return optional(kind, query("visits/aggregate", { ...span, by, limit }).then((j) => parseTop(j, by)));
   };
   const kinds = Object.keys(LIST_DIMENSIONS) as ListKind[];
 
@@ -137,7 +126,7 @@ export async function buildReport(range: AnalyticsRange, now = Date.now()): Prom
     Promise.all(kinds.map(list)),
   ]);
   const lists = Object.fromEntries(kinds.map((k, i) => [k, listRows[i]])) as AnalyticsReport["lists"];
-  return { range, since: w.since, until: w.until, bucket: w.bucket, totals, previous, series, lists, utmLocked, events, fetchedAt: now };
+  return { range, since: w.since, until: w.until, bucket: w.bucket, totals, previous, series, lists, events, fetchedAt: now };
 }
 
 const cache = new Map<AnalyticsRange, AnalyticsReport>();
@@ -171,15 +160,10 @@ export async function getFullList(range: AnalyticsRange, kind: FullListKind, now
   const span = { since: w.since, until: w.until };
   let list: FullList;
   if (kind === "events") {
-    list = { kind, events: parseEvents(await query("events/aggregate", { ...span, by: "eventName", limit: FULL_LIST_LIMIT })), rows: null, locked: false };
+    list = { kind, events: parseEvents(await query("events/aggregate", { ...span, by: "eventName", limit: FULL_LIST_LIMIT })), rows: null };
   } else {
     const { by } = LIST_DIMENSIONS[kind];
-    try {
-      list = { kind, rows: parseTop(await query("visits/aggregate", { ...span, by, limit: FULL_LIST_LIMIT }), by), events: null, locked: false };
-    } catch (err) {
-      if (kind === "utm" && err instanceof AnalyticsError && err.status === 402) list = { kind, rows: null, events: null, locked: true };
-      else throw err;
-    }
+    list = { kind, rows: parseTop(await query("visits/aggregate", { ...span, by, limit: FULL_LIST_LIMIT }), by), events: null };
   }
   fullCache.set(key, { at: now, list });
   return list;

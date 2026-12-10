@@ -179,7 +179,7 @@ export default function AnalyticsPage() {
 
           <div className="grid gap-4 lg:grid-cols-2">
             <TabbedList report={report} onViewAll={setViewAll} tabs={[{ key: "pages", label: "Pages" }, { key: "routes", label: "Routes" }]} />
-            <TabbedList report={report} onViewAll={setViewAll} tabs={[{ key: "referrers", label: "Referrers" }, { key: "utm", label: "UTM Parameters" }]} />
+            <TabbedList report={report} onViewAll={setViewAll} tabs={[{ key: "referrers", label: "Referrers" }]} />
           </div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <TabbedList report={report} onViewAll={setViewAll} share tabs={[{ key: "countries", label: "Countries" }]} />
@@ -465,7 +465,6 @@ function ViewAllButton({ onClick }: { onClick: () => void }) {
 function TabbedList({ report, tabs, share = false, onViewAll }: { report: AnalyticsReport; tabs: Tab[]; share?: boolean; onViewAll: (v: ViewAll) => void }) {
   const [tab, setTab] = useState<ListKind>(tabs[0].key);
   const rows = report.lists[tab];
-  const locked = tab === "utm" && report.utmLocked;
   return (
     <div className="group relative rounded-xl border border-white/[0.06] bg-[#0a0a0a] min-w-0">
       <CardHeader columns={<span>Visitors</span>}>
@@ -473,23 +472,16 @@ function TabbedList({ report, tabs, share = false, onViewAll }: { report: Analyt
           <TabButton key={t.key} on={tab === t.key} label={t.label} onClick={() => setTab(t.key)} />
         ))}
       </CardHeader>
-      <CardBody more={!locked && (rows?.length ?? 0) > CARD_ROWS}>
-        <TopList kind={tab} rows={rows} share={share} total={report.totals.visitors} locked={locked} />
+      <CardBody more={(rows?.length ?? 0) > CARD_ROWS}>
+        <TopList kind={tab} rows={rows} share={share} total={report.totals.visitors} />
       </CardBody>
-      {!locked && !!rows?.length && <ViewAllButton onClick={() => onViewAll({ kind: tab, title: tabs.find((t) => t.key === tab)?.label ?? "", share })} />}
+      {!!rows?.length && <ViewAllButton onClick={() => onViewAll({ kind: tab, title: tabs.find((t) => t.key === tab)?.label ?? "", share })} />}
     </div>
   );
 }
 
-function TopList({ kind, rows, share, total, locked }: { kind: ListKind; rows: TopRow[] | null; share: boolean; total: number; locked: boolean }) {
+function TopList({ kind, rows, share, total }: { kind: ListKind; rows: TopRow[] | null; share: boolean; total: number }) {
   const flags = useFlags(kind === "countries");
-  if (locked) {
-    return (
-      <p className="px-5 py-8 text-sm text-gray-500 text-center">
-        UTM tracking (utm_source, utm_campaign…) needs Vercel&apos;s Web Analytics Plus add-on, $10 a month. Once it&apos;s on in Vercel, this list fills in by itself.
-      </p>
-    );
-  }
   if (rows === null) return <p className="px-5 py-8 text-sm text-gray-500 text-center">Couldn&apos;t load this list. Try Refresh.</p>;
   if (!rows.length) return <p className="px-5 py-8 text-sm text-gray-500 text-center">No visits in this period.</p>;
   const max = Math.max(...rows.map((r) => r.visitors), 1);
