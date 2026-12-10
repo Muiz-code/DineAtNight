@@ -15,7 +15,31 @@ import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
 import { entryOverrideNote } from "@/lib/entryWindow";
 import * as XLSX from "xlsx";
 
-type TicketTab = "all" | "unscanned" | "scanned" | "pending";
+type TicketTab = "all" | "unscanned" | "scanned" | "disputed" | "pending";
+
+/** A card dispute on the ticket's payment (lib/disputes.ts), in plain words. */
+function disputeNote(t: DanTicket): { text: string; color: string } | null {
+  const d = t.dispute;
+  if (!d) return null;
+  const text =
+    d.status === "open"
+      ? "Payment disputed with the bank: refused at the gate"
+      : d.status === "lost"
+        ? "Bank took the payment back: refused at the gate"
+        : "Dispute won: the ticket works again";
+  return { text, color: d.status === "won" ? "#00FF41" : "#FF3333" };
+}
+
+function DisputeLine({ t }: { t: DanTicket }) {
+  const note = disputeNote(t);
+  if (!note) return null;
+  return (
+    <>
+      <p className="text-[10px] font-bold" style={{ color: note.color }}>{note.text}</p>
+      {t.disputeOverride && <p className="text-[#FF9F1C] text-[10px]">Let in anyway by {t.disputeOverride.by}</p>}
+    </>
+  );
+}
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
@@ -92,6 +116,7 @@ function StatusCell({ t, bought, paidLater, now }: { t: DanTicket; bought?: { se
         {badge("Checked in", "#00FF41")}
         <p className="text-gray-600 text-[11px] mt-0.5 whitespace-nowrap">{when(t.confirmedAt)}{t.confirmedBy?.name ? ` · ${t.confirmedBy.name}` : ""}</p>
         {t.entryOverride && <p className="text-[#FF9F1C] text-[10px]">{entryOverrideNote(t.entryOverride)}</p>}
+        <DisputeLine t={t} />
       </div>
     );
   }
@@ -109,6 +134,7 @@ function StatusCell({ t, bought, paidLater, now }: { t: DanTicket; bought?: { se
     <div>
       {badge("Awaiting check-in", "#FFFF00")}
       <p className="text-gray-600 text-[11px] mt-0.5 whitespace-nowrap">Bought {when(bought)}</p>
+      <DisputeLine t={t} />
     </div>
   );
 }
@@ -141,7 +167,14 @@ export default function AdminTicketsPage() {
         const evs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as DanEvent));
         evs.sort((a, b) => (b.date?.seconds ?? 0) - (a.date?.seconds ?? 0));
         setEvents(evs);
-        if (evs.length > 0) setSelectedEvent(evs[0].id!);
+        // Links from Gate Reports open a ticket: ?event=<id>&search=<reference>
+        const params = new URLSearchParams(window.location.search);
+        const wanted = params.get("event");
+        const linked = wanted ? evs.find((e) => e.id === wanted) : undefined;
+        if (linked) setSelectedEvent(linked.id!);
+        else if (evs.length > 0) setSelectedEvent(evs[0].id!);
+        const searchFor = params.get("search");
+        if (searchFor) setSearch(searchFor.slice(0, 100));
       } catch (err) {
         console.error(err);
         setError("Couldn't load events. Refresh the page — if it keeps happening, contact the site developer.");
@@ -195,6 +228,10 @@ export default function AdminTicketsPage() {
   const inventory = activeEvent ? ticketAvailability(activeEvent, allTickets, now) : null;
   const remaining = inventory?.available ?? 0;
   const reviewPayments = allTickets.filter(t => t.paymentReview);
+  // Card disputes on this event's tickets, still open or lost first
+  const disputedTickets = tickets
+    .filter((t) => t.dispute)
+    .sort((a, b) => Number(a.dispute!.status === "won") - Number(b.dispute!.status === "won") || b.dispute!.at - a.dispute!.at);
   const paidOrders = tickets.filter(t => !t.parentReference).length;
   const buyerOf = (t: DanTicket) => tickets.find(b => b.reference === (t.parentReference ?? t.reference));
   // Bought through the door QR (a guest's ticket goes by the buyer's)
@@ -229,13 +266,13 @@ export default function AdminTicketsPage() {
 
   // Derived display + pagination
   const inTab = (t: DanTicket) =>
-    ticketTab === "all" || (ticketTab === "scanned" ? t.status === "confirmed" : t.status === "paid");
+    ticketTab === "all" || (ticketTab === "disputed" ? !!t.dispute : ticketTab === "scanned" ? t.status === "confirmed" : t.status === "paid");
   const q = search.trim().toLowerCase();
   const matches = (t: DanTicket) =>
     !q || [t.name, t.email, t.reference, t.ticketType, t.brandName, t.purchasedBy].some((v) => v?.toLowerCase().includes(q));
   const tabRows = (ticketTab === "pending" ? pendingTickets : tickets.filter(inTab)).filter(matches);
   const displayTickets = tabRows.filter((t) => kindFilter === "all" || ticketKind(t) === kindFilter);
-  const tabLabel = { all: "All tickets", unscanned: "Awaiting check-in", scanned: "Checked in", pending: "Pending checkouts" }[ticketTab];
+  const tabLabel = { all: "All tickets", unscanned: "Awaiting check-in", scanned: "Checked in", disputed: "Disputed payments", pending: "Pending checkouts" }[ticketTab];
   const kindLabel = kindFilter === "all" ? "" : ` · ${TICKET_KINDS.find((k) => k.key === kindFilter)?.label}`;
   const kindSuffix = kindFilter === "all" ? "" : `-${kindFilter}`;
   const totalPages = Math.ceil(displayTickets.length / pageSize);
@@ -268,6 +305,7 @@ export default function AdminTicketsPage() {
       "Coupon Discount (NGN)": t.coupon ? t.coupon.discountKobo / 100 : "",
       "Full Price Before Coupon (NGN)": t.coupon ? t.coupon.fullAmountKobo / 100 : "",
       "Entry Override": t.entryOverride ? entryOverrideNote(t.entryOverride) : "",
+      "Payment Dispute": (disputeNote(t)?.text ?? "") + (t.disputeOverride ? ` (let in anyway by ${t.disputeOverride.by})` : ""),
       Status: t.status === "pending" ? (paidOnAnotherTry(t) ? "not paid (paid on another try)" : "not paid") : t.status,
       Purchased: (buyerOf(t)?.purchasedAt ?? t.purchasedAt)
         ? new Date(((buyerOf(t)?.purchasedAt ?? t.purchasedAt) as { seconds: number }).seconds * 1000).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
@@ -297,6 +335,8 @@ export default function AdminTicketsPage() {
     { key: "all", label: "All", count: tickets.length, color: "#FFFFFF" },
     { key: "unscanned", label: "Awaiting check-in", count: tickets.filter((t) => t.status === "paid").length, color: "#FFFF00" },
     { key: "scanned", label: "Checked in", count: tickets.filter((t) => t.status === "confirmed").length, color: "#00FF41" },
+    // Only when there are any, so the tabs stay short
+    ...(disputedTickets.length || ticketTab === "disputed" ? [{ key: "disputed" as const, label: "Disputed", count: disputedTickets.length, color: "#FF3333" }] : []),
     { key: "pending", label: "Pending", count: pendingTickets.length, color: "#9CA3AF" },
   ];
 
@@ -492,6 +532,38 @@ export default function AdminTicketsPage() {
                     <span className="text-white text-sm font-bold tabular-nums">{fmt(t.amount)}</span>
                   </li>
                 ))}
+              </ul>
+            </section>
+          )}
+
+          {disputedTickets.length > 0 && (
+            <section className="rounded-xl border border-[#FF3333]/35 bg-[#FF3333]/[0.03] p-4 sm:p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[#FF3333] flex items-center gap-2">
+                <AlertCircle className="w-4 h-4" /> Payment disputes ({disputedTickets.length})
+              </h3>
+              <p className="text-xs text-gray-400">
+                The buyer asked their bank to reverse the card payment. While it&apos;s open, or if the bank took the money back, the gate refuses
+                these tickets; an admin or the override agent can still let them in. Check each one in Paystack under Disputes.
+              </p>
+              <ul className="divide-y divide-white/5 rounded-lg border border-white/8">
+                {disputedTickets.map((t) => {
+                  const note = disputeNote(t)!;
+                  return (
+                    <li key={t.reference} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-white text-sm">
+                          {t.name} <span className="text-gray-500 text-xs">· {t.quantity}× {isStaffPass(t) ? staffPassLabel(t.brandName) : t.ticketType ?? "Ticket"}</span>
+                        </p>
+                        <p className="text-gray-600 text-[11px] break-all">{t.email} · <span className="font-mono">{t.reference}</span></p>
+                        <p className="text-[11px] font-bold mt-0.5" style={{ color: note.color }}>
+                          {note.text}
+                          {t.status === "confirmed" ? <span className="text-gray-500 font-normal"> · already checked in{t.disputeOverride ? ` (let in anyway by ${t.disputeOverride.by})` : ""}</span> : null}
+                        </p>
+                      </div>
+                      <span className="text-white text-sm font-bold tabular-nums">{t.parentReference ? "Guest ticket" : fmt(t.amount)}</span>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

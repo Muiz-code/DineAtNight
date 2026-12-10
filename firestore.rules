@@ -95,8 +95,9 @@ service cloud.firestore {
     // fetch ONE ticket by reference (the reference is the bearer token) but
     // can never list the collection.
     match /tickets/{reference} {
-      allow get: if true;
-      allow list: if isAdmin();
+      // Admins only. The public ticket page reads through /api/tickets/view,
+      // which leaves out the phone number and most of the email.
+      allow get, list: if isAdmin();
       allow update, delete: if isAdmin(); // gate check-in, admin edits
       allow create: if false;
     }
@@ -116,6 +117,14 @@ service cloud.firestore {
 
     // ── Server-only ──────────────────────────────────────────────────────────
     match /rate_limits/{id} {
+      allow read, write: if false;
+    }
+    // Gate reports and their change counter (lib/gateReports.ts): agents and
+    // admins go through /api/scan/reports and /api/admin/gate-reports.
+    match /gate_reports/{id} {
+      allow read, write: if false;
+    }
+    match /gate_reports_meta/{id} {
       allow read, write: if false;
     }
     // Emails each provider sent per day/month (lib/emailQuota.ts)

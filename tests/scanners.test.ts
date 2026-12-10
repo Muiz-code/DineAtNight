@@ -19,6 +19,7 @@ const {
   listScanners,
   setScannerOverride,
   confirmTicketScan,
+  acceptGateRules,
   generateCode,
   normalizeCode,
 } = await import("@/lib/scanners");
@@ -255,5 +256,27 @@ describe("override: one gate agent at a time", () => {
   it("admins always count as able to override", async () => {
     fake.store.set("scanners/admin_m@x.com", { kind: "admin", name: "Muiz", scanCount: 1 });
     expect((await listScanners()).find((s) => s.kind === "admin")).toMatchObject({ canOverride: true });
+  });
+});
+
+describe("gate rules after each login", () => {
+  it("must be accepted before scanning, and only counts for that login", async () => {
+    const { id, cookie } = await loggedInScanner();
+    expect(await getScannerFromCookie(cookie)).toMatchObject({ rulesAccepted: false });
+    expect(await acceptGateRules(cookie)).toBe(true);
+    expect(await getScannerFromCookie(cookie)).toMatchObject({ rulesAccepted: true });
+
+    // A new code and login asks again
+    const fresh = await issueNewCode(id);
+    const session = await redeemCode(fresh!.code);
+    const again = await createScannerSessionValue(session!.scannerId, session!.sessionId);
+    expect(await getScannerFromCookie(again)).toMatchObject({ rulesAccepted: false });
+  });
+
+  it("can't be accepted with an ended session", async () => {
+    const { cookie } = await loggedInScanner();
+    await endScannerSession(cookie);
+    expect(await acceptGateRules(cookie)).toBe(false);
+    expect(await acceptGateRules("garbage")).toBe(false);
   });
 });

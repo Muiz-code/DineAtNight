@@ -26,6 +26,7 @@ import {
 import { logAdminAction, adminDisplayName } from "@/lib/adminLog";
 import { lastSessionRenewal, renewAdminSession } from "@/lib/adminSessionClient";
 import Toaster from "./_components/Toaster";
+import ReportBell from "./_components/ReportBell";
 
 /** Renew the admin cookie when it was last renewed over an hour ago (it lasts 24h). */
 const SESSION_RENEW_MS = 60 * 60 * 1000;
@@ -62,6 +63,7 @@ const SECTIONS: Section[] = [
       { label: "Tickets", href: "/admin/tickets" },
       { label: "Event Report", href: "/admin/event-report" },
       { label: "Scan Ticket", href: "/admin/confirm" },
+      { label: "Gate Reports", href: "/admin/reports" },
       { label: "Coupons", href: "/admin/coupons" },
     ],
   },
@@ -248,13 +250,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         >
           {firstName || "Admin"}
         </h2>
-        <button
-          onClick={handleSignOut}
-          className="flex items-center gap-1.5 text-xs text-gray-600 hover:text-[#FF3333] transition-all"
-        >
-          <LogOut className="w-4 h-4" />
-          Sign Out
-        </button>
+        <div className="flex items-center gap-3">
+          <ReportBell placement="header" />
+          <button
+            onClick={handleSignOut}
+            className="flex items-center gap-1.5 text-xs text-gray-600 hover:text-[#FF3333] transition-all"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
       </header>
 
       {/* ── Sidebar + main ── */}
@@ -285,6 +290,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               </h2>
               <p className="text-gray-700 text-[10px] mt-0.5">Dine At Night Admin</p>
             </motion.div>
+          </div>
+
+          {/* Gate reports: the bell keeps them fresh on every admin page */}
+          <div className="px-3 pt-3">
+            <ReportBell placement="sidebar" showLabel={navOpen} />
           </div>
 
           <nav className="flex-1 py-4 px-3 space-y-0.5">

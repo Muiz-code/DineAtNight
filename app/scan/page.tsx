@@ -2,10 +2,12 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { KeyRound, LogOut, QrCode, ShieldCheck, Ticket } from "lucide-react";
+import { KeyRound, LogOut, QrCode, ShieldAlert, ShieldCheck, Ticket } from "lucide-react";
 import TicketScanner from "@/app/_components/TicketScanner";
 import GateControls from "@/app/_components/GateControls";
+import GateReports from "@/app/_components/GateReports";
 import { useConfirm } from "@/app/_components/ConfirmDialog";
+import { GATE_RULES } from "@/lib/gateRules";
 
 type Me = {
   kind: "staff" | "admin";
@@ -17,6 +19,8 @@ type Me = {
   admittedCount: number | null;
   /** The event those counts are for; null = all-time */
   countsFor?: string | null;
+  /** Has accepted the gate rules since logging in (always true for admins) */
+  rulesAccepted: boolean;
 };
 
 // Remembered after a staff login so a logged-out device can ask for a new code
@@ -172,12 +176,83 @@ function LoginScreen({ onLoggedIn, notice, fromTicket = false }: { onLoggedIn: (
   );
 }
 
+/** Shown after each ticket agent login: the gate rules, accepted before the scanner opens. */
+function GateRulesScreen({ name, onAccepted, onSessionEnded }: { name: string; onAccepted: () => void; onSessionEnded: () => void }) {
+  const [ticked, setTicked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const accept = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch("/api/scan/rules", { method: "POST" });
+      if (res.status === 401) return onSessionEnded();
+      if (!res.ok) {
+        setError("Couldn't save that. Check your connection and try again.");
+        return;
+      }
+      onAccepted();
+    } catch {
+      setError("Network error. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="max-w-md mx-auto space-y-6 pt-6">
+      <div className="text-center space-y-2">
+        <ShieldAlert className="w-9 h-9 text-[#FFFF00] mx-auto" />
+        <h1 className="text-2xl font-bold text-white uppercase tracking-widest">Gate rules</h1>
+        <p className="text-gray-500 text-sm">
+          Hi {name}. Read these before you start scanning.
+        </p>
+      </div>
+
+      <ol className="space-y-3">
+        {GATE_RULES.map((rule, i) => (
+          <li key={i} className="flex gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3.5">
+            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#FFFF00] text-black text-xs font-black flex items-center justify-center">
+              {i + 1}
+            </span>
+            <span className="text-gray-200 text-sm leading-relaxed">{rule}</span>
+          </li>
+        ))}
+      </ol>
+
+      <label className="flex items-start gap-3 rounded-xl border border-[#FFFF00]/25 bg-[#FFFF00]/5 px-4 py-3.5 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={ticked}
+          onChange={(e) => setTicked(e.target.checked)}
+          className="mt-0.5 w-5 h-5 flex-shrink-0 accent-[#FFFF00]"
+        />
+        <span className="text-white text-sm leading-relaxed">I have read the gate rules and I will follow them.</span>
+      </label>
+
+      <button
+        onClick={accept}
+        disabled={!ticked || saving}
+        className="w-full flex items-center justify-center gap-2 py-3 rounded-full font-bold text-sm uppercase tracking-widest text-black disabled:opacity-40"
+        style={{ background: "#FFFF00", boxShadow: ticked ? "0 0 20px rgba(255,255,0,0.3)" : "none" }}
+      >
+        {saving ? <span className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" /> : <QrCode className="w-4 h-4" />}
+        Continue to scanner
+      </button>
+      {error && <p className="text-[#FF3333] text-xs text-center">{error}</p>}
+    </div>
+  );
+}
+
 function ScanContent() {
   const prefill = useSearchParams().get("ref") ?? "";
   const [me, setMe] = useState<Me | null>(null);
   const [checking, setChecking] = useState(true);
   const [notice, setNotice] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
+  // The last ticket looked up, offered in a "Problem with a ticket" report
+  const [lastRef, setLastRef] = useState("");
   const { confirm, dialog } = useConfirm();
 
   const loadMe = useCallback(async () => {
@@ -236,6 +311,16 @@ function ScanContent() {
     );
   }
 
+  const sessionEnded = () => {
+    setMe(null);
+    setNotice("Your session ended (an admin may have issued a new code or revoked access). Enter a new code.");
+  };
+
+  // Ticket agents see the gate rules after every login, before the scanner opens
+  if (me.kind === "staff" && !me.rulesAccepted) {
+    return <GateRulesScreen name={me.name} onAccepted={() => setMe({ ...me, rulesAccepted: true })} onSessionEnded={sessionEnded} />;
+  }
+
   return (
     <div className="max-w-lg mx-auto space-y-6">
       {dialog}
@@ -258,6 +343,8 @@ function ScanContent() {
             </p>
           )}
         </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+        <GateReports lastReference={lastRef} onSessionEnded={sessionEnded} />
         {me.kind === "staff" && (
           <button
             onClick={handleLogout}
@@ -267,6 +354,7 @@ function ScanContent() {
             <LogOut className="w-3.5 h-3.5" /> Log out
           </button>
         )}
+        </div>
       </div>
 
       <TicketScanner
@@ -275,10 +363,9 @@ function ScanContent() {
           // Refresh the personal count shown above
           if (me.kind === "staff") loadMe();
         }}
-        onSessionEnded={() => {
-          setMe(null);
-          setNotice("Your session ended (an admin may have issued a new code or revoked access). Enter a new code.");
-        }}
+        onSessionEnded={sessionEnded}
+        onNeedsRules={() => setMe((m) => (m ? { ...m, rulesAccepted: false } : m))}
+        onChecked={setLastRef}
       />
 
       {me.canOverride && <GateControls />}

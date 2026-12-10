@@ -39,6 +39,7 @@ import {
   type EventDayIssue,
 } from "./entryWindow";
 import { isStaffPass } from "./staffPassRules";
+import { blocksEntry } from "./disputes";
 
 export const SCANNER_COOKIE = "dan_scanner";
 export const SCANNER_SESSION_MAX_AGE = 60 * 60 * 24; // 24 hours in seconds
@@ -64,6 +65,11 @@ type ScannerDoc = {
   eventCounts?: Record<string, { scans?: number; admitted?: number }>;
   lastScanAt?: Timestamp | null;
   canOverride?: boolean; // staff only: the one gate agent who may override (see top of file)
+  /** The session in which the agent last accepted the gate rules (lib/gateRules.ts); each login asks again */
+  rulesAcceptedSessionId?: string | null;
+  rulesAcceptedAt?: Timestamp | null;
+  /** Changes whenever one of this agent's gate reports changes (lib/gateReports.ts) */
+  reportsVersion?: string;
 };
 
 /** What the admin page sees — no hashes or session ids. Times are epoch ms. */
@@ -448,6 +454,8 @@ export async function getScannerFromCookie(
       admittedCount: number;
       eventCounts: ScannerDoc["eventCounts"];
       canOverride: boolean;
+      rulesAccepted: boolean;
+      reportsVersion: string;
     })
   | null
 > {
@@ -464,7 +472,25 @@ export async function getScannerFromCookie(
     admittedCount: s.admittedCount ?? 0,
     eventCounts: s.eventCounts ?? {},
     canOverride: s.canOverride === true,
+    rulesAccepted: !!s.rulesAcceptedSessionId && s.rulesAcceptedSessionId === parsed.sessionId,
+    reportsVersion: s.reportsVersion ?? "",
   };
+}
+
+/**
+ * Records that the agent behind this cookie has read and accepted the gate
+ * rules, for this login only. False if the session is no longer the live one.
+ */
+export async function acceptGateRules(value: string | undefined): Promise<boolean> {
+  const parsed = await parseScannerSessionValue(value);
+  if (!parsed) return false;
+  return adminDb().runTransaction(async (tx) => {
+    const ref = scanners().doc(parsed.scannerId);
+    const s = (await tx.get(ref)).data() as ScannerDoc | undefined;
+    if (!s || s.kind !== "staff" || s.revoked || s.sessionId !== parsed.sessionId) return false;
+    tx.update(ref, { rulesAcceptedSessionId: parsed.sessionId, rulesAcceptedAt: FieldValue.serverTimestamp() });
+    return true;
+  });
 }
 
 /** Ends the session behind this cookie (if it is still the live one). */
@@ -513,6 +539,10 @@ export async function getScanActor(
   scanCount?: number;
   admittedCount?: number;
   eventCounts?: ScannerDoc["eventCounts"];
+  /** Staff must accept the gate rules after each login before scanning; admins don't */
+  rulesAccepted: boolean;
+  /** Staff only: see lib/gateReports.ts. Undefined for admins (their page reads the list) */
+  reportsVersion?: string;
 } | null> {
   const adminEmail = await getAdminEmail(req);
   if (adminEmail) {
@@ -520,12 +550,13 @@ export async function getScanActor(
       actor: { id: adminScannerId(adminEmail), name: adminNameFor(adminEmail) ?? adminEmail, kind: "admin" },
       canOverride: true,
       email: adminEmail,
+      rulesAccepted: true,
     };
   }
   const scanner = await getScannerFromCookie(req.cookies.get(SCANNER_COOKIE)?.value);
   if (!scanner) return null;
-  const { scanCount, admittedCount, eventCounts, canOverride, ...actor } = scanner;
-  return { actor, canOverride, scanCount, admittedCount, eventCounts };
+  const { scanCount, admittedCount, eventCounts, canOverride, rulesAccepted, reportsVersion, ...actor } = scanner;
+  return { actor, canOverride, scanCount, admittedCount, eventCounts, rulesAccepted, reportsVersion };
 }
 
 /* ── Gate check-in ───────────────────────────────────────────────────────── */
@@ -549,13 +580,16 @@ export type GateEntry = { label: string; startMs: number; endMs: number; opensMs
 export type EntryOverrideReason = "early" | "late" | "wrong_event";
 
 export type ScanResult =
-  | { result: "confirmed"; ticket: GateTicket; order?: OrderProgress; overridden?: EntryOverrideReason }
+  | { result: "confirmed"; ticket: GateTicket; order?: OrderProgress; overridden?: EntryOverrideReason; disputeOverridden?: true }
   // Outside the tier's entry window: not admitted (the ticket stays valid). canOverride =
   // this scanner may "Admit anyway" (re-send with override: true).
   | { result: "too_early" | "too_late"; ticket: GateTicket; entry: GateEntry; canOverride: boolean; order?: OrderProgress }
   // Not on its own event's day (lib/entryWindow.ts eventDayIssue): the event is over, is on a
   // later day, or was deleted. eventDateMs = that event's start (null if deleted). Same override rule.
   | { result: "wrong_event"; ticket: GateTicket; issue: EventDayIssue; eventDateMs: number | null; canOverride: boolean; order?: OrderProgress }
+  // The buyer disputed the payment with their bank (lib/disputes.ts): "open" = not settled yet,
+  // "lost" = the bank reversed it. Not admitted; an override holder may let them in (overrideDispute).
+  | { result: "disputed"; ticket: GateTicket; dispute: "open" | "lost"; canOverride: boolean; order?: OrderProgress }
   | { result: "already"; ticket: GateTicket; confirmedBy: string | null; confirmedAt: number | null; order?: OrderProgress }
   | { result: "unpaid"; ticket: GateTicket }
   | { result: "not_found" };
@@ -574,6 +608,11 @@ export type ScanResult =
  * deleted comes back wrong_event. The ticket's event is read here, so this
  * check never depends on a separate "which event is tonight" lookup.
  *
+ * A ticket whose payment the buyer disputed with their bank (lib/disputes.ts)
+ * comes back disputed; `overrideDispute` lets an override holder admit it,
+ * recorded as disputeOverride. It is separate from `override` so each refusal
+ * is seen and accepted on its own.
+ *
  * `override` admits it anyway — only when the scanner `canOverride` (an admin,
  * or the one gate agent given override) — and the ticket records who did it.
  */
@@ -581,7 +620,7 @@ export async function confirmTicketScan(
   reference: string,
   actor: ScanActor,
   actorEmail?: string,
-  opts: { override?: boolean; canOverride?: boolean; now?: number } = {},
+  opts: { override?: boolean; overrideDispute?: boolean; canOverride?: boolean; now?: number } = {},
 ): Promise<ScanResult> {
   const db = adminDb();
   return db.runTransaction(async (tx) => {
@@ -632,6 +671,20 @@ export async function confirmTicketScan(
     }
     if (t.status !== "paid") return { result: "unpaid" as const, ticket };
 
+    // Payment disputed with the buyer's bank. Its own override flag, so letting a
+    // disputed ticket in never also waves through a wrong day or time unseen.
+    const disputed = blocksEntry(t.dispute) ? t.dispute.status : null;
+    if (disputed && !(opts.overrideDispute && opts.canOverride === true)) {
+      return {
+        result: "disputed" as const,
+        ticket,
+        dispute: disputed,
+        canOverride: opts.canOverride === true,
+        // `order.scanned` counted this ticket as admitted; it wasn't
+        ...(order ? { order: { ...order, scanned: order.scanned - 1 } } : {}),
+      };
+    }
+
     // The ticket's own event (last read before the writes)
     const now = opts.now ?? Date.now();
     const eventSnap = t.eventId && !t.eventId.includes("/") ? await tx.get(db.collection("events").doc(t.eventId)) : null;
@@ -681,6 +734,7 @@ export async function confirmTicketScan(
       status: "confirmed",
       confirmedAt: FieldValue.serverTimestamp(),
       confirmedBy: actor,
+      ...(disputed ? { disputeOverride: { by: actor.name, at: now, status: disputed } } : {}),
       ...(overridden
         ? {
             entryOverride: {
@@ -713,6 +767,7 @@ export async function confirmTicketScan(
       ticket: { ...ticket, status: "confirmed" as const },
       ...(order ? { order } : {}),
       ...(overridden ? { overridden } : {}),
+      ...(disputed ? { disputeOverridden: true as const } : {}),
     };
   });
 }

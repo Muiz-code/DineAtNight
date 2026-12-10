@@ -5,6 +5,7 @@ import { STAFF_PASS_METADATA_KIND } from "@/lib/staffPassRules";
 import { deliverPaidTicket, deliverStaffPassOrder } from "@/lib/ticketDelivery";
 import { markStaffPassOrderPaid } from "@/lib/staffPasses";
 import { cancelRefundedPayment } from "@/lib/refunds";
+import { disputeReference, isDisputeEvent, recordPaymentDispute } from "@/lib/disputes";
 
 /**
  * Paystack webhook — the authoritative payment confirmation channel.
@@ -13,6 +14,7 @@ import { cancelRefundedPayment } from "@/lib/refunds";
  *
  * charge.success   → marks the ticket / staff passes / shop order paid
  * refund.processed → a full refund cancels what the payment bought (lib/refunds.ts)
+ * charge.dispute.* → a card dispute flags the payment's tickets; the gate refuses them (lib/disputes.ts)
  */
 export async function POST(req: NextRequest) {
   const SECRET = process.env.PAYSTACK_SECRET_KEY;
@@ -42,6 +44,23 @@ export async function POST(req: NextRequest) {
       if (result.outcome === "not_found") console.warn("[webhook] refund for a payment the site doesn't have:", ref);
     } catch (err) {
       console.error("[webhook] failed to cancel refunded payment:", ref, err);
+      return NextResponse.json({ error: "Processing failed" }, { status: 500 });
+    }
+    return NextResponse.json({ received: true });
+  }
+
+  // A buyer disputed a card payment with their bank: flag its tickets for the gate
+  if (isDisputeEvent(event.event)) {
+    const ref = disputeReference(event.data);
+    if (!isValidReference(ref)) {
+      console.warn("[webhook] dispute event without a valid payment reference:", event.event);
+      return NextResponse.json({ received: true });
+    }
+    try {
+      const result = await recordPaymentDispute(ref, event.event, event.data);
+      if (result.outcome === "not_found") console.warn("[webhook] dispute on a payment the site doesn't have:", ref);
+    } catch (err) {
+      console.error("[webhook] failed to record dispute:", ref, err);
       return NextResponse.json({ error: "Processing failed" }, { status: 500 });
     }
     return NextResponse.json({ received: true });

@@ -4,12 +4,8 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { motion } from "framer-motion";
 import Link from "next/link";
-import {
-  getTicketByReference,
-  getEventById,
-  type DanTicket,
-  type DanSponsor,
-} from "@/lib/firestore";
+import { getEventById, type DanSponsor } from "@/lib/firestore";
+import type { PublicTicket } from "@/lib/publicTicket";
 import LordIcon from "@/app/_components/LordIcon";
 import { entryLabel } from "@/lib/entryWindow";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
@@ -56,7 +52,7 @@ function QRCode({ value, size = 200 }: { value: string; size?: number }) {
 
 export default function TicketPage() {
   const { reference } = useParams<{ reference: string }>();
-  const [ticket, setTicket] = useState<DanTicket | null>(null);
+  const [ticket, setTicket] = useState<PublicTicket | null>(null);
   const [sponsors, setSponsors] = useState<DanSponsor[]>([]);
   const [entry, setEntry] = useState<string | null>(null); // tier entry window, e.g. "8:00 PM – 12:00 AM"
   const [loading, setLoading] = useState(true);
@@ -64,7 +60,13 @@ export default function TicketPage() {
 
   useEffect(() => {
     if (!reference) return;
-    getTicketByReference(reference)
+    // Through the server: it leaves out the phone number and most of the email (lib/publicTicket.ts)
+    fetch(`/api/tickets/view?reference=${encodeURIComponent(reference)}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (res.status === 404) return null;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return ((await res.json()) as { ticket: PublicTicket }).ticket;
+      })
       .then((t) => {
         if (!t) {
           setError("Ticket not found.");
@@ -86,7 +88,10 @@ export default function TicketPage() {
           })
           .catch(() => {});
       })
-      .catch(() => setError("Failed to load ticket."))
+      .catch((err) => {
+        console.error("[ticket page] load failed:", err);
+        setError("Couldn't load your ticket. Please refresh the page.");
+      })
       .finally(() => setLoading(false));
   }, [reference]);
 
@@ -221,12 +226,10 @@ export default function TicketPage() {
           <div className="px-7 pt-5 pb-4 space-y-3">
             {[
               { label: "Name", value: ticket.name },
-              { label: "Email", value: ticket.email },
-              ...(ticket.phone ? [{ label: "Phone", value: ticket.phone }] : []),
               {
                 label: "Tickets",
-                value: ticket.guestReferences?.length
-                  ? `${ticket.quantity}x (+${ticket.guestReferences.length} sent to guests)`
+                value: ticket.guestCount
+                  ? `${ticket.quantity}x (+${ticket.guestCount} sent to guests)`
                   : `${ticket.quantity}x`,
               },
               ...(staff
@@ -234,12 +237,12 @@ export default function TicketPage() {
                 : ticket.ticketType ? [{ label: "Ticket Type", value: ticket.ticketType }] : []),
               ...(entry ? [{ label: "Entry", value: entry }] : []),
               // A guest's ticket was paid for by the buyer, so show who sent it instead of ₦0
-              ticket.parentReference
-                ? { label: "Sent By", value: ticket.purchasedBy ?? "—" }
+              ticket.sentBy !== undefined
+                ? { label: "Sent By", value: ticket.sentBy || "—" }
                 : staff && ticket.paidByVendor
                 ? { label: "Paid By", value: ticket.brandName ?? "Vendor" }
                 : { label: "Amount Paid", value: ticket.coupon && ticket.amount === 0 ? "Free" : fmt(ticket.amount) },
-              ...(ticket.coupon && !ticket.parentReference ? [{ label: "Code", value: `${ticket.coupon.code} (${couponDiscountLabel(ticket.coupon)})` }] : []),
+              ...(ticket.coupon ? [{ label: "Code", value: `${ticket.coupon.code} (${couponDiscountLabel(ticket.coupon)})` }] : []),
               { label: "Reference", value: ticket.reference },
             ].map((row) => (
               <div
@@ -336,7 +339,7 @@ export default function TicketPage() {
         {/* Email & print hints */}
         <div className="mt-6 rounded-xl border border-white/8 bg-white/2 px-5 py-4 text-center space-y-1">
           <p className="text-gray-400 text-xs leading-relaxed">
-            A copy of this ticket has been sent to <span className="text-white font-medium">{ticket.email}</span>.
+            A copy of this ticket has been sent to <span className="text-white font-medium">{ticket.emailHint || "your email"}</span>.
           </p>
           <p className="text-gray-600 text-xs leading-relaxed">
             Don&apos;t see it? Check your <span className="text-gray-400">Promotions</span> or <span className="text-gray-400">Spam</span> folder.

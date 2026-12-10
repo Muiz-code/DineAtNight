@@ -57,11 +57,27 @@ export function createFakeFirestore(seed: Record<string, Data> = {}) {
   };
   type DocRef = ReturnType<typeof docRef>;
 
-  type Query = { where: (field: string, op: string, value: unknown) => Query; get: () => Promise<{ docs: ReturnType<typeof snapshot>[] }> };
-  // Supports "==" and "in"
-  const queryRef = (collection: string, filters: [string, string, unknown][] = []): Query => ({
-    where: (field, op, value) => queryRef(collection, [...filters, [field, op, value]]),
-    get: async () => ({ docs: [...store.entries()].filter(([path, data]) => path.startsWith(collection + "/") && filters.every(([field, op, value]) => op === "in" ? (value as unknown[]).includes(data[field]) : data[field] === value)).map(([path,data]) => { const id = path.slice(collection.length+1); return { ...snapshot(id,data), ref: docRef(collection, id) }; }) }),
+  type Query = {
+    where: (field: string, op: string, value: unknown) => Query;
+    orderBy: (field: string, dir?: "asc" | "desc") => Query;
+    limit: (n: number) => Query;
+    get: () => Promise<{ docs: (ReturnType<typeof snapshot> & { ref: DocRef })[] }>;
+  };
+  type QueryOpts = { filters: [string, string, unknown][]; order?: [string, "asc" | "desc"]; max?: number };
+  // Supports "==" and "in", one orderBy (numbers/strings) and limit
+  const queryRef = (collection: string, q: QueryOpts = { filters: [] }): Query => ({
+    where: (field, op, value) => queryRef(collection, { ...q, filters: [...q.filters, [field, op, value]] }),
+    orderBy: (field, dir = "asc") => queryRef(collection, { ...q, order: [field, dir] }),
+    limit: (n) => queryRef(collection, { ...q, max: n }),
+    get: async () => {
+      let rows = [...store.entries()].filter(([path, data]) => path.startsWith(collection + "/") && !path.slice(collection.length + 1).includes("/") && q.filters.every(([field, op, value]) => op === "in" ? (value as unknown[]).includes(data[field]) : data[field] === value));
+      if (q.order) {
+        const [field, dir] = q.order;
+        rows = rows.filter(([, d]) => d[field] !== undefined).sort(([, a], [, b]) => ((a[field] as number) < (b[field] as number) ? -1 : (a[field] as number) > (b[field] as number) ? 1 : 0) * (dir === "desc" ? -1 : 1));
+      }
+      if (q.max !== undefined) rows = rows.slice(0, q.max);
+      return { docs: rows.map(([path, data]) => { const id = path.slice(collection.length + 1); return { ...snapshot(id, data), ref: docRef(collection, id) }; }) };
+    },
   });
   let queue = Promise.resolve();
   const db = {

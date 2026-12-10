@@ -6,7 +6,8 @@ import { currentGateEvent, getScanActor } from "@/lib/scanners";
  * staff scanner with a live session. 401 when neither. canOverride = may
  * "Admit anyway" and extend entry times (admins, and the one gate agent given it).
  * A staff scanner's counts are for the current event (all-time if there's none),
- * so earlier events and test scans don't add up.
+ * so earlier events and test scans don't add up. rulesAccepted = the agent has
+ * accepted the gate rules since logging in (always true for admins).
  */
 export async function GET(req: NextRequest) {
   const who = await getScanActor(req);
@@ -32,6 +33,7 @@ export async function GET(req: NextRequest) {
     name: who.actor.name,
     scannerId: who.actor.kind === "staff" ? who.actor.id : null,
     canOverride: who.canOverride,
+    rulesAccepted: who.rulesAccepted,
     scanCount,
     admittedCount,
     countsFor,

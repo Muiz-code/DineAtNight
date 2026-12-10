@@ -250,6 +250,29 @@ The QR code on `/tickets/[reference]` encodes
 `{APP_URL}/admin/confirm?ref={reference}`. Gate check-in (`confirmTicketScan` in `lib/scanners.ts`, via `POST /api/scan/confirm`) is a
 transaction (`paid → confirmed`), so a ticket can't be admitted twice.
 
+The ticket page reads `GET /api/tickets/view?reference=` (`lib/publicTicket.ts`),
+which returns only what the page shows: no phone, the email masked
+(`ad•••@gmail.com`) and no guest references. Browsers can no longer read
+`tickets/{reference}` directly (see section 13).
+
+### Payment disputes (chargebacks)
+
+The webhook handles `charge.dispute.create`, `.remind` and `.resolve`
+(`lib/disputes.ts`). The reference is read from `data.transaction.reference`,
+then `data.transaction_reference`, then `data.reference`. Paystack's docs for this
+payload couldn't be checked when it was written, so check the first real one in
+the Vercel logs. `recordPaymentDispute` writes `dispute: { status, at, paystackStatus?, resolution? }`
+on the buyer's ticket and its guest tickets, or on every pass in a staff-pass
+order. Status is `open` on create and remind, `won` when the resolution is
+`declined`, and `lost` for any other resolution. A late reminder never reopens a
+settled dispute. Merch orders are only logged.
+
+At the gate, `open` and `lost` are refused with the "Payment Disputed" result.
+Only someone with override can "Admit anyway", which records
+`disputeOverride: { by, at, status }`. That is a separate step from the
+entry-time override, and the wrong-day check still applies. Admin → Tickets shows
+a "Payment disputes" list, a Disputed tab and a column in the export.
+
 ### Vendor staff passes
 
 Admin → Vendors → **Staff passes** (`app/admin/_components/StaffPassModal.tsx`) creates
@@ -472,6 +495,38 @@ For an external check-in system. Both are off until their env vars are set.
 
 Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKIN_INTEGRATION.md).
 
+### Gate rules
+
+After each login, a gate agent sees the gate rules (`lib/gateRules.ts`) and must
+tick "I have read the gate rules" before the scanner opens. `POST /api/scan/rules`
+stores `rulesAcceptedSessionId` on the scanner doc. Because each login gets a new
+`sessionId`, the rules come back at every login. `POST /api/scan/confirm` returns
+403 `{ needsRules: true }` until they're accepted. Admins scanning with their own
+login skip the rules.
+
+### Gate reports
+
+The scanner's **Report** button (`app/_components/GateReports.tsx`) sends a
+report: a lost or stolen phone, an admin needed, a safety problem, a ticket
+problem, a difficult guest, the scanner down, or something else. Lost phone,
+admin needed and safety are urgent. Admins answer in a chat at Admin → Tickets →
+Gate Reports (`app/admin/reports`), with one-tap quick replies. A lost-phone
+report has a "Cut off login" button that revokes that agent's scanner login and
+tells the reporter.
+
+The bell in the admin sidebar and mobile header (`ReportBell.tsx`) keeps one store
+up to date (`gateReportsStore.ts`). It polls `/api/admin/gate-reports?v=` every 4 s
+while the tab is open and every 20 s while it's in the background. New activity
+plays a chime, shows a toast, and raises a desktop notification if the admin
+turned those on. The agent's phone polls `/api/scan/reports?v=` every 5 s while a
+report is open.
+
+Polling stays cheap because every change writes a new version token to
+`gate_reports_meta/summary.version` and to the reporting agent's
+`scanners/{id}.reportsVersion`. While the token matches, the server answers
+`{ unchanged: true }`. That costs one document read for admins and no extra
+read for agents, since the session check already reads their scanner doc.
+
 ---
 
 ## 11. API routes
@@ -498,7 +553,12 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | `/api/paystack/verify` | GET | Paystack reference | Confirm ticket payment |
 | `/api/paystack/merch/initialize` | POST | Rate-limited | Start merch checkout |
 | `/api/paystack/merch/verify` | GET | Paystack reference | Confirm merch payment |
-| `/api/paystack/webhook` | POST | HMAC-SHA512 signature | Paystack events |
+| `/api/paystack/webhook` | POST | HMAC-SHA512 signature | Paystack events: `charge.success`, `refund.processed`, `charge.dispute.*` |
+| `/api/tickets/view` | GET | Ticket reference | The ticket page's data, without phone, full email or guest references |
+| `/api/scan/rules` | POST | Scanner cookie | Accept the gate rules for this login |
+| `/api/scan/reports` | GET / POST | Scanner cookie (or admin) | This agent's gate reports (`?v=` gives "unchanged"; `?agents=1` lists agents for a lost-phone report) / send a report (30 an hour) |
+| `/api/scan/reports/:id` | POST | Scanner cookie | Reply in, or mark seen, the agent's own report |
+| `/api/admin/gate-reports` | GET / POST | Admin cookie | Every recent gate report (`?v=` gives "unchanged") / `{ id, action: seen \| reply \| resolve \| reopen, text? }` |
 | `/api/checkin/tickets` | GET | Bearer `CHECKIN_API_KEY` | Check-in pull API |
 | `/api/admin/analytics` | GET | Admin cookie | Admin → Analytics: Vercel Web Analytics for `?range=24h\|7d\|30d\|90d` (kept 5 min; `&refresh=1` reloads if over a minute old). `&list=countries` (any list, or `events`) returns that list in full (up to 100) for "View all" |
 | `/api/admin/staff-passes` (+ `/:id`, `/:id/email`) | GET / POST / PATCH | Admin cookie | Vendor staff-pass offers: create, edit, pause, new link, email link, passes bought |
@@ -515,7 +575,9 @@ Rate limits live in `lib/constants.ts` and use the `rate_limits` collection
 | Collection | Doc ID | Written by | Read by |
 |---|---|---|---|
 | `events` | auto | Admin (client); `soldTickets` by server | Public |
-| `tickets` | Paystack reference | Server; admin (check-in) | Single doc by reference: public. List: admin |
+| `tickets` | Paystack reference | Server; admin (check-in) | Admin. Public ticket page via `/api/tickets/view` |
+| `gate_reports` | auto | Server (`lib/gateReports.ts`) | Agents and admins, via API only |
+| `gate_reports_meta` | `summary` | Server (version token for polling) | Server only |
 | `merch_orders` | Paystack reference | Server; admin (delivery status) | Admin |
 | `products` | auto | Admin; `soldCount` by server | Public |
 | `vendors` | auto | Public create (pending); admin | Admin (public via `/api/vendors`) |
@@ -580,6 +642,11 @@ that every possible result is readable, or the whole query is denied.
 
 Vendor staff passes added explicit deny-all rules for `vendor_staff_passes` and
 `vendor_staff_orders` (already denied by the catch-all, so deploying is optional).
+
+Ticket privacy closed public reads of `tickets` (`allow get, list: if isAdmin()`)
+and added deny-all rules for `gate_reports` and `gate_reports_meta`. **Deploy the
+code first.** The old ticket page reads `tickets/{reference}` from the browser, so
+deploying the rules before the code breaks every buyer's ticket page.
 
 Queued newsletters added rules: `newsletters` docs with `campaign: true` can't be
 created, changed or deleted from the browser (the server owns their progress and

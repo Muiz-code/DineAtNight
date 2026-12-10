@@ -11,7 +11,7 @@ import { staffPassLabel } from "@/lib/staffPassRules";
 
 const CameraScanner = dynamicImport(() => import("@/app/_components/CameraScanner"), { ssr: false });
 
-type ScanState = "idle" | "loading" | "success" | "already" | "early" | "late" | "wrong_event" | "error";
+type ScanState = "idle" | "loading" | "success" | "already" | "early" | "late" | "wrong_event" | "disputed" | "error";
 
 function TicketResult({
   ticket,
@@ -25,10 +25,10 @@ function TicketResult({
   if (!ticket) return null;
 
   const colors: Record<ScanState, string> = {
-    idle: "#888", loading: "#888", success: "#00FF41", already: "#FFFF00", early: "#FF9F1C", late: "#FF3333", wrong_event: "#FF3333", error: "#FF3333",
+    idle: "#888", loading: "#888", success: "#00FF41", already: "#FFFF00", early: "#FF9F1C", late: "#FF3333", wrong_event: "#FF3333", disputed: "#FF3333", error: "#FF3333",
   };
   const labels: Record<ScanState, string> = {
-    idle: "", loading: "", success: "Admitted!", already: "⚠️ Already Scanned", early: "⏳ Too Early", late: "⛔ Entry Closed", wrong_event: "⛔ Not Valid Today", error: "❌ Not Valid",
+    idle: "", loading: "", success: "Admitted!", already: "⚠️ Already Scanned", early: "⏳ Too Early", late: "⛔ Entry Closed", wrong_event: "⛔ Not Valid Today", disputed: "⛔ Payment Disputed", error: "❌ Not Valid",
   };
   const color = colors[state];
 
@@ -118,10 +118,16 @@ export default function TicketScanner({
   prefillRef = "",
   onAdmitted,
   onSessionEnded,
+  onNeedsRules,
+  onChecked,
 }: {
   prefillRef?: string;
   onAdmitted?: (ticket: GateTicket) => void;
   onSessionEnded?: () => void;
+  /** The agent hasn't accepted the gate rules since logging in */
+  onNeedsRules?: () => void;
+  /** Every reference the gate looked up (the Report form offers the last one) */
+  onChecked?: (reference: string) => void;
 }) {
   const [reference, setReference] = useState(prefillRef);
   const [state, setState] = useState<ScanState>(prefillRef ? "loading" : "idle");
@@ -131,12 +137,18 @@ export default function TicketScanner({
   const [showCamera, setShowCamera] = useState(false);
   const ranPrefill = useRef(false);
 
-  // A ticket refused for its entry time that this person may admit anyway (they hold override)
+  // A ticket refused for its entry time, day or a disputed payment that this person may admit anyway (they hold override)
   const [overrideRef, setOverrideRef] = useState<string | null>(null);
+  // The ticket whose disputed payment was already accepted, so a later time/day override keeps that
+  const disputeAck = useRef<string | null>(null);
 
-  const handleConfirm = async (ref?: string, override = false) => {
+  const handleConfirm = async (ref?: string, flags: { override?: boolean; overrideDispute?: boolean } = {}) => {
     const r = (ref ?? reference).trim();
     if (!r) return;
+    if (flags.overrideDispute) disputeAck.current = r;
+    else if (disputeAck.current !== r) disputeAck.current = null;
+    const override = flags.override === true;
+    const overrideDispute = disputeAck.current === r;
     setState("loading");
     setTicket(null);
     setNote("");
@@ -147,7 +159,7 @@ export default function TicketScanner({
       const res = await fetch("/api/scan/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reference: r, ...(override ? { override: true } : {}) }),
+        body: JSON.stringify({ reference: r, ...(override ? { override: true } : {}), ...(overrideDispute ? { overrideDispute: true } : {}) }),
       });
       if (res.status === 401) {
         setState("error");
@@ -155,12 +167,19 @@ export default function TicketScanner({
         onSessionEnded?.();
         return;
       }
-      const data = (await res.json()) as ScanResult & { error?: string };
+      const data = (await res.json()) as ScanResult & { error?: string; needsRules?: boolean };
+      if (res.status === 403 && data.needsRules) {
+        setState("error");
+        setErrorMsg(data.error ?? "Read and accept the gate rules before scanning.");
+        onNeedsRules?.();
+        return;
+      }
       if (!res.ok || data.error) {
         setState("error");
         setErrorMsg(data.error ?? "Could not check the ticket.");
         return;
       }
+      onChecked?.(r);
       if (data.result === "not_found") {
         setState("error");
         setErrorMsg("Ticket not found. Check the reference and try again.");
@@ -178,7 +197,8 @@ export default function TicketScanner({
             : data.overridden
               ? `Admitted outside its entry time (${data.overridden}). Override recorded.`
               : "";
-        setNote([overrideNote, orderNote].filter(Boolean).join(" "));
+        const disputeNote = data.disputeOverridden ? "Admitted although the payment is disputed with the bank. Override recorded." : "";
+        setNote([disputeNote, overrideNote, orderNote].filter(Boolean).join(" "));
         onAdmitted?.(data.ticket);
       } else if (data.result === "too_early" || data.result === "too_late") {
         const early = data.result === "too_early";
@@ -199,6 +219,16 @@ export default function TicketScanner({
             : data.issue === "upcoming"
               ? `This ticket is for ${data.ticket.eventTitle}${on}, not today. Do not admit.`
               : `This ticket was for ${data.ticket.eventTitle}${on}. That event is over. Do not admit.`) +
+            (data.canOverride ? "" : " Only an admin or the gate agent with override can let them in."),
+        );
+        if (data.canOverride) setOverrideRef(r);
+      } else if (data.result === "disputed") {
+        setState("disputed");
+        setNote(
+          (data.dispute === "lost"
+            ? "The buyer's bank took this payment back. Do not admit."
+            : "The buyer has disputed this payment with their bank. Do not admit.") +
+            " Send them to whoever is handling problems at the gate." +
             (data.canOverride ? "" : " Only an admin or the gate agent with override can let them in."),
         );
         if (data.canOverride) setOverrideRef(r);
@@ -297,16 +327,18 @@ export default function TicketScanner({
         {state !== "idle" && state !== "loading" && (
           <TicketResult key="ticket-result" ticket={ticket} state={state} note={note} />
         )}
-        {(state === "early" || state === "late" || state === "wrong_event") && overrideRef && (
+        {(state === "early" || state === "late" || state === "wrong_event" || state === "disputed") && overrideRef && (
           <motion.div key="override" className="text-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <button
               onClick={() => {
                 const question =
-                  state === "wrong_event"
+                  state === "disputed"
+                    ? "Admit this ticket even though its payment is disputed with the bank? This is recorded against your name."
+                    : state === "wrong_event"
                     ? "Admit this ticket even though it isn't for today's event? This is recorded against your name."
                     : "Admit this ticket outside its entry time? This is recorded against your name.";
                 if (window.confirm(question)) {
-                  handleConfirm(overrideRef, true);
+                  handleConfirm(overrideRef, state === "disputed" ? { overrideDispute: true } : { override: true });
                 }
               }}
               className="px-5 py-2.5 rounded-full border-2 border-[#FF9F1C] text-[#FF9F1C] text-xs font-bold uppercase tracking-widest hover:bg-[#FF9F1C] hover:text-black transition-all"

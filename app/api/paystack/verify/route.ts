@@ -54,8 +54,6 @@ export async function GET(req: NextRequest) {
       reference,
       eventTitle: ticket.eventTitle,
       name: ticket.name,
-      email: ticket.email,
-      phone: ticket.phone,
       quantity: ticket.quantity,
       // Whole order size — `quantity` is 1 on a split order's buyer ticket
       orderQuantity: ticket.orderQuantity ?? ticket.quantity,

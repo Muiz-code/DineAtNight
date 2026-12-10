@@ -155,6 +155,10 @@ export interface DanTicket {
   // Set when gate staff admitted it anyway: outside its tier's entry window, or not on
   // its event's day ("wrong_event"; issue = over / upcoming / missing, lib/entryWindow.ts)
   entryOverride?: { reason: "early" | "late" | "wrong_event"; by: string; at: number; issue?: "over" | "upcoming" | "missing" };
+  // The buyer disputed the payment with their bank (lib/disputes.ts). Open or lost = refused at the gate.
+  dispute?: { status: "open" | "won" | "lost"; at: number; paystackStatus?: string; resolution?: string };
+  // Set when an admin or the override agent let a disputed ticket in anyway
+  disputeOverride?: { by: string; at: number; status: "open" | "lost" };
   paymentReview?: boolean; // payment received, but no admission issued
   paymentReviewReason?: string;
   // Unfinished checkout: when an admin last emailed them to come back (lib/checkoutReminder.ts)
@@ -270,14 +274,6 @@ export async function updateEvent(
    Document ID = Paystack reference. Tickets are created and marked
    paid server-side only (lib/payments.ts, Admin SDK).
 ═══════════════════════════════════════════════ */
-export async function getTicketByReference(
-  reference: string,
-): Promise<DanTicket | null> {
-  const snap = await getDoc(doc(db, "tickets", reference));
-  if (!snap.exists()) return null;
-  return toDoc<DanTicket>(snap);
-}
-
 export async function getTicketsByEvent(eventId: string): Promise<DanTicket[]> {
   const snap = await getDocs(
     query(collection(db, "tickets"), where("eventId", "==", eventId)),
