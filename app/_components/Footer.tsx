@@ -6,6 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Images } from "@/assets/images";
 import { Linkedin } from "lucide-react";
+import { markNewsletterSeen } from "@/lib/newsletterSeen";
 export default function Footer() {
   const { logo } = Images();
   const [subEmail, setSubEmail] = useState("");
@@ -26,6 +27,7 @@ export default function Footer() {
       if (!res.ok) throw new Error("Subscribe failed");
       const data = await res.json();
       setSubState(data.isNew !== false ? "done" : "exists");
+      markNewsletterSeen(); // on the list now: no sign-up pop-up on the home page
       setSubEmail("");
     } catch {
       setSubState("error");

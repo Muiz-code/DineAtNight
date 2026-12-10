@@ -13,6 +13,7 @@ import {
 import LordIcon from "@/app/_components/LordIcon";
 import { entryLabel } from "@/lib/entryWindow";
 import { isStaffPass, staffPassLabel } from "@/lib/staffPassRules";
+import { markNewsletterSeen } from "@/lib/newsletterSeen";
 import { couponDiscountLabel } from "@/lib/coupons";
 
 const fmt = (kobo: number) => "₦" + (kobo / 100).toLocaleString("en-NG");
@@ -74,6 +75,8 @@ export default function TicketPage() {
           return;
         }
         setTicket(t);
+        // Ticket buyers are on the Email List already: no newsletter sign-up pop-up for them
+        if (!isStaffPass(t)) markNewsletterSeen();
         // Load event sponsors in background — doesn't block ticket display
         getEventById(t.eventId)
           .then((ev) => {

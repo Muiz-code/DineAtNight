@@ -7,8 +7,8 @@ import LordIcon from "./LordIcon";
 import { track } from "@vercel/analytics";
 import { useScrollLock } from "@/lib/useScrollLock";
 import { popupGate } from "@/lib/popupGate";
+import { markNewsletterSeen, newsletterSeen } from "@/lib/newsletterSeen";
 
-const STORAGE_KEY = "dan_newsletter_seen";
 
 export default function NewsletterModal() {
   const [visible, setVisible] = useState(false);
@@ -19,7 +19,7 @@ export default function NewsletterModal() {
   // After 1.5 s, once no site pop-up is being loaded or shown, and not straight after one (lib/popupGate.ts)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (localStorage.getItem(STORAGE_KEY)) return;
+    if (newsletterSeen()) return;
     let timer: ReturnType<typeof setTimeout>;
     const tryShow = () => {
       if (popupGate.newsletterMayShow()) setVisible(true);
@@ -30,7 +30,7 @@ export default function NewsletterModal() {
   }, []);
 
   const dismiss = () => {
-    localStorage.setItem(STORAGE_KEY, "1");
+    markNewsletterSeen();
     setVisible(false);
   };
 
@@ -48,11 +48,11 @@ export default function NewsletterModal() {
       const isNew = data.isNew !== false;
       if (isNew) track("newsletter_signup");
       setStatus(isNew ? "done" : "exists");
-      localStorage.setItem(STORAGE_KEY, "1");
+      markNewsletterSeen();
       setTimeout(() => setVisible(false), 3500);
     } catch {
       setStatus("done");
-      localStorage.setItem(STORAGE_KEY, "1");
+      markNewsletterSeen();
       setTimeout(() => setVisible(false), 3500);
     }
   };
