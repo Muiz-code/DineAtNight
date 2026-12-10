@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import {
   LayoutDashboard,
+  ChartLine,
   Calendar,
   Images,
   Package,
@@ -43,6 +44,7 @@ type Section = {
 
 const SECTIONS: Section[] = [
   { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, exact: true, tabs: [{ label: "Dashboard", href: "/admin" }] },
+  { key: "analytics", label: "Analytics", icon: ChartLine, tabs: [{ label: "Analytics", href: "/admin/analytics" }] },
   {
     key: "events",
     label: "Events",

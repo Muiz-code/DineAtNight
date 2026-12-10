@@ -110,6 +110,8 @@ Changes in Vercel only apply after a **redeploy**.
 | `CRON_SECRET` | **Yes** for queued newsletters | 16+ random characters. Vercel sends it as `Authorization: Bearer …` to `/api/cron/newsletters`; without it queued newsletters never continue on the next day. |
 | `CHECKIN_WEBHOOK_URL`, `CHECKIN_WEBHOOK_SECRET` | No | Enable the check-in push feed ([section 10](#10-check-in-integration)). |
 | `CHECKIN_API_KEY` | No | Enables the check-in pull API ([section 10](#10-check-in-integration)). |
+| `WEB_ANALYTICS_TOKEN` | No | Vercel access token (Account Settings → Tokens; give it an expiry date). Lets Admin → Analytics read Vercel Web Analytics: visitors, page views, top pages/referrers/countries/devices and the `track()` events. Unset = the page shows how to connect it. See `lib/webAnalyticsServer.ts`. |
+| `WEB_ANALYTICS_PROJECT`, `WEB_ANALYTICS_TEAM` | No | Vercel project name/id (default `dine-at-night`) and team id (`team_…`) or slug. The team is found with the token when unset. |
 
 ---
 
@@ -497,6 +499,7 @@ Full spec for the client's developers: [docs/CHECKIN_INTEGRATION.md](docs/CHECKI
 | `/api/paystack/merch/verify` | GET | Paystack reference | Confirm merch payment |
 | `/api/paystack/webhook` | POST | HMAC-SHA512 signature | Paystack events |
 | `/api/checkin/tickets` | GET | Bearer `CHECKIN_API_KEY` | Check-in pull API |
+| `/api/admin/analytics` | GET | Admin cookie | Admin → Analytics: Vercel Web Analytics for `?range=24h\|7d\|30d\|90d` (kept 5 min; `&refresh=1` reloads if over a minute old) |
 | `/api/admin/staff-passes` (+ `/:id`, `/:id/email`) | GET / POST / PATCH | Admin cookie | Vendor staff-pass offers: create, edit, pause, new link, email link, passes bought |
 | `/api/staff-pass/:token` | GET / POST | Link token, rate-limited | Staff-pass link page data / start staff-pass checkout |
 | `/api/staff-pass/verify` | GET | Paystack reference | Confirm a staff-pass payment and list the passes |
