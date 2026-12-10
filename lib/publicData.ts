@@ -83,7 +83,10 @@ function serializeEvent(id: string, data: Record<string, unknown>): SerializedEv
   };
 }
 
-/** Active (soonest first) and past (most recent first) events — same order as the client subscriptions. */
+/**
+ * Active (soonest first) and past (most recent first) events — same order and
+ * filter as the client subscriptions. Hidden test events are left out.
+ */
 export async function getPublicEvents(): Promise<{ active: SerializedEvent[]; past: SerializedEvent[] }> {
   const db = adminDb();
   const [activeSnap, pastSnap] = await Promise.all([
@@ -91,8 +94,9 @@ export async function getPublicEvents(): Promise<{ active: SerializedEvent[]; pa
     db.collection("events").where("isPast", "==", true).get(),
   ]);
   const bySeconds = (e: SerializedEvent) => e.date?.seconds ?? 0;
-  const active = activeSnap.docs.map((d) => serializeEvent(d.id, d.data())).sort((a, b) => bySeconds(a) - bySeconds(b));
-  const past = pastSnap.docs.map((d) => serializeEvent(d.id, d.data())).sort((a, b) => bySeconds(b) - bySeconds(a));
+  const listed = (d: { get: (field: string) => unknown }) => d.get("hidden") !== true;
+  const active = activeSnap.docs.filter(listed).map((d) => serializeEvent(d.id, d.data())).sort((a, b) => bySeconds(a) - bySeconds(b));
+  const past = pastSnap.docs.filter(listed).map((d) => serializeEvent(d.id, d.data())).sort((a, b) => bySeconds(b) - bySeconds(a));
   return { active, past };
 }
 

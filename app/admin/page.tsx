@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import type { DanEvent, DanTicket, DanMerchOrder } from "@/lib/firestore";
-import { getAllTickets, subscribeMerchOrders } from "@/lib/firestore";
+import { getAllTickets, isListedEvent, subscribeMerchOrders } from "@/lib/firestore";
 import Link from "next/link";
 import {
   Calendar, Ticket, Users, AlertCircle,
@@ -188,7 +188,8 @@ export default function AdminDashboard() {
   }, []);
 
   const { totalRevenue, confirmedTickets, paidTickets, soldByEvent, revenueByEvent, staffPasses, staffRevenue, staffCheckedIn } = useMemo(() => {
-    const existingEventIds = new Set(events.map((e) => e.id));
+    // Deleted events' and hidden test events' tickets don't count
+    const existingEventIds = new Set(events.filter(isListedEvent).map((e) => e.id));
     const activeTickets = tickets.filter((t) => existingEventIds.has(t.eventId));
     const paid = activeTickets.filter((t) => t.status !== "pending");
     const byEvent: Record<string, number> = {};
@@ -212,7 +213,8 @@ export default function AdminDashboard() {
     };
   }, [tickets, events]);
 
-  const activeEvents = useMemo(() => events.filter((e) => e.status === "active").length, [events]);
+  const activeEvents = useMemo(() => events.filter((e) => e.status === "active" && isListedEvent(e)).length, [events]);
+  const listedEvents = useMemo(() => events.filter(isListedEvent), [events]);
 
   const { paidOrders, merchRevenue } = useMemo(() => {
     const paid = orders.filter((o) => o.status === "paid");
@@ -254,7 +256,7 @@ export default function AdminDashboard() {
       // ── Summary (same for both modes) ──────────────────────
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
         { Metric: "Active Events",      Value: activeEvents },
-        { Metric: "Total Events",       Value: events.length },
+        { Metric: "Total Events",       Value: listedEvents.length },
         { Metric: "Tickets Sold",       Value: paidTickets },
         { Metric: "Confirmed at Gate",  Value: confirmedTickets },
         { Metric: "Ticket Revenue (₦)", Value: totalRevenue },
@@ -449,7 +451,7 @@ export default function AdminDashboard() {
 
       {/* Key numbers */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <Tile label="Active events" value={loading ? "—" : activeEvents} sub={loading ? undefined : `of ${events.length} event${events.length === 1 ? "" : "s"}`} icon={Calendar} color="#FFFF00" />
+        <Tile label="Active events" value={loading ? "—" : activeEvents} sub={loading ? undefined : `of ${listedEvents.length} event${listedEvents.length === 1 ? "" : "s"}`} icon={Calendar} color="#FFFF00" />
         <Tile label="Tickets sold" value={loading ? "—" : paidTickets.toLocaleString()} sub="Public tickets" icon={Ticket} color="#FF3333" />
         <Tile
           label="Checked in"
@@ -462,7 +464,7 @@ export default function AdminDashboard() {
       </div>
 
       {/* Sales charts for one event */}
-      <SalesCharts events={events} tickets={tickets} loading={loading} />
+      <SalesCharts events={listedEvents} tickets={tickets} loading={loading} />
 
       {/* Latest activity — three cards, each hidden until it has something */}
       {(() => {
@@ -484,9 +486,9 @@ export default function AdminDashboard() {
               })}
             </RecentCard>
           ),
-          (loading || events.length > 0) && (
+          (loading || listedEvents.length > 0) && (
             <RecentCard key="events" title="Recent events" href="/admin/events" loading={loading}>
-              {events.slice(0, RECENT_LIMIT).map((ev) => {
+              {listedEvents.slice(0, RECENT_LIMIT).map((ev) => {
                 const sold = soldByEvent[ev.id ?? ""] ?? 0;
                 const pct = ev.totalTickets > 0 ? Math.min(100, Math.round((sold / ev.totalTickets) * 100)) : 0;
                 const color = ev.status === "active" ? "#00FF41" : ev.status === "ended" ? "#FF3333" : "#888";

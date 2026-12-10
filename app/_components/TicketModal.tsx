@@ -48,10 +48,11 @@ export default function TicketModal({
   initialPayMethod?: "paystack" | "yousend";
 }) {
   useScrollLock(true);
-  // Meta Pixel: opening the ticket form is the start of checkout
+  // Meta Pixel: opening the ticket form is the start of checkout (never for a hidden test event)
   useEffect(() => {
+    if (initialEvent.hidden) return;
     trackMetaEvent("InitiateCheckout", { content_name: initialEvent.title, content_type: "product", currency: "NGN" });
-  }, [initialEvent.title]);
+  }, [initialEvent.title, initialEvent.hidden]);
   const [selectedId, setSelectedId] = useState(initialEvent.id ?? "");
   const event = events.find((e) => e.id === selectedId) ?? initialEvent;
   const [availability, setAvailability] = useState<{ eventId: string; data: TicketAvailability } | null>(null);
@@ -260,7 +261,7 @@ export default function TicketModal({
           totalNaira: total,
           via: viaYousend ? "yousend" : "paystack",
         });
-        trackMetaEvent("AddPaymentInfo", {
+        if (!event.hidden) trackMetaEvent("AddPaymentInfo", {
           content_name: event.title,
           content_type: "product",
           num_items: form.quantity,

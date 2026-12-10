@@ -35,6 +35,8 @@ import {
   LayoutGrid,
   List as ListIcon,
   MapPin,
+  EyeOff,
+  Copy,
 } from "lucide-react";
 import { eventPhase } from "@/lib/eventDay";
 import { eventChanges } from "@/lib/logChanges";
@@ -76,6 +78,7 @@ const EMPTY_FORM = {
   venueLocation: null as VenueLocation | null,
   description: "",
   isPast: false,
+  hidden: false,
   ticketPrice: 5000,
   totalTickets: 500,
   status: "draft" as DanEvent["status"],
@@ -279,6 +282,7 @@ export default function AdminEventsPage() {
       venueLocation: ev.venueLocation ?? null,
       description: ev.description,
       isPast: ev.isPast,
+      hidden: ev.hidden === true,
       ticketPrice: ev.ticketPrice,
       totalTickets: ev.totalTickets,
       status: ev.status,
@@ -357,6 +361,7 @@ export default function AdminEventsPage() {
         venueLocation: form.venueLocation ?? null,
         description: form.description,
         isPast: form.isPast,
+        hidden: form.hidden,
         ticketPrice: basePrice,
         ticketTypes: validTicketTypes,
         totalTickets,
@@ -643,6 +648,11 @@ export default function AdminEventsPage() {
                   {live && (
                     <span className="inline-flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-[#00FF41]/15 text-[#00FF41] backdrop-blur-sm">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#00FF41] animate-pulse" /> Happening now
+                    </span>
+                  )}
+                  {ev.hidden && (
+                    <span className="inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-[#C084FC]/15 text-[#C084FC] backdrop-blur-sm">
+                      <EyeOff className="w-3 h-3" /> Test · hidden
                     </span>
                   )}
                   {ev.gateSalesOpen && !ev.isPast && (
@@ -1125,6 +1135,36 @@ export default function AdminEventsPage() {
                           <span className="block text-[11px] text-gray-500">Shows it under past events on the site and locks the status to Ended.</span>
                         </span>
                       </label>
+                      <label className="flex items-center gap-3 pt-3 border-t border-white/5 text-sm text-gray-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.hidden}
+                          onChange={(e) => setForm((p) => ({ ...p, hidden: e.target.checked }))}
+                          className="w-4 h-4 accent-yellow-400"
+                        />
+                        <span>
+                          Hidden test event
+                          <span className="block text-[11px] text-gray-500">
+                            Never shown on the site. When Active it sells only through its private link and the door QR. Left out of
+                            dashboard revenue, the Meta Pixel and the check-in partner.
+                          </span>
+                        </span>
+                      </label>
+                      {form.hidden && editing?.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const link = `${window.location.origin}/event?buy=${editing.id}`;
+                            navigator.clipboard.writeText(link).then(
+                              () => toast.success("Private link copied", { description: "Share it only with your testers." }),
+                              () => toast.error("Couldn't copy the link", { description: link }),
+                            );
+                          }}
+                          className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#C084FC] hover:text-white transition-colors"
+                        >
+                          <Copy className="w-3.5 h-3.5" /> Copy private ticket link
+                        </button>
+                      )}
                     </div>
                   </div>
 

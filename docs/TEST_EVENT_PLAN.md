@@ -1,6 +1,6 @@
 # Plan: live test of the ticketing system with a hidden test event
 
-Status: **plan only, not built yet.** Agreed 4 December 2026. Needs a test date before it can be built.
+Status: **partly built.** Agreed 4 December 2026. Hidden switch and scanner fix done; clean-up button not built yet.
 The test must happen, and the test event must be cleaned up, **before 17 December 2026**
 (Edition 2). While the test event exists it is the soonest event, so the gate screen shows it
 instead of Edition 2.
@@ -21,7 +21,9 @@ every trace of the test from the live database.
 
 ## What needs building first
 
-1. **"Hidden (test event)" switch on an event.** It stays on sale, but doesn't appear on the home
+1. ~~**"Hidden (test event)" switch on an event.**~~ **Done (10 Dec 2026).** "Hidden test event"
+   in the event form, with a "Copy private ticket link" button; details in DEVELOPER_GUIDE.md
+   ("Hidden test events"). It stays on sale, but doesn't appear on the home
    page, the events page, the vendors page or the vendor application form. Friends get a private
    link instead. It also:
    - shows a clear TEST label in admin;

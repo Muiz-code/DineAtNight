@@ -117,6 +117,12 @@ export interface DanEvent {
   gateExtensions?: Record<string, GateExtension>;
   /** Door sales switched on by an admin: the door QR sells at each tier's gatePrice (lib/doorSales.ts). */
   gateSalesOpen?: boolean;
+  /**
+   * Hidden test event: on sale only through its private link (/event?buy=<id>) and door QR.
+   * Never listed on the public pages, and left out of dashboard revenue, the Meta Pixel and
+   * the check-in partner (see isListedEvent).
+   */
+  hidden?: boolean;
   /** Full street address, shown under the venue map (optional; the venue name is used if empty). */
   venueAddress?: string;
   /** The venue's position and its map picture (lib/venueMap.ts); null = no map. */
@@ -188,11 +194,14 @@ export async function getAllEvents(): Promise<DanEvent[]> {
   return evs.sort((a, b) => (b.date?.seconds ?? 0) - (a.date?.seconds ?? 0));
 }
 
+/** False for a hidden test event: it never appears in public event lists. */
+export const isListedEvent = (e: { hidden?: boolean }) => e.hidden !== true;
+
 export async function getActiveEvents(): Promise<DanEvent[]> {
   const snap = await getDocs(
     query(collection(db, "events"), where("status", "==", "active")),
   );
-  const evs = snap.docs.map((d) => toDoc<DanEvent>(d));
+  const evs = snap.docs.map((d) => toDoc<DanEvent>(d)).filter(isListedEvent);
   return evs.sort((a, b) => (a.date?.seconds ?? 0) - (b.date?.seconds ?? 0));
 }
 
@@ -200,22 +209,22 @@ export async function getPastEvents(): Promise<DanEvent[]> {
   const snap = await getDocs(
     query(collection(db, "events"), where("isPast", "==", true)),
   );
-  const evs = snap.docs.map((d) => toDoc<DanEvent>(d));
+  const evs = snap.docs.map((d) => toDoc<DanEvent>(d)).filter(isListedEvent);
   return evs.sort((a, b) => (b.date?.seconds ?? 0) - (a.date?.seconds ?? 0));
 }
 
-/** Real-time: active events (public home + event pages). */
+/** Real-time: active events (public home + event pages). Hidden test events are left out. */
 export const subscribeActiveEvents = createSubscription<DanEvent>(
   "events",
   [where("status", "==", "active")],
-  (evs) => evs.sort((a, b) => (a.date?.seconds ?? 0) - (b.date?.seconds ?? 0)),
+  (evs) => evs.filter(isListedEvent).sort((a, b) => (a.date?.seconds ?? 0) - (b.date?.seconds ?? 0)),
 );
 
-/** Real-time: past events (public event page). */
+/** Real-time: past events (public event page). Hidden test events are left out. */
 export const subscribePastEvents = createSubscription<DanEvent>(
   "events",
   [where("isPast", "==", true)],
-  (evs) => evs.sort((a, b) => (b.date?.seconds ?? 0) - (a.date?.seconds ?? 0)),
+  (evs) => evs.filter(isListedEvent).sort((a, b) => (b.date?.seconds ?? 0) - (a.date?.seconds ?? 0)),
 );
 
 /** Rebuilds server-rendered events (plain timestamps) into DanEvent with real Timestamps. */

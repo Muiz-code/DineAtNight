@@ -27,8 +27,8 @@ function VerifyContent() {
         if (data.ok && data.ticket) {
           setState("success");
           // Meta Pixel: the sale. Amount is stored in kobo; the reference as event ID
-          // stops Meta counting it twice if this page is reloaded.
-          trackMetaEvent(
+          // stops Meta counting it twice if this page is reloaded. Never for a hidden test event.
+          if (!data.test) trackMetaEvent(
             "Purchase",
             {
               content_name: data.ticket.eventTitle,

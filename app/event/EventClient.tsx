@@ -20,6 +20,7 @@ import {
   subscribeActiveEvents,
   subscribePastEvents,
   getAllGalleryItems,
+  getEventById,
   hydrateEvents,
   type DanEvent,
 } from "@/lib/firestore";
@@ -183,6 +184,7 @@ export default function EventClient({
   const [payWithYousend, setPayWithYousend] = useState(false);
   // Door QR at the venue (lib/doorSales.ts): /event?buy=<eventId>&door=<code> opens checkout for that event
   const [doorCode, setDoorCode] = useState<string | undefined>(undefined);
+  const hiddenLookup = useRef(false);
   const buyLinkHandled = useRef(false);
   const [activeEvents, setActiveEvents] = useState<DanEvent[]>(() => hydrateEvents(initialActive ?? []));
   const [pastEvents, setPastEvents] = useState<DanEvent[]>(() => hydrateEvents(initialPast ?? []));
@@ -213,16 +215,27 @@ export default function EventClient({
     const params = new URLSearchParams(window.location.search);
     const buyId = params.get("buy");
     if (!buyId) return;
+    const open = (ev: DanEvent) => {
+      buyLinkHandled.current = true;
+      const door = params.get("door") ?? undefined;
+      // Off the address bar, so a refresh or shared link doesn't reopen checkout
+      window.history.replaceState(null, "", window.location.pathname);
+      setDoorCode(door);
+      if (params.get("pay") === "yousend") setPayWithYousend(true);
+      setTicketEvent(ev);
+    };
     // "next" (from a pop-up on another page): the soonest event on sale
     const ev = buyId === "next" ? activeEvents[0] : activeEvents.find((e) => e.id === buyId);
-    if (!ev) return; // not loaded yet (or not on sale): the page shows the events as usual
-    buyLinkHandled.current = true;
-    const door = params.get("door") ?? undefined;
-    // Off the address bar, so a refresh or shared link doesn't reopen checkout
-    window.history.replaceState(null, "", window.location.pathname);
-    setDoorCode(door);
-    if (params.get("pay") === "yousend") setPayWithYousend(true);
-    setTicketEvent(ev);
+    if (ev) return open(ev);
+    // Not in the public list: maybe a hidden test event, sold only through its own link.
+    // Looked up once; anything else (not loaded yet, not on sale) shows the events as usual.
+    if (buyId === "next" || hiddenLookup.current) return;
+    hiddenLookup.current = true;
+    getEventById(buyId)
+      .then((hidden) => {
+        if (hidden?.hidden && hidden.status === "active" && !hidden.isPast && !buyLinkHandled.current) open(hidden);
+      })
+      .catch((err) => console.error("[event] buy link lookup failed:", err));
   }, [activeEvents]);
 
   // A pop-up's "Open ticket checkout" (app/_components/SitePopups.tsx)
@@ -613,8 +626,8 @@ export default function EventClient({
         {ticketEvent && (
           <TicketModal
             initialEvent={ticketEvent}
-            // From the door QR: just this event, with its door code
-            events={doorCode ? [activeEvents.find((e) => e.id === ticketEvent.id) ?? ticketEvent] : activeEvents}
+            // From the door QR or a hidden event's link: just this event
+            events={doorCode || ticketEvent.hidden ? [activeEvents.find((e) => e.id === ticketEvent.id) ?? ticketEvent] : activeEvents}
             doorCode={doorCode}
             initialPayMethod={payWithYousend ? "yousend" : "paystack"}
             onClose={() => {

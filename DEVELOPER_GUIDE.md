@@ -255,6 +255,32 @@ which returns only what the page shows: no phone, the email masked
 (`ad•••@gmail.com`) and no guest references. Browsers can no longer read
 `tickets/{reference}` directly (see section 13).
 
+### Hidden test events
+
+An event with `hidden: true` (Admin → Events → edit → Status → "Hidden test event") is for
+rehearsing the ticketing night on the live site. When it is Active it is on sale like any
+other event, but only through its private link `/event?buy=<eventId>` (copy it from the same
+form) and its door QR. The rest of the system treats it like this:
+
+- **Public pages:** never listed. `isListedEvent` in `lib/firestore.ts` filters the client
+  subscriptions and `getActiveEvents`/`getPastEvents`; `getPublicEvents` in
+  `lib/publicData.ts` does the same on the server. That covers home, events, the vendors form,
+  pop-ups and test emails. `EventClient` looks a `?buy=` id up directly when it isn't in the
+  public list, and opens checkout only if the event is hidden, active and not past.
+- **Dashboard:** its tickets are left out of revenue, counts and the sales charts. The events
+  list shows a "Test · hidden" chip.
+- **Meta Pixel:** `TicketModal` skips InitiateCheckout and AddPaymentInfo, and
+  `/api/paystack/verify` returns `test: true` so `/tickets/verify` skips Purchase.
+- **Check-in partner:** `pushTicketToCheckin` skips its tickets and
+  `/api/checkin/tickets` filters them out (`isHiddenEvent` / `hiddenEventIds` in
+  `lib/checkin.ts`).
+- **Gate:** no special case. Each ticket is checked against its own event's day, so the test
+  event and a real event don't interfere. While it is the soonest active event, the gate
+  screen's progress and entry-time controls show it.
+
+Hidden is not secret: event docs are publicly readable, so anyone who knows the id can see it.
+The rehearsal plan is in [docs/TEST_EVENT_PLAN.md](docs/TEST_EVENT_PLAN.md).
+
 ### Payment disputes (chargebacks)
 
 The webhook handles `charge.dispute.create`, `.remind` and `.resolve`

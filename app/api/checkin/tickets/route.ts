@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { FieldPath } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
-import { isValidCheckinKey, toCheckinTicket } from "@/lib/checkin";
+import { hiddenEventIds, isValidCheckinKey, toCheckinTicket } from "@/lib/checkin";
 import type { DanTicket } from "@/lib/firestore";
 
 const MAX_LIMIT = 500;
@@ -42,10 +42,12 @@ export async function GET(req: NextRequest) {
     q = q.orderBy(FieldPath.documentId()).limit(limit);
     if (cursor) q = q.startAfter(cursor);
 
-    const snap = await q.get();
+    // Hidden test events' tickets are never shared with the partner
+    const [snap, hidden] = await Promise.all([q.get(), hiddenEventIds()]);
     const tickets = snap.docs
       .map((d) => ({ id: d.id, data: d.data() as DanTicket }))
       .filter(({ data }) => data.status === "paid" || data.status === "confirmed")
+      .filter(({ data }) => !hidden.has(data.eventId))
       .map(({ id, data }) => toCheckinTicket(id, data));
 
     const nextCursor = snap.size === limit ? snap.docs[snap.docs.length - 1].id : null;

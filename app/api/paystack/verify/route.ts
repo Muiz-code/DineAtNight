@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { fetchPaystackTransaction, getTicket, isValidReference, markTicketPaid } from "@/lib/payments";
 import { deliverPaidTicket } from "@/lib/ticketDelivery";
+import { isHiddenEvent } from "@/lib/checkin";
 
 export async function GET(req: NextRequest) {
   const reference = req.nextUrl.searchParams.get("reference");
@@ -48,8 +49,12 @@ export async function GET(req: NextRequest) {
     after(() => deliverPaidTicket(reference));
   }
 
+  // A hidden test event's sale is kept out of the Meta Pixel (app/tickets/verify)
+  const test = await isHiddenEvent(ticket.eventId).catch(() => false);
+
   return NextResponse.json({
     ok: true,
+    ...(test ? { test: true } : {}),
     ticket: {
       reference,
       eventTitle: ticket.eventTitle,

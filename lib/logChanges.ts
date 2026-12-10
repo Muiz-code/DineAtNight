@@ -104,6 +104,7 @@ type EventLike = {
   description?: string;
   status?: string;
   isPast?: boolean;
+  hidden?: boolean;
   ticketPrice?: number;
   totalTickets?: number;
   imageUrl?: string;
@@ -150,6 +151,7 @@ export function eventChanges(before: EventLike | null | undefined, after: EventL
     { label: "Description", get: (e) => e.description },
     { label: "Status", get: (e) => e.status },
     { label: "Past", get: (e) => e.isPast, format: fmt.yesNo },
+    { label: "Hidden test event", get: (e) => e.hidden === true, format: fmt.yesNo },
     { label: "Base price", get: (e) => e.ticketPrice, format: fmt.money },
     { label: "Capacity", get: (e) => e.totalTickets, format: fmt.number },
     { label: "Cover image", get: (e) => e.imageUrl },

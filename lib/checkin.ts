@@ -71,6 +71,19 @@ export function isValidCheckinKey(authHeader: string | null): boolean {
  * outcome is stored on the ticket (checkinPushedAt / checkinPushError) so
  * failures are visible and the PULL endpoint can be used to back-fill.
  */
+/** True when the event is a hidden test event (DanEvent.hidden): kept away from the check-in partner and the Meta Pixel. */
+export async function isHiddenEvent(eventId: string | undefined): Promise<boolean> {
+  if (!eventId || eventId.includes("/")) return false;
+  const snap = await adminDb().collection("events").doc(eventId).get();
+  return snap.exists && snap.get("hidden") === true;
+}
+
+/** Ids of every hidden test event (a handful at most), for filtering ticket lists. */
+export async function hiddenEventIds(): Promise<Set<string>> {
+  const snap = await adminDb().collection("events").where("hidden", "==", true).get();
+  return new Set(snap.docs.map((d) => d.id));
+}
+
 export async function pushTicketToCheckin(reference: string): Promise<void> {
   const url = process.env.CHECKIN_WEBHOOK_URL;
   const secret = process.env.CHECKIN_WEBHOOK_SECRET;
@@ -81,6 +94,8 @@ export async function pushTicketToCheckin(reference: string): Promise<void> {
   if (!snap.exists) return;
   const ticket = snap.data() as DanTicket;
   if (ticket.status !== "paid" && ticket.status !== "confirmed") return;
+  // A hidden test event's tickets never reach the partner
+  if (await isHiddenEvent(ticket.eventId)) return;
 
   const body = JSON.stringify({ event: "ticket.paid", ticket: toCheckinTicket(reference, ticket) });
   const signature = crypto.createHmac("sha256", secret).update(body).digest("hex");
