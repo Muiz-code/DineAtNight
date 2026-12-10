@@ -510,7 +510,7 @@ The scanner's **Report** button (`app/_components/GateReports.tsx`) sends a
 report: a lost or stolen phone, an admin needed, a safety problem, a ticket
 problem, a difficult guest, the scanner down, or something else. Lost phone,
 admin needed and safety are urgent. Admins answer in a chat at Admin → Tickets →
-Gate Reports (`app/admin/reports`), with one-tap quick replies. A lost-phone
+Reports (`app/admin/reports`), with one-tap quick replies. A lost-phone
 report has a "Cut off login" button that revokes that agent's scanner login and
 tells the reporter.
 

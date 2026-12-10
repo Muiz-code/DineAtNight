@@ -1,6 +1,6 @@
 "use client";
 
-/* Admin → Tickets → Gate Reports. Agents send these from the scanner's Report
+/* Admin → Tickets → Reports. Agents send these from the scanner's Report
    button; admins answer here. Two panes like a chat inbox: reports on the
    left, the open conversation on the right (one pane at a time on phones).
    Data comes from the shared store the bell keeps fresh (gateReportsStore). */
@@ -114,7 +114,7 @@ function GateReportsInbox() {
   return (
     <div className="w-full flex flex-col gap-4">
       <div className={selected ? "hidden md:block" : ""}>
-        <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Gate Reports</h1>
+        <h1 className="text-xl sm:text-2xl font-bold text-white uppercase tracking-widest">Reports</h1>
         <p className="text-gray-600 text-sm mt-0.5">Problems sent in by gate agents. Answers go straight to their scanner.</p>
       </div>
 

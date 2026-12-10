@@ -63,7 +63,7 @@ const SECTIONS: Section[] = [
       { label: "Tickets", href: "/admin/tickets" },
       { label: "Event Report", href: "/admin/event-report" },
       { label: "Scan Ticket", href: "/admin/confirm" },
-      { label: "Gate Reports", href: "/admin/reports" },
+      { label: "Reports", href: "/admin/reports" },
       { label: "Coupons", href: "/admin/coupons" },
     ],
   },

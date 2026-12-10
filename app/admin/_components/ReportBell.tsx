@@ -60,8 +60,8 @@ export default function ReportBell({ placement, showLabel = false }: { placement
       <button
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-label={unread.length ? `Gate reports: ${unread.length} new` : "Gate reports"}
-        title={placement === "sidebar" && !showLabel ? "Gate reports" : undefined}
+        aria-label={unread.length ? `Reports: ${unread.length} new` : "Reports"}
+        title={placement === "sidebar" && !showLabel ? "Reports" : undefined}
         className={`relative flex items-center gap-3 rounded-lg transition-colors ${placement === "sidebar" ? "px-[11px] py-2.5 w-full text-sm" : "p-2"}`}
         style={{ color: unread.length ? (urgent ? "#FF3333" : "#FFFF00") : "rgba(255,255,255,0.35)" }}
       >
@@ -78,7 +78,7 @@ export default function ReportBell({ placement, showLabel = false }: { placement
         </span>
         {placement === "sidebar" && (
           <motion.span className="font-medium tracking-wide whitespace-nowrap" initial={false} animate={{ opacity: showLabel ? 1 : 0, x: showLabel ? 0 : -8 }} transition={{ duration: 0.18 }}>
-            Gate reports
+            Reports
           </motion.span>
         )}
       </button>
@@ -96,7 +96,7 @@ export default function ReportBell({ placement, showLabel = false }: { placement
             transition={{ duration: 0.15 }}
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-              <p className="text-xs font-bold uppercase tracking-widest text-white">Gate reports</p>
+              <p className="text-xs font-bold uppercase tracking-widest text-white">Reports</p>
               <span className="text-[10px] text-gray-500">{unread.length ? `${unread.length} new` : "Nothing new"}</span>
             </div>
             {latest.length === 0 ? (
@@ -126,7 +126,7 @@ export default function ReportBell({ placement, showLabel = false }: { placement
             )}
             <div className="border-t border-white/10 px-4 py-2.5 flex items-center justify-between gap-3">
               <Link href="/admin/reports" onClick={() => setOpen(false)} className="text-xs font-bold uppercase tracking-widest text-[#FFFF00]">
-                Open gate reports
+                Open reports
               </Link>
               {permission === "default" && (
                 <button

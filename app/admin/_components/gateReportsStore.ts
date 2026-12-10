@@ -2,7 +2,7 @@
    The bell (always mounted in app/admin/layout.tsx) keeps this up to date
    by asking /api/admin/gate-reports every few seconds with the last version
    it saw; the server answers "unchanged" after reading one document. The
-   Gate Reports page reads the same store, so both always agree.
+   Reports page reads the same store, so both always agree.
 
    New activity (a new report, or an agent writing back) chimes, shows a
    toast, and raises a desktop notification when the tab is in the background. */
@@ -81,7 +81,7 @@ function alertFor(fresh: GateReport[]) {
     else toast.info(title, { description: body });
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.visibilityState !== "visible") {
-        const n = new Notification(`Gate report: ${title}`, { body, tag: `gate-report-${r.id}` });
+        const n = new Notification(`Report: ${title}`, { body, tag: `gate-report-${r.id}` });
         n.onclick = () => {
           window.focus();
           window.location.href = `/admin/reports?id=${r.id}`;
