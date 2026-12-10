@@ -2,18 +2,20 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { ChartLine, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import { AtSign, ChartLine, Facebook, Globe, Instagram, Link2, Linkedin, MessageCircle, Music2, RefreshCw, TrendingDown, TrendingUp, Youtube } from "lucide-react";
 import { adminFetch } from "@/lib/adminSessionClient";
 import {
   ANALYTICS_RANGES,
   DEFAULT_RANGE,
   eventLabel,
-  flagOf,
   pctChange,
+  referrerBrand,
+  sharePct,
   topLabel,
   type AnalyticsBucket,
   type AnalyticsRange,
   type AnalyticsReport,
+  type ListKind,
   type SeriesPoint,
   type TopRow,
 } from "@/lib/webAnalytics";
@@ -31,7 +33,8 @@ const dayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric
 const longDayFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
 const longHourFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Lagos", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 const tickLabel = (t: number, b: AnalyticsBucket) => (b === "hour" ? hourFmt.format(t) : dayFmt.format(t));
-const pointLabel = (t: number, b: AnalyticsBucket) => (b === "hour" ? `${longHourFmt.format(t)} (Lagos)` : longDayFmt.format(t));
+const pointLabel = (t: number, b: AnalyticsBucket) =>
+  b === "hour" ? `${longHourFmt.format(t)} (Lagos)` : b === "week" ? `Week of ${longDayFmt.format(t)}` : longDayFmt.format(t);
 
 function ago(ms: number): string {
   const m = Math.floor(ms / 60000);
@@ -70,6 +73,8 @@ export default function AnalyticsPage() {
       if (id !== latest.current) return;
       console.error("[admin/analytics] load failed:", err);
       setError(err instanceof Error && !/^HTTP \d+$/.test(err.message) ? err.message : "Couldn't load the analytics. Please try again.");
+      // Never leave another period's numbers under this period's button
+      setReport((prev) => (prev?.range === r ? prev : null));
     } finally {
       if (id === latest.current) setLoading(false);
     }
@@ -169,25 +174,19 @@ export default function AnalyticsPage() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <TabbedList report={report} tabs={[{ key: "pages", label: "Pages" }]} />
-            <TabbedList
-              report={report}
-              tabs={[
-                { key: "referrers", label: "Referrers" },
-                { key: "countries", label: "Countries" },
-                { key: "devices", label: "Devices" },
-              ]}
-            />
+            <TabbedList report={report} tabs={[{ key: "pages", label: "Pages" }, { key: "routes", label: "Routes" }]} />
+            <TabbedList report={report} tabs={[{ key: "referrers", label: "Referrers" }, { key: "utm", label: "UTM Parameters" }]} />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <TabbedList report={report} share tabs={[{ key: "countries", label: "Countries" }]} />
+            <TabbedList report={report} share tabs={[{ key: "devices", label: "Devices" }, { key: "browsers", label: "Browsers" }]} />
+            <TabbedList report={report} share tabs={[{ key: "os", label: "Operating Systems" }]} />
           </div>
 
           <EventsCard report={report} />
 
-          <p className="text-xs text-gray-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>Updated {ago(now - report.fetchedAt)}. Numbers are kept for 5 minutes.</span>
-            <span>Bounce rate and people online now aren&apos;t available here. See them on Vercel.</span>
-            <a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-gray-400 hover:text-white underline underline-offset-2">
-              Open Vercel <ExternalLink className="w-3 h-3" />
-            </a>
+          <p className="text-xs text-gray-600">
+            Updated {ago(now - report.fetchedAt)}. Numbers are kept for 5 minutes{report.bucket === "week" ? "; 90 days is shown week by week" : ""}.
           </p>
         </motion.div>
       )}
@@ -349,7 +348,7 @@ function TrendChart({ points, metric, bucket }: { points: SeriesPoint[]; metric:
         </caption>
         <thead>
           <tr>
-            <th>{bucket === "hour" ? "Hour" : "Day"}</th>
+            <th>{bucket === "hour" ? "Hour" : bucket === "week" ? "Week" : "Day"}</th>
             <th>Visitors</th>
             <th>Page views</th>
           </tr>
@@ -370,35 +369,46 @@ function TrendChart({ points, metric, bucket }: { points: SeriesPoint[]; metric:
 
 // ── Lists ─────────────────────────────────────────────────────────────────────
 
-type ListKind = "pages" | "referrers" | "countries" | "devices";
+/** 9.4K like Vercel from 1,000 up; the exact number is in the row's tooltip. */
+const countFmt = (n: number) => (n >= 1000 ? compact.format(n) : fmt(n));
 
-function TabbedList({ report, tabs }: { report: AnalyticsReport; tabs: { key: ListKind; label: string }[] }) {
+type Tab = { key: ListKind; label: string };
+
+/** A card with one or more lists; `share` shows % of all visitors instead of counts. */
+function TabbedList({ report, tabs, share = false }: { report: AnalyticsReport; tabs: Tab[]; share?: boolean }) {
   const [tab, setTab] = useState<ListKind>(tabs[0].key);
-  const rows = report[tab];
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
+    <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a] min-w-0">
       <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-3 border-b border-white/[0.06]">
-        <div className="flex gap-4">
+        <div className="flex gap-4 overflow-x-auto">
           {tabs.map((t) => (
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
               aria-pressed={tab === t.key}
-              className={`relative pb-3 text-xs font-bold uppercase tracking-widest transition-colors ${tab === t.key ? "text-white" : "text-gray-500 hover:text-gray-300"}`}
+              className={`relative pb-3 text-xs font-bold uppercase tracking-widest whitespace-nowrap transition-colors ${tab === t.key ? "text-white" : "text-gray-500 hover:text-gray-300"}`}
             >
               {t.label}
-              {tab === t.key && tabs.length > 1 && <span className="absolute bottom-0 left-0 right-0 h-0.5" style={{ background: ACCENT }} />}
+              {tab === t.key && <span className="absolute bottom-0 left-0 right-0 h-0.5" style={{ background: ACCENT }} />}
             </button>
           ))}
         </div>
         <span className="pb-3 text-[10px] text-gray-500 uppercase tracking-widest">Visitors</span>
       </div>
-      <TopList kind={tab} rows={rows} />
+      <TopList kind={tab} rows={report.lists[tab]} share={share} total={report.totals.visitors} utmLocked={report.utmLocked} />
     </div>
   );
 }
 
-function TopList({ kind, rows }: { kind: ListKind; rows: TopRow[] | null }) {
+function TopList({ kind, rows, share, total, utmLocked }: { kind: ListKind; rows: TopRow[] | null; share: boolean; total: number; utmLocked: boolean }) {
+  const flags = useFlags(kind === "countries");
+  if (kind === "utm" && utmLocked) {
+    return (
+      <p className="px-5 py-8 text-sm text-gray-500 text-center">
+        UTM tracking (utm_source, utm_campaign…) needs Vercel&apos;s Web Analytics Plus add-on, $10 a month. Once it&apos;s on in Vercel, this list fills in by itself.
+      </p>
+    );
+  }
   if (rows === null) return <p className="px-5 py-8 text-sm text-gray-500 text-center">Couldn&apos;t load this list. Try Refresh.</p>;
   if (!rows.length) return <p className="px-5 py-8 text-sm text-gray-500 text-center">No visits in this period.</p>;
   const max = Math.max(...rows.map((r) => r.visitors), 1);
@@ -406,23 +416,27 @@ function TopList({ kind, rows }: { kind: ListKind; rows: TopRow[] | null }) {
     <ul className="p-2 sm:p-3 space-y-1">
       {rows.map((r, i) => {
         const label = topLabel(kind, r);
-        const flag = kind === "countries" ? flagOf(r.value) : "";
-        const link = kind === "pages" && r.value?.startsWith("/") ? r.value : kind === "referrers" && r.value ? `https://${r.value}` : null;
+        const link = r.others ? null : kind === "pages" && r.value?.startsWith("/") ? r.value : kind === "referrers" && r.value && !r.value.includes(" ") && r.value.includes(".") && !r.value.startsWith("com.") ? `https://${r.value}` : null;
+        const icon =
+          r.others ? null : kind === "countries" ? <CountryFlag code={r.value} flags={flags} /> : kind === "referrers" ? <ReferrerIcon host={r.value} /> : null;
+        const text = kind === "routes" ? <RouteLabel route={label} /> : label;
         return (
-          <li key={`${r.value}-${i}`} className="relative rounded-md overflow-hidden" title={`${fmt(r.visitors)} visitors · ${fmt(r.pageviews)} page views`}>
+          <li key={`${r.value}-${i}`} className="relative rounded-md overflow-hidden" title={`${label}: ${fmt(r.visitors)} visitors · ${fmt(r.pageviews)} page views`}>
             <span className="absolute inset-y-0 left-0 bg-white/[0.06]" style={{ width: `${Math.max(2, (r.visitors / max) * 100)}%` }} />
             <div className="relative flex items-center justify-between gap-3 px-3 py-2 text-sm">
-              <span className={`truncate ${r.others ? "text-gray-500" : "text-gray-200"}`}>
-                {flag && <span className="mr-2">{flag}</span>}
-                {link ? (
-                  <a href={link} target="_blank" rel="noopener noreferrer" className="hover:underline underline-offset-2">
-                    {label}
-                  </a>
-                ) : (
-                  label
-                )}
+              <span className={`flex items-center gap-2.5 min-w-0 ${r.others ? "text-gray-500" : "text-gray-200"}`}>
+                {icon}
+                <span className="truncate">
+                  {link ? (
+                    <a href={link} target="_blank" rel="noopener noreferrer" className="hover:underline underline-offset-2">
+                      {text}
+                    </a>
+                  ) : (
+                    text
+                  )}
+                </span>
               </span>
-              <span className="text-white font-bold tabular-nums flex-shrink-0">{fmt(r.visitors)}</span>
+              <span className="text-white font-bold tabular-nums flex-shrink-0">{share ? sharePct(r.visitors, total) : countFmt(r.visitors)}</span>
             </div>
           </li>
         );
@@ -431,30 +445,122 @@ function TopList({ kind, rows }: { kind: ListKind; rows: TopRow[] | null }) {
   );
 }
 
+/** "/tickets/[reference]" with the [reference] part shown as a chip, like Vercel. */
+function RouteLabel({ route }: { route: string }) {
+  return (
+    <>
+      {route.split(/(\[[^\]]+\])/).map((part, i) =>
+        part.startsWith("[") ? (
+          <span key={i} className="mx-0.5 px-1 rounded border border-white/15 font-mono text-[12px] text-gray-400">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+// Flags as SVGs (country-flag-icons): emoji flags don't show on Windows. Loaded once,
+// only when a country list is on screen (~150 KB gzipped for every country).
+type FlagMap = Record<string, string>;
+let flagsPromise: Promise<FlagMap> | null = null;
+function useFlags(on: boolean): FlagMap | null {
+  const [flags, setFlags] = useState<FlagMap | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    flagsPromise ??= import("country-flag-icons/string/3x2").then((m) => m as unknown as FlagMap);
+    flagsPromise.then((m) => live && setFlags(m)).catch((err) => {
+      flagsPromise = null;
+      console.error("[admin/analytics] flags not loaded:", err);
+    });
+    return () => {
+      live = false;
+    };
+  }, [on]);
+  return flags;
+}
+
+function CountryFlag({ code, flags }: { code: string | null; flags: FlagMap | null }) {
+  const svg = code && /^[A-Z]{2}$/i.test(code) ? flags?.[code.toUpperCase()] : undefined;
+  if (!svg) return <span className="w-5 h-[13px] rounded-[2px] bg-white/10 flex-shrink-0" aria-hidden />;
+  // eslint-disable-next-line @next/next/no-img-element -- a tiny inline SVG, nothing for next/image to do
+  return <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} alt="" className="w-5 h-[13px] rounded-[2px] object-cover flex-shrink-0" />;
+}
+
+function ReferrerIcon({ host }: { host: string | null }) {
+  const box = "w-5 h-5 flex items-center justify-center flex-shrink-0";
+  if (!host) return <span className={box}><Link2 className="w-4 h-4 text-gray-500" /></span>;
+  switch (referrerBrand(host)) {
+    case "instagram":
+      return <span className={`${box} rounded-md`} style={{ background: "radial-gradient(circle at 30% 107%, #fdf497 0%, #fd5949 45%, #d6249f 60%, #285AEB 90%)" }}><Instagram className="w-3.5 h-3.5 text-white" /></span>;
+    case "facebook":
+      return <span className={`${box} rounded-full bg-[#1877F2]`}><Facebook className="w-3 h-3 text-white" fill="white" strokeWidth={0} /></span>;
+    case "google":
+      return <span className={`${box} rounded-full bg-white text-[12px] font-black text-[#4285F4]`}>G</span>;
+    case "paystack":
+      return (
+        <span className={`${box} rounded bg-[#011B33]`}>
+          <svg viewBox="0 0 16 16" className="w-3 h-3" aria-hidden>
+            {[2, 5.5, 9, 12.5].map((y, i) => (
+              <rect key={y} x={2} y={y} width={i === 2 ? 9 : 12} height={2} rx={0.5} fill="#00C3F7" />
+            ))}
+          </svg>
+        </span>
+      );
+    case "threads":
+      return <span className={`${box} rounded-md bg-white`}><AtSign className="w-3.5 h-3.5 text-black" /></span>;
+    case "tiktok":
+      return <span className={`${box} rounded-md bg-black border border-white/15`}><Music2 className="w-3 h-3 text-white" /></span>;
+    case "x":
+      return <span className={`${box} rounded-md bg-black border border-white/15 text-[11px] font-black text-white`}>X</span>;
+    case "youtube":
+      return <span className={`${box} rounded-md bg-[#FF0000]`}><Youtube className="w-3.5 h-3.5 text-white" /></span>;
+    case "linkedin":
+      return <span className={`${box} rounded bg-[#0A66C2]`}><Linkedin className="w-3 h-3 text-white" /></span>;
+    case "whatsapp":
+      return <span className={`${box} rounded-full bg-[#25D366]`}><MessageCircle className="w-3 h-3 text-white" /></span>;
+    default:
+      return <span className={box}><Globe className="w-4 h-4 text-gray-500" /></span>;
+  }
+}
+
 function EventsCard({ report }: { report: AnalyticsReport }) {
   const rows = report.events;
+  const max = Math.max(...(rows ?? []).map((r) => r.visitors), 1);
   return (
     <div className="rounded-xl border border-white/[0.06] bg-[#0a0a0a]">
-      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/[0.06]">
-        <p className="text-xs font-bold uppercase tracking-widest text-white">Actions on the site</p>
-        <span className="text-[10px] text-gray-500 uppercase tracking-widest">Times · People</span>
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pt-3 border-b border-white/[0.06]">
+        <span className="relative pb-3 text-xs font-bold uppercase tracking-widest text-white">
+          Events
+          <span className="absolute bottom-0 left-0 right-0 h-0.5" style={{ background: ACCENT }} />
+        </span>
+        <span className="pb-3 flex gap-4 text-[10px] text-gray-500 uppercase tracking-widest">
+          <span className="w-16 text-right">Visitors</span>
+          <span className="w-12 text-right">Total</span>
+        </span>
       </div>
       {rows === null ? (
-        <p className="px-5 py-8 text-sm text-gray-500 text-center">Couldn&apos;t load the actions. Try Refresh.</p>
+        <p className="px-5 py-8 text-sm text-gray-500 text-center">Couldn&apos;t load the events. Try Refresh.</p>
       ) : !rows.length ? (
         <div className="px-5 py-8 text-center">
           <ChartLine className="w-6 h-6 text-gray-700 mx-auto mb-2" />
-          <p className="text-sm text-gray-500">No actions recorded in this period.</p>
+          <p className="text-sm text-gray-500">No events recorded in this period.</p>
         </div>
       ) : (
-        <ul className="divide-y divide-white/[0.04]">
+        <ul className="p-2 sm:p-3 space-y-1">
           {rows.map((r) => (
-            <li key={r.name} className="flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 text-sm" title={r.name}>
-              <span className="text-gray-200 truncate">{eventLabel(r.name)}</span>
-              <span className="flex-shrink-0 tabular-nums">
-                <span className="text-white font-bold">{fmt(r.count)}</span>
-                <span className="text-gray-500"> · {fmt(r.visitors)}</span>
-              </span>
+            <li key={r.name} className="relative rounded-md overflow-hidden" title={`${r.name}: ${fmt(r.visitors)} visitors · ${fmt(r.count)} times`}>
+              <span className="absolute inset-y-0 left-0 bg-white/[0.06]" style={{ width: `${Math.max(2, (r.visitors / max) * 100)}%` }} />
+              <div className="relative flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                <span className="text-gray-200 truncate">{eventLabel(r.name)}</span>
+                <span className="flex gap-4 flex-shrink-0 tabular-nums font-bold">
+                  <span className="w-16 text-right text-white">{countFmt(r.visitors)}</span>
+                  <span className="w-12 text-right text-gray-300">{countFmt(r.count)}</span>
+                </span>
+              </div>
             </li>
           ))}
         </ul>
@@ -475,6 +581,9 @@ function SetupCard() {
         </li>
         <li>
           In the dine-at-night project, open <b>Settings → Environment Variables</b> and add <code className="text-[#FFFF00]">WEB_ANALYTICS_TOKEN</code> with that token, for Production.
+        </li>
+        <li>
+          Also add <code className="text-[#FFFF00]">WEB_ANALYTICS_TEAM</code>: the team part of a deployment address (dine-at-night-xxxx-<b>muizs-projects-…</b>.vercel.app).
         </li>
         <li>Redeploy, then open this page again.</li>
       </ol>

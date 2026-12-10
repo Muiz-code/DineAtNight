@@ -21,7 +21,9 @@ export async function GET(req: NextRequest) {
     console.error("[admin/analytics]", err);
     const status = err instanceof AnalyticsError ? err.status : 0;
     const error =
-      status === 401 || status === 403
+      err instanceof AnalyticsError && err.step === "team"
+        ? "Analytics needs the Vercel team name. Add WEB_ANALYTICS_TEAM in Vercel's environment variables (the team part of a deployment address, e.g. muizs-projects-…), then redeploy."
+        : status === 401 || status === 403
         ? "Vercel turned down the analytics key. It may have expired or been deleted. Make a new one and update WEB_ANALYTICS_TOKEN in Vercel."
         : status === 404
           ? "Vercel couldn't find the project. Check WEB_ANALYTICS_PROJECT (and WEB_ANALYTICS_TEAM) in Vercel."

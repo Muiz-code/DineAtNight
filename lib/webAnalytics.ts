@@ -14,10 +14,12 @@ export const ANALYTICS_RANGES = [
   { key: "24h", label: "24 hours", ms: DAY, bucket: "hour" },
   { key: "7d", label: "7 days", ms: 7 * DAY, bucket: "day" },
   { key: "30d", label: "30 days", ms: 30 * DAY, bucket: "day" },
-  { key: "90d", label: "90 days", ms: 90 * DAY, bucket: "day" },
+  // Vercel gives daily points for at most 62 days ("invalid_group_by"), so weekly here
+  { key: "90d", label: "90 days", ms: 90 * DAY, bucket: "week" },
 ] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number]["key"];
-export type AnalyticsBucket = "hour" | "day";
+export type AnalyticsBucket = "hour" | "day" | "week";
+const BUCKET_MS: Record<AnalyticsBucket, number> = { hour: HOUR, day: DAY, week: 7 * DAY };
 export const DEFAULT_RANGE: AnalyticsRange = "7d";
 
 export function parseRange(v: unknown): AnalyticsRange {
@@ -58,11 +60,10 @@ export interface AnalyticsReport {
   /** The period before; null if it couldn't be read */
   previous: Totals | null;
   series: SeriesPoint[];
-  /** null = that list couldn't be read (the rest of the page still shows) */
-  pages: TopRow[] | null;
-  referrers: TopRow[] | null;
-  countries: TopRow[] | null;
-  devices: TopRow[] | null;
+  /** Breakdown lists; null = that list couldn't be read (the rest of the page still shows) */
+  lists: Record<ListKind, TopRow[] | null>;
+  /** UTM needs Vercel's Web Analytics Plus add-on; true = Vercel said so (402) */
+  utmLocked: boolean;
   events: EventRow[] | null;
   fetchedAt: number;
 }
@@ -80,34 +81,40 @@ const rowsOf = (json: unknown): Record<string, unknown>[] => {
   return Array.isArray(data) ? data.filter((r): r is Record<string, unknown> => !!r && typeof r === "object") : [];
 };
 
-/** visits/count → { pageviews, visitors } */
+/**
+ * Totals for the period. Read from visits/aggregate by environment (one
+ * "production" row), not visits/count: count rounds the end down to midnight, so
+ * it left out today, while this covers the exact hours like the lists do.
+ */
 export function parseTotals(json: unknown): Totals {
-  const d = (json as { data?: Record<string, unknown> } | null)?.data ?? {};
-  return { pageviews: num(d.pageviews), visitors: num(d.visitors) };
+  return rowsOf(json).reduce<Totals>((t, r) => ({ pageviews: t.pageviews + num(r.pageviews), visitors: t.visitors + num(r.visitors) }), { pageviews: 0, visitors: 0 });
 }
 
-/** Start of the UTC hour or day that `ms` falls in. */
-export function bucketStart(ms: number, bucket: AnalyticsBucket): number {
-  const size = bucket === "hour" ? HOUR : DAY;
-  return Math.floor(ms / size) * size;
+/** Start of the bucket `ms` falls in; buckets start at `offset` past a multiple of their size. */
+export function bucketStart(ms: number, bucket: AnalyticsBucket, offset = 0): number {
+  const size = BUCKET_MS[bucket];
+  return Math.floor((ms - offset) / size) * size + offset;
 }
 
 /**
- * visits/aggregate by hour/day → one point per hour/day from `since` to `until`,
- * with 0 where Vercel sent no row (it leaves out empty hours/days).
+ * visits/aggregate by hour/day/week → one point per bucket from `since` to
+ * `until`, with 0 where Vercel sent no row (it leaves out empty ones). Buckets
+ * line up with Vercel's own (its weeks don't start on a fixed day we know).
  */
 export function parseSeries(json: unknown, since: number, until: number, bucket: AnalyticsBucket): SeriesPoint[] {
-  const size = bucket === "hour" ? HOUR : DAY;
+  const size = BUCKET_MS[bucket];
+  const rows = rowsOf(json)
+    .map((r) => ({ t: Date.parse(String(r.timestamp ?? "")), pageviews: num(r.pageviews), visitors: num(r.visitors) }))
+    .filter((r) => Number.isFinite(r.t));
+  const offset = rows.length ? ((rows[0].t % size) + size) % size : 0;
   const got = new Map<number, Totals>();
-  for (const r of rowsOf(json)) {
-    const t = Date.parse(String(r.timestamp ?? ""));
-    if (!Number.isFinite(t)) continue;
-    const k = bucketStart(t, bucket);
+  for (const r of rows) {
+    const k = bucketStart(r.t, bucket, offset);
     const prev = got.get(k) ?? { pageviews: 0, visitors: 0 };
-    got.set(k, { pageviews: prev.pageviews + num(r.pageviews), visitors: prev.visitors + num(r.visitors) });
+    got.set(k, { pageviews: prev.pageviews + r.pageviews, visitors: prev.visitors + r.visitors });
   }
   const out: SeriesPoint[] = [];
-  for (let t = bucketStart(since, bucket); t <= until; t += size) {
+  for (let t = bucketStart(since, bucket, offset); t <= until; t += size) {
     out.push({ t, ...(got.get(t) ?? { pageviews: 0, visitors: 0 }) });
   }
   return out;
@@ -156,6 +163,7 @@ export const EVENT_LABELS: Record<string, string> = {
   ticket_claim_free: "Claimed free tickets",
   newsletter_signup: "Joined the newsletter",
   yousend_click: "Clicked Get Yousend",
+  yousend_popup_shown: "Saw the Yousend pop-up (old)",
   shop_add_to_cart: "Added to cart (shop)",
   shop_checkout_started: "Started shop checkout",
 };
@@ -165,14 +173,36 @@ export function eventLabel(name: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : name;
 }
 
-const DEVICE_LABELS: Record<string, string> = { mobile: "Phone", desktop: "Computer", tablet: "Tablet" };
+/** The breakdown lists on the page, and the Vercel dimension each reads. */
+export const LIST_DIMENSIONS = {
+  pages: { by: "requestPath", limit: 10 },
+  routes: { by: "route", limit: 10 },
+  referrers: { by: "referrerHostname", limit: 10 },
+  utm: { by: "utmSource", limit: 10 }, // needs Vercel's Web Analytics Plus add-on (402 without)
+  countries: { by: "country", limit: 10 },
+  devices: { by: "deviceType", limit: 5 },
+  browsers: { by: "browserName", limit: 10 },
+  os: { by: "osName", limit: 10 },
+} as const;
+export type ListKind = keyof typeof LIST_DIMENSIONS;
+
+/** Share of all visitors, like Vercel: "95%", "<0.5%". */
+export function sharePct(visitors: number, total: number): string {
+  if (total <= 0) return "—";
+  const p = (visitors / total) * 100;
+  if (p > 0 && p < 0.5) return "<0.5%";
+  return `${Math.round(p)}%`;
+}
+
+const DEVICE_LABELS: Record<string, string> = { mobile: "Mobile", desktop: "Desktop", tablet: "Tablet" };
 let regionNames: Intl.DisplayNames | null | undefined;
 
 /** What a list row says: "Direct" for no referrer, country names for codes… */
-export function topLabel(kind: "pages" | "referrers" | "countries" | "devices", row: TopRow): string {
+export function topLabel(kind: ListKind, row: TopRow): string {
   if (row.others) return "Others";
   const v = row.value;
   if (kind === "referrers") return v ?? "Direct (no referrer)";
+  if (kind === "utm") return v ?? "(no utm_source)";
   if (v == null) return "Unknown";
   if (kind === "devices") return DEVICE_LABELS[v.toLowerCase()] ?? v[0].toUpperCase() + v.slice(1);
   if (kind === "countries" && /^[A-Z]{2}$/i.test(v)) {
@@ -188,8 +218,21 @@ export function topLabel(kind: "pages" | "referrers" | "countries" | "devices", 
   return v;
 }
 
-/** 🇳🇬 for "NG"; "" for anything else. */
-export function flagOf(code: string | null): string {
-  if (!code || !/^[A-Z]{2}$/i.test(code)) return "";
-  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+/** Brand mark shown next to a referrer, or null for a plain globe. */
+export type ReferrerBrand = "instagram" | "facebook" | "google" | "paystack" | "threads" | "tiktok" | "x" | "youtube" | "linkedin" | "whatsapp";
+export function referrerBrand(host: string | null): ReferrerBrand | null {
+  if (!host) return null;
+  const h = host.toLowerCase();
+  const is = (d: string) => h === d || h.endsWith(`.${d}`);
+  if (is("instagram.com")) return "instagram";
+  if (is("facebook.com") || is("fb.com") || is("messenger.com")) return "facebook";
+  if (/(^|\.)google\.[a-z.]+$/.test(h) || h.startsWith("com.google.")) return "google";
+  if (is("paystack.com") || is("paystack.co")) return "paystack";
+  if (is("threads.com") || is("threads.net")) return "threads";
+  if (is("tiktok.com")) return "tiktok";
+  if (is("x.com") || is("twitter.com") || h === "t.co") return "x";
+  if (is("youtube.com") || h === "youtu.be") return "youtube";
+  if (is("linkedin.com") || h === "lnkd.in") return "linkedin";
+  if (is("whatsapp.com") || h === "wa.me") return "whatsapp";
+  return null;
 }

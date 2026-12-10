@@ -111,7 +111,8 @@ Changes in Vercel only apply after a **redeploy**.
 | `CHECKIN_WEBHOOK_URL`, `CHECKIN_WEBHOOK_SECRET` | No | Enable the check-in push feed ([section 10](#10-check-in-integration)). |
 | `CHECKIN_API_KEY` | No | Enables the check-in pull API ([section 10](#10-check-in-integration)). |
 | `WEB_ANALYTICS_TOKEN` | No | Vercel access token (Account Settings → Tokens; give it an expiry date). Lets Admin → Analytics read Vercel Web Analytics: visitors, page views, top pages/referrers/countries/devices and the `track()` events. Unset = the page shows how to connect it. See `lib/webAnalyticsServer.ts`. |
-| `WEB_ANALYTICS_PROJECT`, `WEB_ANALYTICS_TEAM` | No | Vercel project name/id (default `dine-at-night`) and team id (`team_…`) or slug. The team is found with the token when unset. |
+| `WEB_ANALYTICS_TEAM` | With a project-scoped token | Team slug or id: `muizs-projects-f348161a` (the team part of a deployment address). A token scoped to the dine-at-night project can't list teams, so this must be set; a wider token finds the team when unset. |
+| `WEB_ANALYTICS_PROJECT` | No | Vercel project name or id, default `dine-at-night`. |
 
 ---
 

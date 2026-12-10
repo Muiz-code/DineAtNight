@@ -6,13 +6,16 @@
  * Env:
  *   WEB_ANALYTICS_TOKEN    Vercel access token (Account Settings → Tokens). Required.
  *   WEB_ANALYTICS_PROJECT  Vercel project name or id. Default "dine-at-night".
- *   WEB_ANALYTICS_TEAM     Team id ("team_…") or slug. Optional: when unset, the
- *                          team that owns the project is found with the token.
+ *   WEB_ANALYTICS_TEAM     Team id ("team_…") or slug (e.g. "muizs-projects-f348161a",
+ *                          as in the deployment URLs). Needed with a token scoped to
+ *                          one project, which isn't allowed to list teams; with a
+ *                          wider token the team is found when unset.
  *
  * Reports are kept in memory for 5 minutes per range, so opening the page again
  * doesn't call Vercel again.
  */
 import {
+  LIST_DIMENSIONS,
   parseEvents,
   parseSeries,
   parseTop,
@@ -20,6 +23,7 @@ import {
   rangeWindow,
   type AnalyticsRange,
   type AnalyticsReport,
+  type ListKind,
 } from "./webAnalytics";
 
 const API = "https://api.vercel.com";
@@ -32,6 +36,8 @@ export class AnalyticsError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** "team": finding the team failed (a token scoped to one project can't list teams) */
+    readonly step?: "team",
   ) {
     super(message);
   }
@@ -62,7 +68,9 @@ function team(): Promise<string> {
   const set = process.env.WEB_ANALYTICS_TEAM?.trim();
   if (set) return Promise.resolve(set.startsWith("team_") ? `teamId=${encodeURIComponent(set)}` : `slug=${encodeURIComponent(set)}`);
   teamParam ??= (async () => {
-    const json = (await vercelGet(`${API}/v2/teams?limit=100`)) as { teams?: { id?: string }[] };
+    const json = (await vercelGet(`${API}/v2/teams?limit=100`).catch((err) => {
+      throw new AnalyticsError(`Team lookup failed (set WEB_ANALYTICS_TEAM): ${err instanceof Error ? err.message : err}`, err instanceof AnalyticsError ? err.status : 0, "team");
+    })) as { teams?: { id?: string }[] };
     for (const t of json.teams ?? []) {
       if (!t.id) continue;
       try {
@@ -100,19 +108,34 @@ async function optional<T>(what: string, p: Promise<T>): Promise<T | null> {
 export async function buildReport(range: AnalyticsRange, now = Date.now()): Promise<AnalyticsReport> {
   const w = rangeWindow(range, now);
   const span = { since: w.since, until: w.until };
-  const top = (by: string, limit: number) => query("visits/aggregate", { ...span, by, limit }).then((j) => parseTop(j, by));
+  // Totals by environment (production only by default), to the hour: see parseTotals
+  const totalsFor = (since: number, until: number) => query("visits/aggregate", { since, until, by: "environment", limit: 5 }).then(parseTotals);
+  let utmLocked = false;
+  const list = async (kind: ListKind) => {
+    const { by, limit } = LIST_DIMENSIONS[kind];
+    try {
+      return parseTop(await query("visits/aggregate", { ...span, by, limit }), by);
+    } catch (err) {
+      // UTM without the Web Analytics Plus add-on: expected, not an error
+      if (kind === "utm" && err instanceof AnalyticsError && err.status === 402) {
+        utmLocked = true;
+        return null;
+      }
+      console.error(`[analytics] ${kind} not loaded:`, err);
+      return null;
+    }
+  };
+  const kinds = Object.keys(LIST_DIMENSIONS) as ListKind[];
 
-  const [totals, previous, series, pages, referrers, countries, devices, events] = await Promise.all([
-    query("visits/count", span).then(parseTotals),
-    optional("previous period", query("visits/count", { since: w.prevSince, until: w.prevUntil }).then(parseTotals)),
+  const [totals, previous, series, events, listRows] = await Promise.all([
+    totalsFor(w.since, w.until),
+    optional("previous period", totalsFor(w.prevSince, w.prevUntil)),
     query("visits/aggregate", { ...span, by: w.bucket, limit: 100 }).then((j) => parseSeries(j, w.since, w.until, w.bucket)),
-    optional("pages", top("requestPath", 10)),
-    optional("referrers", top("referrerHostname", 10)),
-    optional("countries", top("country", 10)),
-    optional("devices", top("deviceType", 5)),
     optional("events", query("events/aggregate", { ...span, by: "eventName", limit: 20 }).then(parseEvents)),
+    Promise.all(kinds.map(list)),
   ]);
-  return { range, since: w.since, until: w.until, bucket: w.bucket, totals, previous, series, pages, referrers, countries, devices, events, fetchedAt: now };
+  const lists = Object.fromEntries(kinds.map((k, i) => [k, listRows[i]])) as AnalyticsReport["lists"];
+  return { range, since: w.since, until: w.until, bucket: w.bucket, totals, previous, series, lists, utmLocked, events, fetchedAt: now };
 }
 
 const cache = new Map<AnalyticsRange, AnalyticsReport>();

@@ -20,14 +20,29 @@ describe("ranges", () => {
     expect(wa.parseRange(null)).toBe("7d");
     expect(wa.rangeWindow("7d", NOW)).toEqual({ since: NOW - 7 * DAY, until: NOW, prevSince: NOW - 14 * DAY, prevUntil: NOW - 7 * DAY, bucket: "day" });
     expect(wa.rangeWindow("24h", NOW).bucket).toBe("hour");
+    expect(wa.rangeWindow("90d", NOW).bucket).toBe("week"); // Vercel: daily points for 62 days at most
   });
 });
 
 describe("reading Vercel's answers", () => {
-  it("totals, with missing fields as 0", () => {
-    expect(wa.parseTotals({ data: { pageviews: 1250, visitors: 980 } })).toEqual({ pageviews: 1250, visitors: 980 });
+  it("totals from the by-environment rows, with missing fields as 0", () => {
+    // Real answer shape (10 Dec 2026)
+    expect(wa.parseTotals({ data: [{ environment: "production", visitors: 9960, pageviews: 12972 }] })).toEqual({ pageviews: 12972, visitors: 9960 });
+    expect(wa.parseTotals({ data: [] })).toEqual({ pageviews: 0, visitors: 0 });
     expect(wa.parseTotals({})).toEqual({ pageviews: 0, visitors: 0 });
     expect(wa.parseTotals(null)).toEqual({ pageviews: 0, visitors: 0 });
+  });
+
+  it("weekly points line up with Vercel's weeks, whatever day they start on", () => {
+    // Weeks starting on a Monday (8 Dec 2026 is a Monday)
+    const pts = wa.parseSeries(
+      { data: [{ timestamp: "2026-11-24T00:00:00Z", pageviews: 70, visitors: 50 }, { timestamp: "2026-12-08T00:00:00Z", pageviews: 30, visitors: 20 }] },
+      NOW - 21 * DAY,
+      NOW,
+      "week",
+    );
+    expect(pts.map((p) => new Date(p.t).toISOString().slice(0, 10))).toEqual(["2026-11-17", "2026-11-24", "2026-12-01", "2026-12-08"]);
+    expect(pts.map((p) => p.visitors)).toEqual([0, 50, 0, 20]);
   });
 
   it("a point per day from the start day to today, filling days Vercel left out", () => {
@@ -96,9 +111,27 @@ describe("showing it", () => {
     expect(wa.eventLabel("ticket_purchase")).toBe("Bought tickets");
     expect(wa.eventLabel("some_new_event")).toBe("Some new event");
     expect(wa.topLabel("countries", { value: "NG", others: false, pageviews: 1, visitors: 1 })).toBe("Nigeria");
-    expect(wa.flagOf("NG")).toBe("🇳🇬");
-    expect(wa.flagOf(null)).toBe("");
-    expect(wa.topLabel("devices", { value: "mobile", others: false, pageviews: 1, visitors: 1 })).toBe("Phone");
+    expect(wa.topLabel("devices", { value: "mobile", others: false, pageviews: 1, visitors: 1 })).toBe("Mobile");
+    expect(wa.topLabel("utm", { value: null, others: false, pageviews: 1, visitors: 1 })).toBe("(no utm_source)");
+  });
+
+  it("% of all visitors, like Vercel", () => {
+    expect(wa.sharePct(9500, 10000)).toBe("95%");
+    expect(wa.sharePct(20, 10000)).toBe("<0.5%");
+    expect(wa.sharePct(0, 10000)).toBe("0%");
+    expect(wa.sharePct(5, 0)).toBe("—");
+  });
+
+  it("referrer logos for the big sites, a globe for the rest", () => {
+    expect(wa.referrerBrand("instagram.com")).toBe("instagram");
+    expect(wa.referrerBrand("l.instagram.com")).toBe("instagram");
+    expect(wa.referrerBrand("m.facebook.com")).toBe("facebook");
+    expect(wa.referrerBrand("google.com.ng")).toBe("google");
+    expect(wa.referrerBrand("com.google.android.googlequicksearchbox")).toBe("google");
+    expect(wa.referrerBrand("checkout.paystack.com")).toBe("paystack");
+    expect(wa.referrerBrand("threads.com")).toBe("threads");
+    expect(wa.referrerBrand("notinstagram.com")).toBeNull();
+    expect(wa.referrerBrand(null)).toBeNull();
   });
 });
 
@@ -114,9 +147,9 @@ const isPrevious = (params: URLSearchParams) => Number(params.get("until")) < Ma
 function vercel(path: string, params: URLSearchParams): unknown {
   if (path === "/v2/teams") return { teams: [{ id: "team_other" }, { id: "team_dan" }] };
   if (path === "/v9/projects/dine-at-night") return params.get("teamId") === "team_dan" ? { id: "prj_1" } : null;
-  if (path.endsWith("/visits/count")) return isPrevious(params) ? { data: { pageviews: 7000, visitors: 5139 } } : { data: { pageviews: 13128, visitors: 10073 } };
   if (path.endsWith("/visits/aggregate")) {
     const by = params.get("by");
+    if (by === "environment") return isPrevious(params) ? { data: [{ environment: "production", pageviews: 7000, visitors: 5139 }] } : { data: [{ environment: "production", pageviews: 13128, visitors: 10073 }] };
     if (by === "day") return { data: [{ timestamp: "2026-12-09T00:00:00Z", pageviews: 2000, visitors: 1900 }] };
     if (by === "requestPath") return { data: [{ requestPath: "/event", pageviews: 11000, visitors: 9300 }] };
     return { data: [] };
@@ -160,11 +193,17 @@ describe("buildReport", () => {
     expect(r.previous).toEqual({ pageviews: 7000, visitors: 5139 });
     expect(r.series).toHaveLength(8);
     expect(r.series.find((p) => p.t === Date.UTC(2026, 11, 9))?.visitors).toBe(1900);
-    expect(r.pages).toEqual([{ value: "/event", others: false, pageviews: 11000, visitors: 9300 }]);
+    expect(r.lists.pages).toEqual([{ value: "/event", others: false, pageviews: 11000, visitors: 9300 }]);
+    expect(r.lists.routes).toEqual([]);
+    expect(r.utmLocked).toBe(false);
     expect(r.events).toEqual([{ name: "yousend_click", count: 13, visitors: 12 }]);
 
     const queries = calls.filter((c) => c.path.startsWith("/v1/query/web-analytics/"));
-    expect(queries).toHaveLength(8);
+    // totals ×2, chart, events, 8 lists
+    expect(queries).toHaveLength(12);
+    expect(new Set(queries.map((q) => q.params.get("by")))).toEqual(
+      new Set(["environment", "day", "eventName", "requestPath", "route", "referrerHostname", "utmSource", "country", "deviceType", "browserName", "osName"]),
+    );
     for (const q of queries) {
       expect(q.params.get("projectId")).toBe("dine-at-night");
       expect(q.params.get("teamId")).toBe("team_dan");
@@ -179,7 +218,7 @@ describe("buildReport", () => {
     vi.stubEnv("WEB_ANALYTICS_TEAM", "muizs-projects");
     vi.stubEnv("WEB_ANALYTICS_PROJECT", "prj_abc");
     await server.buildReport("24h", NOW);
-    const q = calls.find((c) => c.path.endsWith("/visits/count"))!;
+    const q = calls.find((c) => c.params.get("by") === "environment")!;
     expect(q.params.get("slug")).toBe("muizs-projects");
     expect(q.params.get("projectId")).toBe("prj_abc");
     expect(calls.some((c) => c.path === "/v2/teams")).toBe(false);
@@ -192,8 +231,17 @@ describe("buildReport", () => {
     expect(r.totals.visitors).toBe(10073);
   });
 
+  it("UTM without Vercel's Web Analytics Plus add-on (402) is shown as locked, not logged as an error", async () => {
+    fail = (_path, params) => (params.get("by") === "utmSource" ? 402 : null);
+    const r = await server.buildReport("7d", NOW);
+    expect(r.utmLocked).toBe(true);
+    expect(r.lists.utm).toBeNull();
+    expect(r.lists.pages).not.toBeNull();
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
   it("the totals failing fails the report", async () => {
-    fail = (path, params) => (path.endsWith("/visits/count") && !isPrevious(params) ? 403 : null);
+    fail = (_path, params) => (params.get("by") === "environment" && !isPrevious(params) ? 403 : null);
     await expect(server.buildReport("7d", NOW)).rejects.toMatchObject({ status: 403 });
   });
 });
@@ -236,9 +284,17 @@ describe("GET /api/admin/analytics", () => {
   });
 
   it("a refused token gets a plain message", async () => {
+    vi.stubEnv("WEB_ANALYTICS_TEAM", "muizs-projects");
     fail = () => 403;
     const res = await route.GET(get());
     expect(res.status).toBe(502);
     expect((await res.json()).error).toMatch(/turned down the analytics key/);
+  });
+
+  it("a token that can't list teams (scoped to the project) asks for WEB_ANALYTICS_TEAM", async () => {
+    fail = (path) => (path === "/v2/teams" ? 403 : null);
+    const res = await route.GET(get());
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toMatch(/WEB_ANALYTICS_TEAM/);
   });
 });
