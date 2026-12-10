@@ -113,6 +113,8 @@ Changes in Vercel only apply after a **redeploy**.
 | `WEB_ANALYTICS_TOKEN` | No | Vercel access token (Account Settings → Tokens; give it an expiry date). Lets Admin → Analytics read Vercel Web Analytics: visitors, page views, top pages/referrers/countries/devices and the `track()` events. Unset = the page shows how to connect it. See `lib/webAnalyticsServer.ts`. |
 | `WEB_ANALYTICS_TEAM` | With a project-scoped token | Team slug or id: `muizs-projects-f348161a` (the team part of a deployment address). A token scoped to the dine-at-night project can't list teams, so this must be set; a wider token finds the team when unset. |
 | `WEB_ANALYTICS_PROJECT` | No | Vercel project name or id, default `dine-at-night`. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | No (recommended) | Report alerts on gate agents' phones while they're locked ([Gate reports](#gate-reports)). Make a pair with `npx web-push generate-vapid-keys`. Unset = agents only see answers while the scanner is open. Changing the pair stops every phone's alerts until the agent switches them on again. |
+| `VAPID_SUBJECT` | No | Contact for the push services, default `https://www.dineatnight.com`. |
 
 ---
 
@@ -547,6 +549,25 @@ tells the reporter. Replies go to one chosen report ("Replying to", defaulting t
 the latest open one), so an answer like "Let them in" is never ambiguous. Links
 use `?agent=<scannerId>`; the bell's `?id=<reportId>` opens that agent's chat
 with that report chosen. The agent's scanner still lists their reports one by one.
+
+**Agent alerts.** On the scanner, an admin's answer or "resolved" chimes (once the
+agent has tapped the page; phones need that), buzzes (Android) and shows a banner.
+With **alerts on** it also reaches the phone while it's locked or the scanner is
+in the background (Web Push):
+
+- The agent taps **Turn on** at the top of the Report sheet (`PhoneAlerts` in
+  `GateReports.tsx`, `lib/agentPush.ts`). That registers `public/sw.js` (scope
+  `/scan`, no fetch handler), asks for permission and saves the subscription
+  through `/api/scan/push` on the agent's `scanners/{id}.pushSubs` (newest 3
+  phones; endpoints must be a real push service).
+- The admin route sends the alert after replying or resolving (`notifyAgent` in
+  `lib/scanPush.ts`, via `after()`). Tapping it opens `/scan?report=<id>`.
+- Logging out, being cut off and the 6 AM end of the night clear `pushSubs`, so a
+  lost or handed-on phone stops getting someone's alerts.
+- **iPhone:** Apple only allows this for a Home Screen app. The scanner has its
+  own manifest (`public/scan.webmanifest`, set in `app/scan/layout.tsx`), and
+  the card explains Share → Add to Home Screen. The Home Screen app has its own
+  cookies, so the agent logs in there with a new code.
 
 The bell in the admin sidebar and mobile header (`ReportBell.tsx`) keeps one store
 up to date (`gateReportsStore.ts`). It polls `/api/admin/gate-reports?v=` every 4 s

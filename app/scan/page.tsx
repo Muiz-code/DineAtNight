@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
+import { forgetAlerts } from "@/lib/agentPush";
 import { useSearchParams } from "next/navigation";
 import { motion, MotionConfig } from "framer-motion";
 import { KeyRound, LogOut, QrCode, ShieldAlert, ShieldCheck, Ticket } from "lucide-react";
@@ -288,7 +289,8 @@ function ScanContent() {
     if (!ok) return;
     setLoggingOut(true);
     try {
-      await fetch("/api/scan/logout", { method: "POST" });
+      // This phone stops getting report alerts (the server clears them too)
+      await Promise.all([fetch("/api/scan/logout", { method: "POST" }), forgetAlerts()]);
     } finally {
       setLoggingOut(false);
       setMe(null);

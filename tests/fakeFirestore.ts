@@ -36,7 +36,13 @@ export function createFakeFirestore(seed: Record<string, Data> = {}) {
     const current = store.get(path);
     if (!current) throw new Error(`No document to update: ${path}`);
     for (const [k, v] of Object.entries(data)) {
-      if (!(v instanceof FieldValue)) current[k] = v;
+      if (v instanceof FieldValue && v.isEqual(FieldValue.delete())) {
+        // FieldValue.delete(), also on a dotted path ("pushSubs.abc")
+        const parts = k.split(".");
+        let obj: Data | undefined = current;
+        for (const p of parts.slice(0, -1)) obj = obj?.[p] as Data | undefined;
+        if (obj) delete obj[parts.at(-1)!];
+      } else if (!(v instanceof FieldValue)) current[k] = v;
     }
   };
 

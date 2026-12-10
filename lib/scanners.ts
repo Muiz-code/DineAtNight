@@ -70,6 +70,8 @@ type ScannerDoc = {
   rulesAcceptedAt?: Timestamp | null;
   /** Changes whenever one of this agent's gate reports changes (lib/gateReports.ts) */
   reportsVersion?: string;
+  /** Phones that get report alerts while logged in (lib/scanPush.ts), keyed by a hash of the endpoint */
+  pushSubs?: Record<string, { endpoint: string; keys: { p256dh: string; auth: string }; at: number }>;
 };
 
 /** What the admin page sees — no hashes or session ids. Times are epoch ms. */
@@ -224,7 +226,8 @@ export async function revokeScanner(id: string): Promise<boolean> {
     const s = snap.data() as ScannerDoc | undefined;
     if (!s || s.kind !== "staff") return false;
     if (s.codeHash) tx.delete(codes().doc(s.codeHash));
-    tx.update(ref, { codeHash: null, sessionId: null, revoked: true, newCodeRequestedAt: null, canOverride: false });
+    // Cut off: the phone (maybe lost or stolen) also stops getting report alerts (lib/scanPush.ts)
+    tx.update(ref, { codeHash: null, sessionId: null, revoked: true, newCodeRequestedAt: null, canOverride: false, pushSubs: FieldValue.delete() });
     return true;
   });
 }
@@ -268,7 +271,7 @@ export async function endGateShift(endedEvents: string[]): Promise<{ loggedOut: 
       codesCancelled++;
       batch.delete(codes().doc(s.codeHash));
     }
-    batch.update(d.ref, { sessionId: null, codeHash: null, newCodeRequestedAt: null, loggedOutAt: FieldValue.serverTimestamp() });
+    batch.update(d.ref, { sessionId: null, codeHash: null, newCodeRequestedAt: null, loggedOutAt: FieldValue.serverTimestamp(), pushSubs: FieldValue.delete() });
   }
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   batch.set(db.collection("admin_logs").doc(), {
@@ -501,7 +504,8 @@ export async function endScannerSession(value: string | undefined): Promise<stri
     const ref = scanners().doc(parsed.scannerId);
     const snap = await tx.get(ref);
     if ((snap.data() as ScannerDoc | undefined)?.sessionId === parsed.sessionId) {
-      tx.update(ref, { sessionId: null, loggedOutAt: FieldValue.serverTimestamp() });
+      // Logged out: this phone stops getting report alerts (lib/scanPush.ts)
+      tx.update(ref, { sessionId: null, loggedOutAt: FieldValue.serverTimestamp(), pushSubs: FieldValue.delete() });
     }
   });
   return parsed.scannerId;

@@ -1,12 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { adminNameFor, getAdminEmail } from "@/lib/session";
 import { adminAction, adminReportsVersion, listAdminReports } from "@/lib/gateReports";
+import { notifyAgent } from "@/lib/scanPush";
 
 /**
  * GET  /api/admin/gate-reports?v=… — every recent gate report (lib/gateReports.ts).
  *      With the version the page last saw, answers { unchanged: true } after
  *      reading one document, so the bell can check every few seconds.
  * POST /api/admin/gate-reports { id, action: "seen" | "reply" | "resolve" | "reopen", text? }
+ *      A reply or "resolve" also alerts the agent's phone (lib/scanPush.ts), after the response.
  */
 export async function GET(req: NextRequest) {
   if (!(await getAdminEmail(req))) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
@@ -34,6 +36,11 @@ export async function POST(req: NextRequest) {
   try {
     const result = await adminAction(adminNameFor(email) ?? email, String(body.id ?? ""), body.action, body.text);
     if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status });
+    const action = body.action;
+    if (action === "reply" || (action === "resolve" && result.report.status === "resolved")) {
+      const report = result.report;
+      after(() => notifyAgent(report, action));
+    }
     return NextResponse.json(result);
   } catch (err) {
     console.error("[admin/gate-reports POST]", err);

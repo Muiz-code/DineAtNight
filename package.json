@@ -34,6 +34,7 @@
     "react-image-crop": "^11.0.10",
     "resend": "^6.9.4",
     "sanitize-html": "^2.18.2",
+    "web-push": "^3.6.7",
     "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
@@ -44,6 +45,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.1.5",
     "@types/sanitize-html": "^2.16.0",
+    "@types/web-push": "^3.6.4",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",

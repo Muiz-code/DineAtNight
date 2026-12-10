@@ -9,6 +9,10 @@ vi.mock("@/lib/firebase-admin", () => ({ adminDb: () => fake.db }));
 const session = vi.hoisted(() => ({ getAdminEmail: vi.fn() }));
 vi.mock("@/lib/session", async (orig) => ({ ...(await orig<typeof import("@/lib/session")>()), ...session }));
 vi.stubEnv("SESSION_SECRET", "unit-test-secret");
+// Phone alerts are tested in scanPush.test.ts; here only that the admin route asks for them
+const pushAlerts = vi.hoisted(() => ({ notifyAgent: vi.fn() }));
+vi.mock("@/lib/scanPush", () => pushAlerts);
+vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (fn: () => unknown) => void fn() }));
 
 const { createReport, listAgentReports, agentAction, adminAction, adminReportsVersion, listAdminReports, reportableAgents } = await import("@/lib/gateReports");
 const { createScanner, redeemCode, createScannerSessionValue, revokeScanner, SCANNER_COOKIE } = await import("@/lib/scanners");
@@ -281,6 +285,19 @@ describe("admin route", () => {
     expect(res.status).toBe(200);
     const next = await (await adminRoute.GET(adminGet(first.version))).json();
     expect(next.reports[0].messages.at(-1)).toMatchObject({ from: "admin", text: "Seen, thanks" });
+  });
+
+  it("alerts the agent's phone for a reply or resolve, not for seen or reopen", async () => {
+    session.getAdminEmail.mockResolvedValue("admin@dineatnight.com");
+    const r = await newReport({ type: "ticket_problem" });
+    await adminRoute.POST(adminPost({ id: r.id, action: "seen" }));
+    expect(pushAlerts.notifyAgent).not.toHaveBeenCalled();
+    await adminRoute.POST(adminPost({ id: r.id, action: "reply", text: "Let them in" }));
+    expect(pushAlerts.notifyAgent).toHaveBeenLastCalledWith(expect.objectContaining({ id: r.id, scannerId: tunde.id }), "reply");
+    await adminRoute.POST(adminPost({ id: r.id, action: "resolve" }));
+    expect(pushAlerts.notifyAgent).toHaveBeenLastCalledWith(expect.objectContaining({ id: r.id, status: "resolved" }), "resolve");
+    await adminRoute.POST(adminPost({ id: r.id, action: "reopen" }));
+    expect(pushAlerts.notifyAgent).toHaveBeenCalledTimes(2);
   });
 
   it("passes on plain errors", async () => {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ArrowLeft, Check, CheckCheck, ChevronRight, Send, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Bell, BellOff, BellRing, Check, CheckCheck, ChevronRight, Send, Share, X } from "lucide-react";
 import {
   REPORT_TYPES,
   reportTypeInfo,
@@ -11,6 +11,7 @@ import {
 } from "@/lib/gateReportShared";
 import { useScrollLock } from "@/lib/useScrollLock";
 import { useVisibleViewport } from "@/lib/useVisibleViewport";
+import { AlertError, alertState, disableAlerts, enableAlerts, playAnswerChime, unlockChimeOnFirstTap, type AlertState } from "@/lib/agentPush";
 
 /** How often the scanner checks for answers while a report is open (one cheap request). */
 const POLL_MS = 5000;
@@ -23,8 +24,9 @@ type View = { kind: "closed" } | { kind: "home" } | { kind: "form"; type: Report
 
 /**
  * The ticket agent's Report button on /scan: pick what happened, send it, and
- * see the admins' answers come back (lib/gateReports.ts). Answers buzz the
- * phone and show a banner even while the sheet is closed.
+ * see the admins' answers come back (lib/gateReports.ts). Answers chime, buzz
+ * the phone and show a banner even while the sheet is closed; with alerts on
+ * (lib/agentPush.ts) they also reach the phone while it's locked.
  */
 export default function GateReports({ lastReference = "", onSessionEnded }: { lastReference?: string; onSessionEnded?: () => void }) {
   const [reports, setReports] = useState<GateReport[]>([]);
@@ -52,6 +54,7 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
             try {
               navigator.vibrate?.([200, 100, 200]);
             } catch {}
+            playAnswerChime(fresh.status === "resolved");
             setBanner(fresh);
           }
         }
@@ -65,6 +68,38 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Sound needs one tap on the page first (phones' rule)
+  useEffect(() => unlockChimeOnFirstTap(), []);
+
+  // A tapped alert (public/sw.js) opens its report: from /scan?report=<id>, or a
+  // message when the scanner was already open. A push also means "check now".
+  const [pendingOpen, setPendingOpen] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("report");
+    if (id) {
+      params.delete("report");
+      const rest = params.toString();
+      window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+      // Opened once the list has it (see below)
+      const t = setTimeout(() => setPendingOpen(id), 0);
+      return () => clearTimeout(t);
+    }
+  }, []);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; id?: string | null } | null;
+      if (data?.type === "dan-report-update") void load();
+      if (data?.type === "dan-open-report") {
+        void load();
+        if (data.id) setPendingOpen(data.id);
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
   }, [load]);
 
   // Check for answers while something is open, or the sheet is up
@@ -98,6 +133,12 @@ export default function GateReports({ lastReference = "", onSessionEnded }: { la
     setBanner(null);
     setView({ kind: "thread", id });
   };
+  // Open the report a tapped alert pointed at, once it's in the list
+  if (pendingOpen && reports.some((r) => r.id === pendingOpen)) {
+    setPendingOpen(null);
+    setBanner(null);
+    setView({ kind: "thread", id: pendingOpen });
+  }
   const upsert = (r: GateReport) => setReports((prev) => [r, ...prev.filter((p) => p.id !== r.id)].sort((a, b) => b.updatedAt - a.updatedAt));
 
   return (
@@ -223,6 +264,7 @@ function Home({ reports, onClose, onPick, onOpen }: { reports: GateReport[]; onC
     <>
       <SheetHeader title="Report a problem" onClose={onClose} />
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(env(safe-area-inset-bottom),1rem)] space-y-6 max-w-lg w-full mx-auto" data-lenis-prevent>
+        <PhoneAlerts />
         <div className="grid grid-cols-1 gap-2">
           {REPORT_TYPES.map((t, i) => (
             <motion.button
@@ -467,6 +509,7 @@ function Thread({
     <>
       <SheetHeader title={info.label} onBack={onBack} />
       <div ref={list} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 max-w-lg w-full mx-auto space-y-2" data-lenis-prevent>
+        {report.status === "open" && <PhoneAlerts compact />}
         <p className="mx-auto w-fit max-w-full rounded-lg bg-[#FFFF00]/[0.07] border border-[#FFFF00]/20 px-3 py-1.5 text-center text-[11px] text-[#FFFF00]/90">
           {report.phoneOf ? `${report.phoneOf.name}'s phone · ` : ""}
           {report.ticketReference ? `Ticket ${report.ticketReference} · ` : ""}
@@ -541,5 +584,110 @@ function Thread({
         {error && <p className="text-[#FF3333] text-xs text-center mt-2">{error}</p>}
       </div>
     </>
+  );
+}
+
+/**
+ * "Alerts when your phone is locked": switches report alerts on for this phone
+ * (lib/agentPush.ts). On an iPhone in Safari it explains the Home Screen step
+ * instead. `compact` (inside a report): only shown while alerts are off.
+ */
+function PhoneAlerts({ compact = false }: { compact?: boolean }) {
+  const [state, setState] = useState<AlertState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    alertState().then((s) => {
+      if (live) setState(s);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const turnOn = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setState(await enableAlerts());
+    } catch (err) {
+      console.error("[gate reports] alerts on failed", err);
+      setError(err instanceof AlertError ? err.message : "Couldn't switch alerts on. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnOff = async () => {
+    setBusy(true);
+    setState(await disableAlerts());
+    setBusy(false);
+  };
+
+  if (!state || state === "unsupported" || state === "unavailable") return null;
+  if (compact && state !== "off" && state !== "needs-install") return null;
+
+  if (state === "on") {
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-[#00FF41]/25 bg-[#00FF41]/[0.05] px-4 py-3">
+        <BellRing className="w-4 h-4 text-[#00FF41] flex-shrink-0" />
+        <p className="flex-1 text-xs text-gray-300">Alerts on. This phone tells you when an admin answers, even when it&apos;s locked.</p>
+        <button onClick={turnOff} disabled={busy} className="text-[11px] font-bold uppercase tracking-widest text-gray-500 hover:text-white disabled:opacity-50">
+          Turn off
+        </button>
+      </div>
+    );
+  }
+
+  if (state === "needs-install") {
+    if (compact) {
+      return (
+        <p className="mx-auto w-fit max-w-full rounded-lg border border-white/10 px-3 py-1.5 text-center text-[11px] text-gray-400">
+          Keep this screen open to see the answer. For alerts while your phone is locked, see Report.
+        </p>
+      );
+    }
+    return (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 space-y-1.5">
+        <p className="flex items-center gap-2 text-sm font-bold text-white">
+          <Bell className="w-4 h-4 text-[#FFFF00]" /> Get alerts when your phone is locked
+        </p>
+        <p className="text-xs text-gray-400 leading-relaxed">
+          On iPhone, tap <Share className="inline w-3.5 h-3.5 -mt-0.5" /> Share, then <span className="text-white">Add to Home Screen</span>. Open DAN Scanner from
+          your Home Screen and come back here to switch alerts on. You&apos;ll need a new login code from an admin there.
+        </p>
+      </div>
+    );
+  }
+
+  if (state === "denied") {
+    if (compact) return null;
+    return (
+      <div className="flex items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
+        <BellOff className="w-4 h-4 text-gray-500 flex-shrink-0 mt-0.5" />
+        <p className="text-xs text-gray-400">Alerts are blocked for this site. To get them, allow notifications for this site in your phone&apos;s settings.</p>
+      </div>
+    );
+  }
+
+  // Off
+  return (
+    <div className={`rounded-xl border border-[#FFFF00]/30 bg-[#FFFF00]/[0.04] ${compact ? "px-3 py-2.5" : "px-4 py-3"}`}>
+      <div className="flex items-center gap-3">
+        <Bell className="w-4 h-4 text-[#FFFF00] flex-shrink-0" />
+        <p className="flex-1 text-xs text-gray-300">
+          {compact ? "Get an alert when an admin answers, even with your phone locked." : "Get an alert when an admin answers, even when your phone is locked."}
+        </p>
+        <button
+          onClick={turnOn}
+          disabled={busy}
+          className="flex-shrink-0 rounded-lg bg-[#FFFF00] px-3 py-2 text-[11px] font-black uppercase tracking-widest text-black disabled:opacity-50"
+        >
+          {busy ? "…" : "Turn on"}
+        </button>
+      </div>
+      {error && <p className="text-[#FF3333] text-xs mt-2">{error}</p>}
+    </div>
   );
 }
